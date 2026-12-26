@@ -1,0 +1,51 @@
+name: Build PMB887x emulator with GSM
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build.yml'
+permissions:
+  contents: read
+jobs:
+  build-windows-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout upstream
+        uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/pmb887x-emu
+          ref: 451186485c8ab6ad7dcaf7fc9dede0e8f8c31f13
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build native Windows x64
+        run: tools/build_windows.sh x86_64
+      - name: Package
+        run: |
+          cd build-windows-x86_64/dist
+          zip -qr "$GITHUB_WORKSPACE/pmb887x-emu-GSM-win-x64.zip" .
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: pmb887x-emu-GSM-win-x64
+          path: pmb887x-emu-GSM-win-x64.zip
+          retention-days: 7
+  smoke-windows:
+    needs: build-windows-x64
+    runs-on: windows-2025
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pmb887x-emu-GSM-win-x64
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Expand-Archive pmb887x-emu-GSM-win-x64.zip dist
+          & dist/pmb887x-emu.exe --version
+          $help = & dist/pmb887x-emu.exe --help 2>&1 | Out-String
+          if ($help -notmatch '--gsm-off') { throw "GSM option not found" }
+          & dist/qemu/qemu-system-arm.exe --version
+          $objects = & dist/qemu/qemu-system-arm.exe -object help 2>&1 | Out-String
+          if ($objects -notmatch 'gsm-bts') { throw "Built-in BTS object not found" }
+          Write-Output "GSM feature present (firmware connectivity not tested)"
