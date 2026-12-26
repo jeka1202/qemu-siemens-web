@@ -19,6 +19,17 @@ jobs:
           submodules: recursive
           fetch-depth: 0
           persist-credentials: false
+      - name: Fix ptr89 standard header for llvm-mingw
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("third_party/ptr89/lib/src/utils.cpp")
+          s = p.read_text()
+          assert s.count("if (abs(n - lineNum) > 3)") == 1
+          s = s.replace("#include <cstddef>", "#include <cstddef>\n#include <cstdlib>", 1)
+          s = s.replace("if (abs(n - lineNum) > 3)", "if (std::abs(n - lineNum) > 3)", 1)
+          p.write_text(s)
+          PY
       - name: Build native Windows x64
         run: tools/build_windows.sh x86_64
       - name: Package
