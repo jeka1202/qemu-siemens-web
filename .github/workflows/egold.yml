@@ -85,6 +85,9 @@ jobs:
           print("Manual character count:",len(text))
           print("Mentioned file names:",sorted(set(re.findall(r"(?i)\b[A-Za-z0-9_-]+\.(?:exe|bin|inp|txt|map)\b",text))))
           print("Hex constants:",sorted(set(re.findall(r"(?i)\b(?:0x[0-9a-f]{4,8}|[0-9a-f]{4,8}h)\b",text)))[:90])
+          # Narrow boot-related context only; never upload the actual document.
+          for match in re.finditer(r"(?i)gen_boot\.bin|bootcore\.bin|fullflash|startup\.inp",text):
+              print("boot term context",repr(text[max(0,match.start()-50):min(len(text),match.end()+60)].replace("\n"," ")))
           PY
             fi
           fi
