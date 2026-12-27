@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Early E-Gold CPU bring-up, not a completed handset emulator."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+from openc166 import sim
+
+MIB = 1024 * 1024
+LIMIT = 16 * MIB
+PROFILES = {
+    "C60": {"chip": "PMB7850", "clock_hz": 52_000_000, "ram_mib": 2},
+    "A60": {"chip": "PMB7850", "clock_hz": 52_000_000, "ram_mib": 1},
+    "M55": {"chip": "PMB7850", "clock_hz": 52_000_000, "ram_mib": None},
+    "MC60": {"chip": "PMB7850", "clock_hz": 52_000_000, "ram_mib": 2},
+}
+
+def logical_image(raw: bytes):
+    # 14 MiB logical dumps start at 0x200000; 16 MiB captures cover the
+    # whole C166 address space. Do not invent missing boot ROM or live RAM.
+    if len(raw) == 14 * MIB:
+        return b"\xff" * (2 * MIB) + raw, 2 * MIB
+    if len(raw) == LIMIT:
+        return raw, 0
+    raise ValueError("Expected logical 14 or 16 MiB BIN; other flash layouts not yet supported")
+
+def board(model):
+    p = PROFILES[model]
+    # C167 is an instruction-compatible starting point, not a PMB7850 SoC.
+    # Read-only CS0 avoids pretending that a mobile NOR device is modelled.
+    return json.dumps({
+        "format": "openc166-board", "version": 1,
+        "name": model + " E-Gold experimental ROM view",
+        "chip": "c167", "clock_hz": p["clock_hz"],
+        "chip_selects": {"cs0": {"device": "rom", "image": "$IMAGE",
+                                "size": LIMIT, "mask": LIMIT-1}},
+        "options": {"bus_timing": False}
+    })
+
+def probe(image, model, entry, budget):
+    # This is an explicit entry-point experiment, not a claim of reset boot.
+    with sim.Simulator(image, board=board(model)) as cpu:
+        if cpu.read(entry, 8) != image[entry:entry+8]:
+            return {"entry": hex(entry), "status": "mapping-mismatch"}
+        if image[entry:entry+8] in (b"\xff"*8, b"\x00"*8):
+            return {"entry": hex(entry), "status": "empty-entry"}
+        cpu.pc = entry
+        # Always report missing hardware. Do not conceal the watchdog.
+        cpu.stop_on_unmodelled = True
+        cpu.stop_on_reset = True
+        result = cpu.cont(budget)
+        return {
+            "entry": hex(entry), "status": str(result.reason),
+            "pc": hex(cpu.pc), "instructions": cpu.instructions,
+            "cycles": cpu.cycles, "einit": bool(cpu.einit_done),
+            "resets": int(cpu.reset_total),
+            "unmodelled": [str(x)[:250] for x in cpu.unmodelled[:12]],
+        }
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("flash", type=Path)
+    ap.add_argument("--model", choices=PROFILES, required=True)
+    ap.add_argument("--entry", type=lambda x:int(x,0), action="append")
+    ap.add_argument("--instructions", type=int, default=50000)
+    ap.add_argument("--report", type=Path)
+    args = ap.parse_args()
+    if not 1 <= args.instructions <= 1000000:
+        ap.error("Instruction limit must be between 1 and 1,000,000")
+    if args.flash.stat().st_size not in (14*MIB, LIMIT):
+        ap.error("Expected logical raw 14 or 16 MiB image")
+    raw = args.flash.read_bytes()
+    image, base = logical_image(raw)
+    entries = args.entry or ([0, 0x200000, 0x800000] if base == 0 else [0x200000, 0x800000])
+    if any(e < base or e > LIMIT-8 or e & 1 for e in entries):
+        ap.error("Bad entry address for this image")
+    report = {"model":args.model,"soc":PROFILES[args.model]["chip"],
+              "image_bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest(),
+              "logical_base":hex(base),"lcd_boot_verified":False,
+              "stage":"cpu-bringup","runs":[]}
+    for entry in entries:
+        report["runs"].append(probe(image,args.model,entry,args.instructions))
+    assert hashlib.sha256(args.flash.read_bytes()).hexdigest() == report["sha256"]
+    report["original_unchanged"] = True
+    out = json.dumps(report, indent=2)
+    print(out)
+    if args.report: args.report.write_text(out+"\n",encoding="utf-8")
+
+if __name__ == "__main__":
+    main()
