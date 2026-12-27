@@ -1,0 +1,227 @@
+name: Build native Linux x64
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - linux-v0.3
+    paths:
+      - '.github/workflows/native-linux.yml'
+permissions:
+  contents: read
+jobs:
+  native-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout upstream
+        uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/pmb887x-emu
+          ref: 451186485c8ab6ad7dcaf7fc9dede0e8f8c31f13
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fix ptr89 standard header for llvm-mingw
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("third_party/ptr89/lib/src/utils.cpp")
+          s = p.read_text()
+          assert s.count("if (abs(n - lineNum) > 3)") == 1
+          s = s.replace("#include <cstddef>", "#include <cstddef>\n#include <cstdlib>", 1)
+          s = s.replace("if (abs(n - lineNum) > 3)", "if (std::abs(n - lineNum) > 3)", 1)
+          p.write_text(s)
+          PY
+      - name: Fix SNDCP XID response for uncompressed GPRS
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("qemu/hw/gsm/gsm-bts-gprs.c")
+          s = p.read_text()
+          anchor = "static void llc_handle_xid(GSMBts *bts, const uint8_t *frame, size_t length) {"
+          assert s.count(anchor) == 1
+          helper = "/* The built-in BTS does not implement SNDCP compression.  A response\n * must explicitly decline each proposed compression entity; reflecting\n * the proposal bit makes the MS reject the XID negotiation (44.065 6.8.3).\n * Keep the normal LLC parameters and negotiate uncompressed N-PDUs. */\nstatic bool sndcp_xid_uncompressed(const uint8_t *in, size_t len,\n                                  uint8_t *out, size_t capacity, size_t *written)\n{\n    size_t pos = 0, used = 0;\n    bool seen[3] = { false, false, false };\n\n    while (pos < len) {\n        if (len - pos < 2) {\n            return false;\n        }\n        uint8_t type = in[pos++];\n        size_t size = in[pos++];\n        if (size > len - pos) {\n            return false;\n        }\n        const uint8_t *value = in + pos;\n        pos += size;\n        if (type > 2 || seen[type]) {\n            continue;\n        }\n        seen[type] = true;\n        if (type == 0) {\n            /* SNDCP version zero, the only version implemented here. */\n            if (capacity - used < 3) {\n                return false;\n            }\n            out[used++] = 0;\n            out[used++] = 1;\n            out[used++] = 0;\n            continue;\n        }\n\n        if (capacity - used < 2) {\n            return false;\n        }\n        out[used++] = type;\n        size_t size_pos = used++;\n        size_t j = 0;\n        bool entity_seen[32] = { false };\n        while (j < size) {\n            uint8_t entity = value[j++];\n            bool proposal = (entity & 0x80) != 0;\n            if (proposal) {\n                if (j >= size) {\n                    return false;\n                }\n                ++j; /* Algorithm identifier is present in proposals only. */\n            }\n            if (j >= size) {\n                return false;\n            }\n            size_t entity_len = value[j++];\n            if (entity_len > size - j) {\n                return false;\n            }\n            j += entity_len;\n            entity &= 0x1f;\n            if (entity_seen[entity]) {\n                continue;\n            }\n            entity_seen[entity] = true;\n            if (capacity - used < 4 || used - size_pos - 1 > 251) {\n                return false;\n            }\n            out[used++] = entity; /* P=0, existing entity identifier. */\n            out[used++] = 2;      /* Applicable NSAPIs only. */\n            out[used++] = 0;\n            out[used++] = 0;      /* No NSAPI uses compression. */\n        }\n        out[size_pos] = used - size_pos - 1;\n    }\n    *written = used;\n    return true;\n}\n\nstatic bool llc_xid_build_response(const uint8_t *in, size_t len,\n                                   uint8_t *out, size_t capacity, size_t *written)\n{\n    size_t pos = 0, used = 0;\n    while (pos < len) {\n        size_t start = pos;\n        uint8_t header = in[pos++];\n        uint8_t type = (header >> LLC_XID_TYPE_SHIFT) & LLC_XID_TYPE_MASK;\n        size_t size = header & LLC_XID_LENGTH_HIGH_MASK;\n        if (header & LLC_XID_LONG_LENGTH) {\n            if (pos == len) {\n                return false;\n            }\n            size = (size << LLC_XID_LENGTH_LOW_BITS) |\n                   (in[pos++] >> LLC_XID_LENGTH_LOW_SHIFT);\n        }\n        if (size > len - pos) {\n            return false;\n        }\n        if (type == 11) {\n            uint8_t response[LLC_MAX_BYTES];\n            size_t n;\n            if (!sndcp_xid_uncompressed(in + pos, size, response,\n                                        sizeof(response), &n) || n > 255) {\n                return false;\n            }\n            size_t hdr = n > 3 ? 2 : 1;\n            if (capacity - used < hdr + n) {\n                return false;\n            }\n            if (hdr == 2) {\n                out[used++] = LLC_XID_LONG_LENGTH | (type << LLC_XID_TYPE_SHIFT) |\n                              (n >> LLC_XID_LENGTH_LOW_BITS);\n                out[used++] = (n & 0x3f) << LLC_XID_LENGTH_LOW_SHIFT;\n            } else {\n                out[used++] = (type << LLC_XID_TYPE_SHIFT) | n;\n            }\n            memcpy(out + used, response, n);\n            used += n;\n        } else {\n            size_t n = pos - start + size;\n            if (capacity - used < n) {\n                return false;\n            }\n            memcpy(out + used, in + start, n);\n            used += n;\n        }\n        pos += size;\n    }\n    llc_xid_limit_n201_u(out, used);\n    *written = used;\n    return true;\n}\n\n"
+          limit = s[s.index("static void llc_xid_limit_n201_u("):s.index(anchor)]
+          old = """    memcpy(parameters, &frame[LLC_U_HEADER_BYTES], parameters_length);
+              llc_xid_limit_n201_u(parameters, parameters_length);
+          """
+          new = """    if (!llc_xid_build_response(&frame[LLC_U_HEADER_BYTES], parameters_length,
+                                          parameters, sizeof(parameters), &parameters_length)) {
+                  return;
+              }
+          """
+          assert s.count(old) == 1
+          s = s.replace(anchor, helper + anchor, 1).replace(old, new, 1)
+          p.write_text(s)
+          Path("/tmp/sndcp-xid-test.c").write_text("#include <assert.h>\n#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\n#include <string.h>\n#include <stdio.h>\n#define MIN(a,b) ((a)<(b)?(a):(b))\n#define LLC_XID_LONG_LENGTH 0x80U\n#define LLC_XID_TYPE_SHIFT 2\n#define LLC_XID_TYPE_MASK 0x1FU\n#define LLC_XID_LENGTH_HIGH_MASK 0x03U\n#define LLC_XID_LENGTH_LOW_SHIFT 2\n#define LLC_XID_LENGTH_LOW_BITS 6\n#define LLC_XID_N201_U 5U\n#define LLC_N201_U 500U\n#define LLC_MAX_BYTES 506U\nstatic uint16_t lduw_be_p(const uint8_t *p) { return (uint16_t)(p[0]<<8)|p[1]; }\nstatic void stw_be_p(uint8_t *p,uint16_t v) { p[0]=v>>8; p[1]=v; }\n" + limit + helper + "int main(void) {\n    /* Synthetic request: N201-U and an RFC1144 compression proposal.\n       No handset capture or firmware is used by this test. */\n    const uint8_t req[] = {0x16,0x05,0xec,0xac,0x30,\n                            0,1,0,2,7,0x81,0,4,0x34,0,0x40,8};\n    const uint8_t expected[] = {0x16,0x01,0xf4,0xac,0x24,\n                                 0,1,0,2,4,1,2,0,0};\n    uint8_t out[LLC_MAX_BYTES];\n    size_t n;\n    assert(llc_xid_build_response(req,sizeof(req),out,sizeof(out),&n));\n    assert(n==sizeof(expected) && memcmp(out,expected,n)==0);\n    const uint8_t multiple[]={1,6,0x82,0,0,0x83,1,0};\n    const uint8_t declined[]={1,8,2,2,0,0,3,2,0,0};\n    assert(sndcp_xid_uncompressed(multiple,sizeof(multiple),out,sizeof(out),&n));\n    assert(n==sizeof(declined) && !memcmp(out,declined,n));\n    const uint8_t existing[]={2,4,1,2,0,0x20};\n    const uint8_t zero[]={2,4,1,2,0,0};\n    assert(sndcp_xid_uncompressed(existing,sizeof(existing),out,sizeof(out),&n));\n    assert(n==sizeof(zero) && !memcmp(out,zero,n));\n    const uint8_t invalid[]={0xac,0x30,0};\n    assert(!llc_xid_build_response(invalid,sizeof(invalid),out,sizeof(out),&n));\n    assert(!llc_xid_build_response(req,sizeof(req),out,3,&n));\n    const uint8_t plain[]={0x16,1,0xf4};\n    assert(llc_xid_build_response(plain,sizeof(plain),out,sizeof(out),&n));\n    assert(n==sizeof(plain) && !memcmp(out,plain,n));\n    puts(\"SNDCP XID regression: PASS\");\n    return 0;\n}\n")
+          PY
+          cc -std=c11 -Wall -Wextra -Werror /tmp/sndcp-xid-test.c -o /tmp/sndcp-xid-test
+          /tmp/sndcp-xid-test
+      - name: Add opt-in transparent HTTP NAT for virtual GPRS
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("qemu/hw/gsm/gsm-bts-gprs.c")
+          s = p.read_text()
+          code = "/* Optional transparent HTTP redirection for the single emulated GPRS\n * handset.  Rewrite only its IPv4 TCP/80 connections to a locally\n * listening compatibility proxy.  Keep HTTPS, UDP and local services\n * unchanged.  Replies are translated back to the original peer. */\n#define GSM_HTTP_NAT_SLOTS 128U\n#define GSM_HTTP_ALIAS_FIRST 40000U\n#define GSM_HTTP_PROXY_PORT 8888U\n#define GSM_HTTP_NAT_IDLE_US 180000000ULL\n\ntypedef struct GSMHttpFlow {\n    bool used;\n    uint16_t guest_port;\n    uint16_t remote_port;\n    uint8_t remote_addr[4];\n    uint64_t last_us;\n} GSMHttpFlow;\n\ntypedef struct GSMHttpNat {\n    GSMHttpFlow flows[GSM_HTTP_NAT_SLOTS];\n} GSMHttpNat;\n\nstatic const uint8_t gsm_http_guest[4] = {10, 0, 2, 15};\nstatic const uint8_t gsm_http_gateway[4] = {10, 0, 2, 2};\n\nstatic uint16_t gsm_http_get16(const uint8_t *p)\n{\n    return ((uint16_t)p[0] << 8) | p[1];\n}\n\nstatic void gsm_http_put16(uint8_t *p, uint16_t value)\n{\n    p[0] = value >> 8;\n    p[1] = value & 0xff;\n}\n\nstatic uint32_t gsm_http_sum(const uint8_t *p, size_t len)\n{\n    uint32_t sum = 0;\n    while (len >= 2) {\n        sum += gsm_http_get16(p);\n        p += 2;\n        len -= 2;\n    }\n    if (len) {\n        sum += (uint16_t)p[0] << 8;\n    }\n    return sum;\n}\n\nstatic uint16_t gsm_http_finish(uint32_t sum)\n{\n    while (sum >> 16) {\n        sum = (sum & 0xffffU) + (sum >> 16);\n    }\n    return (uint16_t)~sum;\n}\n\n/* Require an entire, unfragmented IPv4 TCP packet. */\nstatic bool gsm_http_parse(const uint8_t *p, size_t len,\n                           size_t *ihl, size_t *tcp_len)\n{\n    if (len < 40 || (p[0] >> 4) != 4 || p[9] != 6 ||\n        (gsm_http_get16(p + 6) & 0x3fffU)) {\n        return false;\n    }\n    size_t h = (p[0] & 0x0fU) * 4U;\n    size_t total = gsm_http_get16(p + 2);\n    if (h < 20 || total < h + 20 || total > len) {\n        return false;\n    }\n    size_t th = (p[h + 12] >> 4) * 4U;\n    if (th < 20 || th > total - h) {\n        return false;\n    }\n    *ihl = h;\n    *tcp_len = total - h;\n    return true;\n}\n\nstatic void gsm_http_checksums(uint8_t *p, size_t ihl, size_t tcp_len)\n{\n    uint8_t *tcp = p + ihl;\n    p[10] = p[11] = 0;\n    tcp[16] = tcp[17] = 0;\n    gsm_http_put16(p + 10, gsm_http_finish(gsm_http_sum(p, ihl)));\n    uint32_t sum = gsm_http_sum(p + 12, 8) + 6U + (uint32_t)tcp_len;\n    sum += gsm_http_sum(tcp, tcp_len);\n    gsm_http_put16(tcp + 16, gsm_http_finish(sum));\n}\n\nstatic bool gsm_http_public(const uint8_t *a)\n{\n    return a[0] > 0 && a[0] < 224 &&\n        a[0] != 10 && a[0] != 127 &&\n        !(a[0] == 100 && a[1] >= 64 && a[1] <= 127) &&\n        !(a[0] == 169 && a[1] == 254) &&\n        !(a[0] == 172 && a[1] >= 16 && a[1] <= 31) &&\n        !(a[0] == 192 && (a[1] == 168 ||\n              (a[1] == 0 && (a[2] == 0 || a[2] == 2)))) &&\n        !(a[0] == 198 && (a[1] == 18 || a[1] == 19 ||\n              (a[1] == 51 && a[2] == 100))) &&\n        !(a[0] == 203 && a[1] == 0 && a[2] == 113);\n}\n\nstatic bool gsm_http_live(GSMHttpFlow *f, uint64_t now)\n{\n    if (f->used && now >= f->last_us &&\n        now - f->last_us > GSM_HTTP_NAT_IDLE_US) {\n        f->used = false;\n    }\n    return f->used;\n}\n\nstatic bool gsm_http_nat_out(GSMHttpNat *nat, uint8_t *p, size_t len,\n                             uint64_t now)\n{\n    size_t ihl, tcp_len;\n    if (!gsm_http_parse(p, len, &ihl, &tcp_len) ||\n        memcmp(p + 12, gsm_http_guest, 4)) {\n        return false;\n    }\n    uint8_t *tcp = p + ihl;\n    uint16_t guest_port = gsm_http_get16(tcp);\n    uint16_t remote_port = gsm_http_get16(tcp + 2);\n    bool direct = remote_port == GSM_HTTP_PROXY_PORT &&\n                  !memcmp(p + 16, gsm_http_gateway, 4);\n    if (!direct && (remote_port != 80 || !gsm_http_public(p + 16))) {\n        return false;\n    }\n    size_t i, slot = GSM_HTTP_NAT_SLOTS, free_slot = GSM_HTTP_NAT_SLOTS;\n    for (i = 0; i < GSM_HTTP_NAT_SLOTS; i++) {\n        GSMHttpFlow *f = &nat->flows[i];\n        if (!gsm_http_live(f, now)) {\n            if (free_slot == GSM_HTTP_NAT_SLOTS) {\n                free_slot = i;\n            }\n        } else if (f->guest_port == guest_port &&\n                   f->remote_port == remote_port &&\n                   !memcmp(f->remote_addr, p + 16, 4)) {\n            slot = i;\n            break;\n        }\n    }\n    if (slot == GSM_HTTP_NAT_SLOTS) {\n        /* Never hijack an existing connection mid-stream. */\n        if ((tcp[13] & 0x12U) != 0x02U ||\n            free_slot == GSM_HTTP_NAT_SLOTS) {\n            return false;\n        }\n        slot = free_slot;\n        GSMHttpFlow *f = &nat->flows[slot];\n        f->used = true;\n        f->guest_port = guest_port;\n        f->remote_port = remote_port;\n        memcpy(f->remote_addr, p + 16, 4);\n    }\n    nat->flows[slot].last_us = now;\n    memcpy(p + 16, gsm_http_gateway, 4);\n    gsm_http_put16(tcp, GSM_HTTP_ALIAS_FIRST + slot);\n    gsm_http_put16(tcp + 2, GSM_HTTP_PROXY_PORT);\n    gsm_http_checksums(p, ihl, tcp_len);\n    return true;\n}\n\nstatic bool gsm_http_nat_in(GSMHttpNat *nat, uint8_t *p, size_t len,\n                            uint64_t now)\n{\n    size_t ihl, tcp_len;\n    if (!gsm_http_parse(p, len, &ihl, &tcp_len) ||\n        memcmp(p + 12, gsm_http_gateway, 4) ||\n        memcmp(p + 16, gsm_http_guest, 4)) {\n        return false;\n    }\n    uint8_t *tcp = p + ihl;\n    uint16_t alias = gsm_http_get16(tcp + 2);\n    if (gsm_http_get16(tcp) != GSM_HTTP_PROXY_PORT ||\n        alias < GSM_HTTP_ALIAS_FIRST ||\n        alias >= GSM_HTTP_ALIAS_FIRST + GSM_HTTP_NAT_SLOTS) {\n        return false;\n    }\n    GSMHttpFlow *f = &nat->flows[alias - GSM_HTTP_ALIAS_FIRST];\n    if (!gsm_http_live(f, now)) {\n        return false;\n    }\n    f->last_us = now;\n    memcpy(p + 12, f->remote_addr, 4);\n    gsm_http_put16(tcp, f->remote_port);\n    gsm_http_put16(tcp + 2, f->guest_port);\n    gsm_http_checksums(p, ihl, tcp_len);\n    return true;\n}\n\n"
+          anchor = "struct GSMBtsGprs {"
+          assert s.count(anchor) == 1
+          s = s.replace(anchor, code + anchor + "\n    bool transparent_http;\n    GSMHttpNat http_nat;", 1)
+          old = """    memcpy(&frame[sizeof(*header)], packet, length);
+              gsm_bts_send_ethernet(bts, frame, sizeof(*header) + length);
+          """
+          new = """    memcpy(&frame[sizeof(*header)], packet, length);
+              if (bts->gprs->transparent_http) {
+                  gsm_http_nat_out(&bts->gprs->http_nat, frame + sizeof(*header),
+                                   length, g_get_monotonic_time());
+              }
+              gsm_bts_send_ethernet(bts, frame, sizeof(*header) + length);
+          """
+          assert s.count(old) == 1
+          s = s.replace(old,new,1)
+          old = "    sndcp_send(bts, packet, ip_length);"
+          new = """    if (bts->gprs->transparent_http && ip_length <= ETH_MTU) {
+                  uint8_t translated[ETH_MTU];
+                  memcpy(translated, packet, ip_length);
+                  if (gsm_http_nat_in(&bts->gprs->http_nat, translated,
+                                      ip_length, g_get_monotonic_time())) {
+                      sndcp_send(bts, translated, ip_length);
+                      return;
+                  }
+              }
+              sndcp_send(bts, packet, ip_length);"""
+          assert s.count(old) == 1
+          s = s.replace(old,new,1)
+          anchor = "    bts->gprs = g_new0(GSMBtsGprs, 1);"
+          assert s.count(anchor) == 1
+          s=s.replace(anchor,anchor + '\n    bts->gprs->transparent_http = g_strcmp0(g_getenv("SIEMENS_TRANSPARENT_HTTP"), "1") == 0;',1)
+          p.write_text(s)
+          Path("/tmp/http-nat-test.c").write_text("#include <assert.h>\n#include <stdbool.h>\n#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n#include <stdio.h>\n" + code + "static void packet(uint8_t p[45], const uint8_t src[4],\n                   const uint8_t dst[4], uint16_t sport,\n                   uint16_t dport, uint8_t flags)\n{\n    memset(p, 0, 45);\n    p[0] = 0x45;\n    gsm_http_put16(p+2,45);\n    p[8]=64;p[9]=6;\n    memcpy(p+12,src,4);memcpy(p+16,dst,4);\n    gsm_http_put16(p+20,sport);gsm_http_put16(p+22,dport);\n    p[32]=0x50;p[33]=flags;\n    memcpy(p+40,\"Hello\",5);\n    gsm_http_checksums(p,20,25);\n}\nstatic void valid(const uint8_t p[45])\n{\n    assert(gsm_http_finish(gsm_http_sum(p,20))==0);\n    assert(gsm_http_finish(gsm_http_sum(p+12,8)+6+25+gsm_http_sum(p+20,25))==0);\n}\nint main(void)\n{\n    const uint8_t ext1[4]={93,184,216,34}, ext2[4]={1,1,1,1};\n    const uint8_t private1[4]={192,168,1,1};\n    GSMHttpNat n={0};\n    uint8_t p[45], untouched[45];\n    packet(p,gsm_http_guest,ext1,7254,80,2);\n    assert(gsm_http_nat_out(&n,p,45,100));\n    assert(!memcmp(p+16,gsm_http_gateway,4));\n    uint16_t alias1=gsm_http_get16(p+20);\n    assert(alias1>=GSM_HTTP_ALIAS_FIRST && gsm_http_get16(p+22)==8888);\n    assert(!memcmp(p+40,\"Hello\",5));valid(p);\n    packet(p,gsm_http_guest,ext2,7254,80,2);\n    assert(gsm_http_nat_out(&n,p,45,110));\n    uint16_t alias2=gsm_http_get16(p+20);\n    assert(alias2!=alias1);valid(p);\n    packet(p,gsm_http_gateway,gsm_http_guest,8888,alias1,0x12);\n    assert(gsm_http_nat_in(&n,p,45,120));\n    assert(!memcmp(p+12,ext1,4));\n    assert(gsm_http_get16(p+20)==80 && gsm_http_get16(p+22)==7254);valid(p);\n    packet(p,gsm_http_gateway,gsm_http_guest,8888,alias2,0x18);\n    assert(gsm_http_nat_in(&n,p,45,125));\n    assert(!memcmp(p+12,ext2,4));valid(p);\n    packet(p,gsm_http_guest,ext1,7254,80,0x18);\n    assert(gsm_http_nat_out(&n,p,45,140));\n    assert(gsm_http_get16(p+20)==alias1);valid(p);\n    packet(p,gsm_http_guest,gsm_http_gateway,7254,8888,2);\n    assert(gsm_http_nat_out(&n,p,45,145));\n    uint16_t direct=gsm_http_get16(p+20);\n    assert(direct!=alias1 && direct!=alias2);\n    packet(p,gsm_http_gateway,gsm_http_guest,8888,direct,0x12);\n    assert(gsm_http_nat_in(&n,p,45,146));\n    assert(gsm_http_get16(p+20)==8888 && gsm_http_get16(p+22)==7254);\n    valid(p);\n    packet(p,gsm_http_guest,ext1,7255,443,2);\n    memcpy(untouched,p,45);assert(!gsm_http_nat_out(&n,p,45,150));\n    assert(!memcmp(p,untouched,45));\n    packet(p,gsm_http_guest,private1,7256,80,2);\n    memcpy(untouched,p,45);assert(!gsm_http_nat_out(&n,p,45,160));\n    assert(!memcmp(p,untouched,45));\n    packet(p,gsm_http_guest,ext1,7256,80,2);\n    p[6]=0x20;memcpy(untouched,p,45);\n    assert(!gsm_http_nat_out(&n,p,45,170) && !memcmp(p,untouched,45));\n    packet(p,gsm_http_gateway,gsm_http_guest,8888,alias1,0x12);\n    assert(!gsm_http_nat_in(&n,p,45,181000000ULL));\n    puts(\"Transparent HTTP NAT regression: PASS\");\n    return 0;\n}\n")
+          PY
+          cc -std=c11 -Wall -Wextra -Werror /tmp/http-nat-test.c -o /tmp/http-nat-test
+          /tmp/http-nat-test
+      - name: Install native QEMU build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bison build-essential cmake flex gettext git libaio-dev libcacard-dev libcapstone-dev libglib2.0-dev libgtk-3-dev libpixman-1-dev libpulse-dev libslirp-dev libudev-dev liburing-dev libxkbcommon-dev ninja-build pkg-config python3-venv libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libpng-dev
+      - name: Build ELF launcher and QEMU
+        run: |
+          # Only ARM is needed for PMB8875/PMB8876. Omit LTO to bound RAM on CI.
+          sed -i 's/arm-softmmu,c166-softmmu/arm-softmmu/g; s/--enable-lto/--disable-lto/g' CMakeLists.txt
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build build -j2
+          build/pmb887x-emu --version
+          build/qemu-install/bin/qemu-system-arm --version
+          build/qemu-install/bin/qemu-system-arm -object help | grep gsm-bts
+      - name: Checkout WebUI release source
+        uses: actions/checkout@v4
+        with:
+          ref: v0.3.0-win
+          path: web-project
+          persist-credentials: false
+      - name: Prepare portable Linux package
+        shell: bash
+        run: |
+          set -euxo pipefail
+          root="$GITHUB_WORKSPACE/Siemens-Universal-Web-0.3-linux-x64"
+          cp -a web-project/portable "$root"
+          rm -f "$root/build_release.py"
+          runtime="$root/work/pmb887x-emu-bin-http-proxy"
+          mkdir -p "$runtime" "$root/runtime/node"
+          cp build/pmb887x-emu "$runtime/"
+          cp -a hwdb/board "$runtime/boards"
+          cp -a build/qemu-install "$runtime/qemu"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("Siemens-Universal-Web-0.3-linux-x64/webui/server.py")
+          s=p.read_text()
+          old='QEMU_EXE = QEMU_RUNTIME / "pmb887x-emu.exe"'
+          assert s.count(old)==1
+          s=s.replace(old,'QEMU_EXE = QEMU_RUNTIME / ("pmb887x-emu.exe" if os.name == "nt" else "pmb887x-emu")')
+          s=s.replace('Native Windows web control panel', 'Native web control panel')
+          old='            headless = bool(cfg.get("headless", False))'
+          assert s.count(old)==1
+          s=s.replace(old,'            headless = os.name != "nt" or bool(cfg.get("headless", False))')
+          p.write_text(s)
+          PY
+          curl -fsSLo /tmp/node-sha.txt https://nodejs.org/dist/v26.15.1/SHASUMS256.txt
+          curl -fsSLo /tmp/node-v26.15.1-linux-x64.tar.xz https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz
+          (cd /tmp; grep '  node-v26.15.1-linux-x64.tar.xz$' node-sha.txt | sha256sum -c -)
+          tar -xJf /tmp/node-v26.15.1-linux-x64.tar.xz -C "$root/runtime/node" --strip-components=2 node-v26.15.1-linux-x64/bin/node
+          tar -xJf /tmp/node-v26.15.1-linux-x64.tar.xz -C "$root/runtime/node" --strip-components=1 node-v26.15.1-linux-x64/LICENSE
+          cat > "$root/START.sh" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cd -- "$(dirname -- "$(realpath -- "$0")")"
+          export PATH="$PWD/runtime/node:$PATH" SIEMENS_QEMU_TRANSPARENT=1 PYTHONUTF8=1
+          exec python3 -B webui/server.py --host 127.0.0.1 --port 8876 --no-browser --demo "$@"
+          SH
+          sed 's/ --demo / /' "$root/START.sh" > "$root/START-WEBUI.sh"
+          cat > "$root/INSTALL-DEPS.sh" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y python3 ca-certificates libaio1t64 libcacard0 libcapstone4 libglib2.0-0t64 libgtk-3-0t64 libpixman-1-0 libpulse0 libslirp0 libudev1 liburing2 libxkbcommon0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base libpng16-16t64
+          SH
+          chmod +x "$root/START.sh" "$root/START-WEBUI.sh" "$root/INSTALL-DEPS.sh"
+          cat > "$root/README-LINUX.md" <<'MD'
+          # Siemens Universal Web 0.3: Linux x64 (Ubuntu 24.04)
+          
+          Extract the archive. Run `./INSTALL-DEPS.sh` once to install system libraries,
+          then `./START.sh` to boot the CX70 demo into a persistent copy of the bundled flash.
+          Use `./START-WEBUI.sh` for an empty WebUI. Open http://127.0.0.1:8876 on the host.
+          For remote Linux use SSH forwarding: `ssh -N -L 8876:127.0.0.1:8876 user@server`.
+          Do not expose the server directly to the Internet. The bundled Node binary and native QEMU are Linux ELF, no Wine.
+          TCP OBEX is the intended serial path; Windows COM and drive S: are not required.
+          MD
+          "$root/runtime/node/node" --version
+          "$runtime/pmb887x-emu" --version
+          "$runtime/qemu/bin/qemu-system-arm" --version
+          ldd "$runtime/pmb887x-emu" "$runtime/qemu/bin/qemu-system-arm" | tee /tmp/siemens-ldd.txt
+          if grep -q 'not found' /tmp/siemens-ldd.txt; then exit 1; fi
+          (cd "$root"; SIEMENS_QEMU_TRANSPARENT=1 PYTHONPATH=webui PYTHONDONTWRITEBYTECODE=1 python3 -c 'import server,serial; assert server.QEMU_EXE.is_file(); print("WebUI imports OK")')
+          tar -czf "$root.tar.gz" --exclude='webui/runtime' --exclude='webui/phones' --exclude='webui/uploads' --exclude='webui/originals' --exclude='webui/backups' --exclude='webui/patched' --exclude='webui/repository' --exclude='webui/file_staging' --exclude='__pycache__' -C "$GITHUB_WORKSPACE" "$(basename "$root")"
+          sha256sum "$(basename "$root").tar.gz" > "$root.tar.gz.sha256"
+      - name: Smoke-test extracted Linux bundle
+        shell: bash
+        run: |
+          set -euxo pipefail
+          archive=Siemens-Universal-Web-0.3-linux-x64.tar.gz
+          sha256sum -c "$archive.sha256"
+          mkdir -p "/tmp/siemens acceptance"
+          tar -xzf "$archive" -C "/tmp/siemens acceptance"
+          cd "/tmp/siemens acceptance/Siemens-Universal-Web-0.3-linux-x64"
+          ./START.sh > /tmp/siemens-linux.log 2>&1 &
+          pid=$!
+          trap 'kill -INT "$pid" 2>/dev/null || true; cat /tmp/siemens-linux.log; tail -100 webui/runtime/qemu.log || true' EXIT
+          python3 - <<'PY'
+          import json,time,urllib.request
+          from pathlib import Path
+          for i in range(100):
+              try:
+                  with urllib.request.urlopen('http://127.0.0.1:8876/api/status', timeout=3) as r:
+                      status=json.load(r)
+                  print(status)
+                  if status.get('running') or status.get('emulator',{}).get('running') or status.get('qemu',{}).get('running'):
+                      with urllib.request.urlopen('http://127.0.0.1:8876/api/screen.png',timeout=5) as r: png=r.read()
+                      if png.startswith(b'\x89PNG\r\n\x1a\n') and len(png)>200:
+                          Path('/tmp/siemens-linux-lcd.png').write_bytes(png)
+                          print('Native Linux WebUI + QEMU screen endpoint PASS')
+                          break
+              except Exception as e: print(type(e).__name__,e)
+              time.sleep(2)
+          else: raise SystemExit('No successful running guest screen')
+          PY
+      - name: Upload verified Linux archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: Siemens-Universal-Web-0.3-linux-x64
+          path: Siemens-Universal-Web-0.3-linux-x64.tar.gz*
+          retention-days: 14
+      - name: Upload smoke logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Siemens-Linux-smoke
+          path: /tmp/siemens-linux*
+          if-no-files-found: ignore
