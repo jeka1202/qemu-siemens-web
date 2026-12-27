@@ -1,0 +1,50 @@
+name: E-Gold fullflash layout research
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-layout.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Analyze logical address windows without exporting firmware
+        shell: bash
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          cd "$tmp"
+          curl -fLsS --max-time 60 -o c60.bin 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/ff/C60%20fullflash.bin'
+          curl -fLsS --max-time 60 -o c60_alt.bin 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/ff/C60%20fullflash%204.14%20mb.bin'
+          curl -fLsS --max-time 60 -o m55.bin 'https://firmware.center/firmware/Siemens/M55%20%28Barracuda%29/Flash%20Files/v.91/ff/Joker_BCoreBug_noTP.bin'
+          python - <<'PY'
+          import pathlib,hashlib,collections,json
+          M=1024*1024
+          report={}
+          for f in sorted(pathlib.Path(".").glob("*.bin")):
+              raw=f.read_bytes()
+              base=16*M-len(raw)
+              groups=collections.defaultdict(list)
+              pages=[]
+              for i in range(0,len(raw),M):
+                  p=raw[i:i+M]
+                  sh=hashlib.sha256(p).hexdigest()
+                  groups[sh].append(hex(i+base))
+                  empty=p.count(255)/len(p)
+                  pages.append({"addr":hex(base+i),"erased_percent":round(100*empty,2),"all_zero":not any(p),"digest_prefix":sh[:12]})
+              report[f.name]={"size":len(raw),"base":hex(base),"sha256":hashlib.sha256(raw).hexdigest(),"windows":pages,
+                              "identical_1MiB_windows":[v for v in groups.values() if len(v)>1]}
+          print(json.dumps(report,indent=2))
+          PY
+      - name: Confirm available flash descriptors
+        shell: bash
+        run: |
+          git init "$RUNNER_TEMP/hwdb"
+          git -C "$RUNNER_TEMP/hwdb" remote add origin https://github.com/siemens-mobile-hacks/hwdb.git
+          git -C "$RUNNER_TEMP/hwdb" fetch --depth=1 origin d8b71eca5df305e46f3f96cd2920fab945311d03
+          git -C "$RUNNER_TEMP/hwdb" ls-tree -r --name-only FETCH_HEAD | grep -Ei '8856|2212|c60|pmb7850' | head -70 || true
+          rm -rf "$RUNNER_TEMP/hwdb"
