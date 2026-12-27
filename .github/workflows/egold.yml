@@ -39,11 +39,24 @@ jobs:
             file="$RUNNER_TEMP/egold-images/$model.bin"
             if curl -fLsS --retry 1 --max-time 75 -o "$file" "$url"; then
               python egold/probe.py "$file" --model "$model" --instructions 25000000 --low-ram --report "reports/$model.json" || echo "$model probe blocked"
+              python egold/probe.py "$file" --model "$model" --entry 0x800000 --instructions 25000000 --low-ram --freeze-watchdog --report "reports/$model-watchdog-diagnostic.json" || echo "$model diagnostic blocked"
             else
               echo "$model image server unavailable; no firmware execution claimed"
             fi
             rm -f "$file"
           done
+      - name: Inspect historical MobJoy packages without executing
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/mobjoy"
+          for item in emul_v03 manual_v03; do
+            if curl -fLsS --retry 0 --max-time 20 -o "$RUNNER_TEMP/mobjoy/$item.zip" "https://mobjoy.narod.ru/$item.zip"; then
+              unzip -Z1 "$RUNNER_TEMP/mobjoy/$item.zip" | head -60 || true
+            else
+              echo "$item unavailable"
+            fi
+          done
+          rm -rf "$RUNNER_TEMP/mobjoy"
       - name: Package only source and reports
         if: always()
         run: |
