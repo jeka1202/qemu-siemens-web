@@ -91,6 +91,12 @@ jobs:
           PY
             fi
           fi
+          if test -f "$RUNNER_TEMP/mobjoy/emul_v03.zip"; then
+            unzip -p "$RUNNER_TEMP/mobjoy/emul_v03.zip" GEN_BOOT.BIN > "$RUNNER_TEMP/mobjoy/gen_boot.bin"
+            if curl -fLsS --retry 0 --max-time 30 -o "$RUNNER_TEMP/mobjoy/C60.bin" 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/ff/C60%20fullflash.bin'; then
+              python egold/probe.py "$RUNNER_TEMP/mobjoy/C60.bin" --model C60 --entry 0 --instructions 200000 --low-ram --irom "$RUNNER_TEMP/mobjoy/gen_boot.bin" --report reports/C60-mobjoy-irom-diagnostic.json || echo "Historical IROM not compatible"
+            fi
+          fi
           rm -rf "$RUNNER_TEMP/mobjoy"
       - name: Package only source and reports
         if: always()
