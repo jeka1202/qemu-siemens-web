@@ -44,6 +44,8 @@ class EarlyMemory:
         self.cpu = cpu
         self.ram = bytearray(image[:2*MIB])
         self.ram_writes = 0
+        self.min_write = LIMIT
+        self.max_write = -1
         self.blocked = None
     def read(self, address):
         address &= LIMIT-1
@@ -53,6 +55,8 @@ class EarlyMemory:
         if address < len(self.ram):
             self.ram[address] = value
             self.ram_writes += 1
+            self.min_write = min(self.min_write,address)
+            self.max_write = max(self.max_write,address)
         else:
             if self.blocked is None:
                 self.blocked={"address":hex(address),"pc":hex(self.cpu.pc)}
@@ -77,6 +81,7 @@ def probe(image, model, entry, budget, low_ram=False):
             "entry": hex(entry), "status": "flash-write-unmodelled" if bus and bus.blocked else str(result.reason),
             "low_ram_hypothesis": low_ram,
             "ram_writes": bus.ram_writes if bus else 0,
+            "ram_write_range": [hex(bus.min_write),hex(bus.max_write)] if bus and bus.ram_writes else None,
             "blocked_flash_write": bus.blocked if bus else None,
             "pc": hex(cpu.pc), "instructions": cpu.instructions,
             "cycles": cpu.cycles, "einit": bool(cpu.einit_done),
@@ -93,8 +98,8 @@ def main():
     ap.add_argument("--report", type=Path)
     ap.add_argument("--low-ram", action="store_true", help="experimental writable low 2 MiB bus window")
     args = ap.parse_args()
-    if not 1 <= args.instructions <= 1000000:
-        ap.error("Instruction limit must be between 1 and 1,000,000")
+    if not 1 <= args.instructions <= 30000000:
+        ap.error("Instruction limit must be between 1 and 30,000,000")
     if args.flash.stat().st_size not in (14*MIB, LIMIT):
         ap.error("Expected logical raw 14 or 16 MiB image")
     raw = args.flash.read_bytes()
