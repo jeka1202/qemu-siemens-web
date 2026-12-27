@@ -1,4 +1,4 @@
-name: Publish Linux x64 test release
+name: Finalize Linux x64 release
 on:
   workflow_dispatch:
   push:
@@ -8,30 +8,47 @@ on:
       - '.github/workflows/publish-linux.yml'
 permissions:
   contents: write
-  actions: read
 jobs:
-  publish-linux:
+  finalize-linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: Siemens-Universal-Web-0.3-linux-x64
-          run-id: 52131778523
-          github-token: ${{ github.token }}
-          path: release
-      - name: Verify exact CI archive
-        shell: bash
-        run: |
-          cd release
-          sha256sum -c Siemens-Universal-Web-0.3-linux-x64.tar.gz.sha256
-          printf '%s  %s\n' '78bb88961fba08cd91f26125f50a6f4a6fa5b5b974acaaabdf58e299ae7566d7' Siemens-Universal-Web-0.3-linux-x64.tar.gz | sha256sum -c -
-      - name: Publish separate Linux prerelease
+          persist-credentials: false
+      - name: Verify the already published Linux archive
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          if gh release view v0.3.0-linux-x64 --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            echo 'Existing release left unchanged.'
-          else
-            gh release create v0.3.0-linux-x64 release/Siemens-Universal-Web-0.3-linux-x64.tar.gz release/Siemens-Universal-Web-0.3-linux-x64.tar.gz.sha256 --repo "${{ github.repository }}" --target 22c0f02260a496692cd88c173b60d70c1a5e15c3 --title 'Siemens Universal Web 0.3 — Linux x64 (test)' --prerelease --notes 'Native Linux ELF QEMU and launcher for Ubuntu 24.04 x64. Includes the already-approved CX70 demo snapshot and WebUI/BalletMini. CI compiled and successfully started QEMU, WebUI and the LCD endpoint. Independent Ubuntu VM live filesystem/guest browsing validation is pending. Extract, run INSTALL-DEPS.sh, then START.sh. Remote access: SSH port forwarding, loopback only. Windows release unchanged.'
+          mkdir -p release
+          gh release download v0.3.0-linux-x64 --repo "${{ github.repository }}" --pattern 'Siemens-Universal-Web-0.3-linux-x64.tar.gz' --dir release
+          cd release
+          printf '%s  %s\n' '78bb88961fba08cd91f26125f50a6f4a6fa5b5b974acaaabdf58e299ae7566d7' Siemens-Universal-Web-0.3-linux-x64.tar.gz | sha256sum -c -
+      - name: Add provenance and verified test results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          cat > /tmp/siemens-release-notes.md <<'NOTES'
+          ## Siemens Universal Web 0.3 — Linux x64
+          
+          Нативная сборка для Ubuntu 24.04 x64 (ELF, без Wine). QEMU 11.2.0, WebUI, live OBEX, менеджер VKP, виртуальная GSM/GPRS-сеть и локальный BalletMiniServer. В архиве тот же разрешённый демонстрационный CX70 FW56.
+          
+          **Запуск:** распаковать TAR.GZ, выполнить `./INSTALL-DEPS.sh`, затем `./START.sh`. WebUI: `http://127.0.0.1:8876`. На удалённом сервере использовать SSH-туннель; не публиковать файловый API напрямую в интернет. `START-WEBUI.sh` запускает без демо.
+          
+          **Проверено на Ubuntu 24.04 x64:** CX70 FW56 и CX75 FW25 загрузились до рабочего LCD; живой OBEX записал, прочитал и удалил тестовые файлы (34 и 21 байт с совпадением SHA-256 соответственно). CX70 зарегистрировался в виртуальной GSM-сети, локальный BalletMiniServer отвечает. Реальный гостевой веб-сёрфинг в Linux, большие файлы OBEX и остальные модели не проверены. CX75 тестировался с отключённым GSM и пересчётом OTP на копии.
+          
+          **Благодарности и происхождение:** [Siemens Mobile Hackers / PMB887x-emu](https://github.com/siemens-mobile-hacks/pmb887x-emu/tree/451186485c8ab6ad7dcaf7fc9dede0e8f8c31f13), [Azq2 / QEMU PMB887x](https://github.com/Azq2/qemu-pmb887x/tree/0a9c588e71460e68cc5c9b96b68ad020a95094a1), [hwdb](https://github.com/siemens-mobile-hacks/hwdb), [BalletMiniServer (Kirill Zhumarin, MIT)](https://github.com/siemens-mobile-hacks/ballet-mini-server/tree/77c196966de881eb9f1a93b9ac2027ebae837394), [архив ELF](https://archive.perk11.info/elf/platform_SGOLD.html), [firmware.center](https://firmware.center/firmware/Siemens/), [Kibab patches](https://patches.kibab.com/). Исходная аппаратная эмуляция принадлежит upstream-разработчикам; собственные доработки — WebUI, интеграция и изменения SNDCP/XID, HTTP NAT и BalletMini.
+          
+          [Подробное описание и лицензии](https://github.com/jeka1202/qemu-siemens-web/blob/main/README.md) · [Точная сборка и патчи](https://github.com/jeka1202/qemu-siemens-web/blob/22c0f02260a496692cd88c173b60d70c1a5e15c3/.github/workflows/native-linux.yml) · [Успешный CI](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52131778523).
+          
+          SHA-256 TAR.GZ: `78bb88961fba08cd91f26125f50a6f4a6fa5b5b974acaaabdf58e299ae7566d7`. Архив не пересобирался после тестирования. Windows-релиз не изменён.
+          
+          **English:** Native Linux x64 build for Ubuntu 24.04; tested CX70 FW56 and CX75 FW25 on an Ubuntu VM with real LCD and small live OBEX round trips. Guest browsing, large transfers and other firmware revisions remain unverified. See the linked README for upstream credits, exact pinned commits, build patches, and launch instructions.
+          NOTES
+          gh release edit v0.3.0-linux-x64 --repo "${{ github.repository }}" --title "Siemens Universal Web 0.3 — Linux x64" --prerelease=false --latest=false --notes-file /tmp/siemens-release-notes.md
+          if ! gh release view v0.3.0-linux-x64 --repo "${{ github.repository }}" --json assets --jq '.assets[].name' | grep -Fxq 'PMB887x-emu-GPL-2.0.txt'; then
+            gh release upload v0.3.0-linux-x64 LICENSES/PMB887x-emu-GPL-2.0.txt --repo "${{ github.repository }}"
           fi
+          gh release view v0.3.0-linux-x64 --repo "${{ github.repository }}" --json url,isPrerelease,assets --jq '{url,isPrerelease,assets:[.assets[].name]}'
