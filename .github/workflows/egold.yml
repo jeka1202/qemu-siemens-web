@@ -40,6 +40,9 @@ jobs:
             if curl -fLsS --retry 1 --max-time 75 -o "$file" "$url"; then
               python egold/probe.py "$file" --model "$model" --instructions 25000000 --low-ram --report "reports/$model.json" || echo "$model probe blocked"
               python egold/probe.py "$file" --model "$model" --entry 0x800000 --instructions 25000000 --low-ram --freeze-watchdog --report "reports/$model-watchdog-diagnostic.json" || echo "$model diagnostic blocked"
+              if [ "$model" = M55 ]; then
+                python egold/probe.py "$file" --model M55 --entry 0 --instructions 200000 --low-ram --observe-unmodelled --report reports/M55-reset-diagnostic.json || true
+              fi
             else
               echo "$model image server unavailable; no firmware execution claimed"
             fi
