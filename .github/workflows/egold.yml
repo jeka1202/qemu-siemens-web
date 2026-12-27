@@ -56,6 +56,35 @@ jobs:
               echo "$item unavailable"
             fi
           done
+          python - <<'PY'
+          import os, zipfile, pathlib, hashlib, re
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"mobjoy"
+          for z in root.glob("*.zip"):
+              with zipfile.ZipFile(z) as a:
+                  for item in a.infolist():
+                      print("ENTRY",item.filename,item.file_size)
+                      if item.filename.lower().endswith((".bin",".inp")) and item.file_size < 2**20:
+                          data=a.read(item)
+                          print("sha256",hashlib.sha256(data).hexdigest())
+                          if item.filename.lower().endswith(".inp"):
+                              # Only show script command mnemonics, not full scripts
+                              print("tokens",sorted(set(re.findall(r"(?m)^\s*([A-Za-z_]{2,20})\b",data.decode("cp1251",errors="replace"))))[:30])
+                      if item.filename.lower()=="manual.doc":
+                          (root/"manual.doc").write_bytes(a.read(item))
+          PY
+          if test -f "$RUNNER_TEMP/mobjoy/manual.doc"; then
+            if ! command -v antiword >/dev/null; then sudo apt-get -qq update >/dev/null && sudo apt-get -qq install -y antiword >/dev/null || true; fi
+            if command -v antiword >/dev/null; then
+              antiword -m UTF-8.txt "$RUNNER_TEMP/mobjoy/manual.doc" > "$RUNNER_TEMP/mobjoy/manual.txt" || true
+              python - <<'PY'
+          import os, pathlib, re
+          text=(pathlib.Path(os.environ["RUNNER_TEMP"])/"mobjoy/manual.txt").read_text(errors="replace")
+          print("Manual character count:",len(text))
+          print("Mentioned file names:",sorted(set(re.findall(r"(?i)\b[A-Za-z0-9_-]+\.(?:exe|bin|inp|txt|map)\b",text))))
+          print("Hex constants:",sorted(set(re.findall(r"(?i)\b(?:0x[0-9a-f]{4,8}|[0-9a-f]{4,8}h)\b",text)))[:90])
+          PY
+            fi
+          fi
           rm -rf "$RUNNER_TEMP/mobjoy"
       - name: Package only source and reports
         if: always()
