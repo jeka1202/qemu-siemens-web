@@ -1,0 +1,8 @@
+*.bin
+*.fbk
+*.zip
+*.rar
+*.7z
+*.json
+__pycache__/
+.venv/
