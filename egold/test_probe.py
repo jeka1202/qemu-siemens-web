@@ -27,6 +27,14 @@ class Tests(unittest.TestCase):
         result=probe(bytes(image),"C60",0x200000,1)
         self.assertEqual(result["instructions"],1,result)
         self.assertEqual(result["pc"],"0x200004",result)
+    def test_ram_window(self):
+        # MOV R0,#1234 and MOV [0],R0: use direct test of the mapped bus
+        image=bytearray(b"\xff"*LIMIT)
+        image[0x200000:0x200008]=bytes.fromhex("E6 F0 34 12 E6 F0 34 12")
+        r=probe(bytes(image),"C60",0x200000,1,low_ram=True)
+        self.assertEqual(r["instructions"],1,r)
+        self.assertEqual(r["pc"],"0x200004",r)
+        self.assertTrue(r["low_ram_hypothesis"])
     def test_empty_entry_not_executed(self):
         r=probe(b"\xff"*LIMIT,"M55",0x800000,10)
         self.assertEqual(r["status"],"empty-entry")
