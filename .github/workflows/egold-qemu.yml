@@ -1,0 +1,75 @@
+name: E-Gold native QEMU C166
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-qemu.yml','egold/qemu/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: egold-native-qemu
+  cancel-in-progress: true
+jobs:
+  native-c166:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch exact upstream sources
+        shell: bash
+        run: |
+          set -eux
+          mkdir -p upstream
+          git init upstream/qemu
+          git -C upstream/qemu remote add origin https://github.com/siemens-mobile-hacks/qemu-pmb887x.git
+          git -C upstream/qemu fetch --depth=1 origin 2538e0da40df842a2009849614e9c7bcc2cc0851
+          git -C upstream/qemu checkout --detach FETCH_HEAD
+          git init upstream/hwdb
+          git -C upstream/hwdb remote add origin https://github.com/siemens-mobile-hacks/hwdb.git
+          git -C upstream/hwdb fetch --depth=1 origin d8b71eca5df305e46f3f96cd2920fab945311d03
+          git -C upstream/hwdb checkout --detach FETCH_HEAD
+          git init upstream/egold-dev
+          git -C upstream/egold-dev remote add origin https://github.com/siemens-mobile-hacks/egold-dev.git
+          git -C upstream/egold-dev fetch --depth=1 origin 36b50f198be6b5c96657ab8e8f015e04610c241f
+          git -C upstream/egold-dev checkout --detach FETCH_HEAD
+          git -C upstream/qemu log -1 --format='%H %s'
+          git -C upstream/hwdb log -1 --format='%H %s'
+          git -C upstream/egold-dev log -1 --format='%H %s'
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bison build-essential flex git pkg-config python3-venv ninja-build gettext libglib2.0-dev libpixman-1-dev libpng-dev libslirp-dev libcapstone-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+      - name: Configure QEMU C166 target only
+        shell: bash
+        run: |
+          mkdir -p upstream/qemu/build
+          cd upstream/qemu/build
+          ../configure --target-list=c166-softmmu --disable-werror --disable-docs --disable-install-blobs --disable-tests --without-default-features -Dbuildtype=release --disable-qom-cast-debug --enable-trace-backends=log --enable-hmp --enable-gettext --enable-iconv --enable-pixman --enable-png --enable-gstreamer --enable-tcg --enable-capstone --enable-slirp --enable-vvfat --enable-qcow1
+      - name: Compile native QEMU
+        run: ninja -C upstream/qemu/build -j"$(nproc)" qemu-system-c166
+      - name: Hardware smoke test
+        run: |
+          mkdir -p reports
+          upstream/qemu/build/qemu-system-c166 --version | tee reports/qemu-version.txt
+          upstream/qemu/build/qemu-system-c166 -machine help | tee reports/machines.txt
+          upstream/qemu/build/qemu-system-c166 -cpu help | tee reports/cpus.txt
+          python egold/qemu/smoke.py upstream/qemu/build/qemu-system-c166 upstream/hwdb/board/siemens-c60.toml upstream/egold-dev/rom/brom/pmb7850.bin --output reports/qemu-smoke.json
+      - name: Archive native binary, board and reports
+        if: success()
+        run: |
+          mkdir -p dist/Siemens-EGold-native
+          cp upstream/qemu/build/qemu-system-c166 dist/Siemens-EGold-native/
+          cp upstream/qemu/COPYING dist/Siemens-EGold-native/QEMU-COPYING
+          cp upstream/hwdb/board/siemens-c60.toml dist/Siemens-EGold-native/
+          cp egold/qemu/{smoke.py,README.md} dist/Siemens-EGold-native/
+          cp -r reports dist/Siemens-EGold-native/
+          ldd dist/Siemens-EGold-native/qemu-system-c166 > dist/Siemens-EGold-native/dependencies.txt
+          tar -czf dist/Siemens-EGold-native-linux-x64.tar.gz -C dist Siemens-EGold-native
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Siemens-EGold-native-C166
+          path: |
+            reports/
+            dist/Siemens-EGold-native-linux-x64.tar.gz
+          retention-days: 14
