@@ -62,7 +62,7 @@ class EarlyMemory:
                 self.blocked={"address":hex(address),"pc":hex(self.cpu.pc)}
             self.cpu.request_stop()
 
-def probe(image, model, entry, budget, low_ram=False):
+def probe(image, model, entry, budget, low_ram=False, freeze_watchdog=False):
     # This is an explicit entry-point experiment, not a claim of reset boot.
     with sim.Simulator(image, board=board(model)) as cpu:
         bus = EarlyMemory(image,cpu) if low_ram else None
@@ -73,19 +73,22 @@ def probe(image, model, entry, budget, low_ram=False):
         if image[entry:entry+8] in (b"\xff"*8, b"\x00"*8):
             return {"entry": hex(entry), "status": "empty-entry"}
         cpu.pc = entry
-        # Always report missing hardware. Do not conceal the watchdog.
+        # Only freeze watchdog for an explicitly labelled diagnostic run.
+        cpu.watchdog_frozen = freeze_watchdog
         cpu.stop_on_unmodelled = True
         cpu.stop_on_reset = True
         result = cpu.cont(budget)
         return {
             "entry": hex(entry), "status": "flash-write-unmodelled" if bus and bus.blocked else str(result.reason),
             "low_ram_hypothesis": low_ram,
+            "watchdog_frozen_for_diagnostics": freeze_watchdog,
             "ram_writes": bus.ram_writes if bus else 0,
             "ram_write_range": [hex(bus.min_write),hex(bus.max_write)] if bus and bus.ram_writes else None,
             "blocked_flash_write": bus.blocked if bus else None,
             "pc": hex(cpu.pc), "instructions": cpu.instructions,
             "cycles": cpu.cycles, "einit": bool(cpu.einit_done),
             "resets": int(cpu.reset_total),
+            "reset_log": [str(x)[:180] for x in cpu.resets[-3:]],
             "unmodelled": [str(x)[:250] for x in cpu.unmodelled[:12]],
         }
 
@@ -96,6 +99,7 @@ def main():
     ap.add_argument("--entry", type=lambda x:int(x,0), action="append")
     ap.add_argument("--instructions", type=int, default=50000)
     ap.add_argument("--report", type=Path)
+    ap.add_argument("--freeze-watchdog", action="store_true",help="diagnostic only: ignore watchdog timeout")
     ap.add_argument("--low-ram", action="store_true", help="experimental writable low 2 MiB bus window")
     args = ap.parse_args()
     if not 1 <= args.instructions <= 30000000:
@@ -112,7 +116,7 @@ def main():
               "logical_base":hex(base),"lcd_boot_verified":False,
               "stage":"cpu-bringup","runs":[]}
     for entry in entries:
-        report["runs"].append(probe(image,args.model,entry,args.instructions,args.low_ram))
+        report["runs"].append(probe(image,args.model,entry,args.instructions,args.low_ram,args.freeze_watchdog))
     assert hashlib.sha256(args.flash.read_bytes()).hexdigest() == report["sha256"]
     report["original_unchanged"] = True
     out = json.dumps(report, indent=2)
