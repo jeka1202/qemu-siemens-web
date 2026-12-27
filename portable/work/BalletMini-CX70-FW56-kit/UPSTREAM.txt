@@ -1,0 +1,3 @@
+BalletMiniServer: https://github.com/siemens-mobile-hacks/ballet-mini-server
+ElfPack: https://github.com/siemens-mobile-hacks/elfloader3/blob/5f3eaf982ed22de5f39f7ea2a3811dcde83af3dd/release/ElfPack_CX70sw56.vkp
+ELF clients: https://archive.perk11.info/elf/platform_SGOLD.html

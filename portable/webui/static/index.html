@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Siemens Universal Web</title>
+  <link rel="stylesheet" href="style.css?v=20261226-viewport4">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Siemens Universal Web</h1>
+      <div class="subtitle">Siemens x65 / x75 / SG2 • QEMU 11.2.0</div>
+    </div>
+    <button type="button" class="btn" id="viewPanelsBtn" aria-pressed="false">Панели</button>
+    <div id="runBadge" class="badge stopped"><span class="dot"></span><span>QEMU остановлен</span></div>
+  </header>
+
+  <main class="layout">
+    <section class="phone-column">
+      <div class="phone-tools">
+        <label>LCD <select id="scaleSelect"><option value="auto" selected>Auto</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+        <button type="button" class="btn" id="phoneFocusBtn" aria-pressed="false">Телефон крупно</button>
+      </div>
+      <div class="phone-shell">
+        <div class="phone-brand">SIEMENS</div>
+        <div class="lcd-slot"><div class="screen-bezel">
+          <div id="screenPlaceholder" class="screen-placeholder">Экран QEMU<br><small>Запусти эмулятор</small></div>
+          <img id="phoneScreen" alt="QEMU LCD" draggable="false">
+        </div>
+
+</div>
+        <div class="soft-row">
+          <button class="phone-key soft" data-key="left_soft"><span>ЛЕВАЯ</span><small>F1</small></button>
+          <button class="phone-key nav" data-key="up"><span>▲</span><small>↑</small></button>
+          <button class="phone-key soft" data-key="right_soft"><span>ПРАВАЯ</span><small>F2</small></button>
+        </div>
+        <div class="nav-row">
+          <button class="phone-key nav" data-key="left"><span>◀</span></button>
+          <button class="phone-key nav center" data-key="center"><span>OK</span><small>Enter</small></button>
+          <button class="phone-key nav" data-key="right"><span>▶</span></button>
+        </div>
+        <div class="call-row">
+          <button class="phone-key call send" data-key="send"><span>☎</span><small>F3</small></button>
+          <button class="phone-key nav" data-key="down"><span>▼</span><small>↓</small></button>
+          <button class="phone-key call end" data-key="end"><span>☎</span><small>F4 / Esc</small><i id="endWarn">↩</i></button>
+        </div>
+
+        <div class="digits">
+          <button class="phone-key digit" data-key="1"><b>1</b><small>.,?</small></button>
+          <button class="phone-key digit" data-key="2"><b>2</b><small>abc</small></button>
+          <button class="phone-key digit" data-key="3"><b>3</b><small>def</small></button>
+          <button class="phone-key digit" data-key="4"><b>4</b><small>ghi</small></button>
+          <button class="phone-key digit" data-key="5"><b>5</b><small>jkl</small></button>
+          <button class="phone-key digit" data-key="6"><b>6</b><small>mno</small></button>
+          <button class="phone-key digit" data-key="7"><b>7</b><small>pqrs</small></button>
+          <button class="phone-key digit" data-key="8"><b>8</b><small>tuv</small></button>
+          <button class="phone-key digit" data-key="9"><b>9</b><small>wxyz</small></button>
+          <button class="phone-key digit" data-key="star"><b>*</b><small>Numpad *</small></button>
+          <button class="phone-key digit" data-key="0"><b>0</b><small>+</small></button>
+          <button class="phone-key digit" data-key="hash"><b>#</b><small>Numpad /</small></button>
+        </div>
+      </div>
+
+      <div class="aux-keys">
+        <button class="phone-key aux" data-key="browser">WWW <small>F9</small></button>
+        <button class="phone-key aux" data-key="vol_up">VOL +</button>
+        <button class="phone-key aux" data-key="vol_down">VOL −</button>
+        <button class="phone-key aux optional" data-key="camera">CAM <small>F8</small></button>
+        <button class="phone-key aux optional" data-key="music">♪ <small>F5</small></button>
+        <button class="phone-key aux optional" data-key="play">▶ <small>F6</small></button>
+        <button class="phone-key aux optional" data-key="ptt">PTT <small>F7</small></button>
+      </div>
+
+      <div class="key-debug card compact">
+        <div><span>Последняя кнопка:</span> <b id="lastKey">—</b></div>
+        <div><span>QCode:</span> <code id="lastQcode">—</code></div>
+        <div id="boardKeyWarning" class="warning hidden"></div>
+      </div>
+    </section>
+
+    <section class="control-column">
+      <nav class="tabs">
+        <button class="tab active" data-tab="emulator">Эмулятор</button>
+        <button class="tab" data-tab="patches">Патчи</button>
+        <button class="tab" data-tab="files">Файлы</button>
+        <button class="tab" data-tab="logs">Логи</button>
+      </nav>
+
+      <div id="tab-emulator" class="tab-panel active">
+        <div class="card">
+          <h2>Запуск QEMU</h2>
+          <div class="button-row primary-row">
+            <button id="startBtn" class="btn primary">▶ Запустить</button>
+            <button id="stopBtn" class="btn danger-btn" disabled>■ Остановить</button>
+            <button id="resetBtn" class="btn" disabled>↻ Reset</button>
+            <button id="pauseBtn" class="btn" disabled>Ⅱ Pause</button>
+            <button id="resumeBtn" class="btn" disabled>▶ Resume</button>
+          </div>
+          
+          <div class="form-grid">
+            <label class="span2">FullFlash
+              <select id="flashSelect"></select>
+            </label>
+            <label>Board
+              <select id="boardSelect"></select>
+            </label>
+            <label>SIM
+              <select id="simSelect">
+                <option value="none">none — без SIM</option>
+                <option value="virtual">virtual SIM</option>
+              </select>
+            </label>
+            <label>Startup
+              <select id="startupSelect">
+                <option>ONLINE</option><option>OFFLINE</option><option>PTEST</option>
+              </select>
+            </label>
+            <label>Timing
+              <select id="timingSelect">
+                <option value="precise">precise-clocks=on</option>
+                <option value="fast">fast — без -icount</option>
+              </select>
+            </label>
+            <label>Operator
+              <input id="operatorInput" value="00101" spellcheck="false">
+            </label>
+
+            <label>USART0 backend
+              <select id="serialBackendSelect">
+                <option value="webui_tcp">WebUI LiveFS TCP :4557</option>
+                <option value="virtual_com">Виртуальная COM-пара</option>
+              </select>
+            </label>
+            <label id="serialQemuDeviceLabel">QEMU endpoint (гостевой COM1)
+              <input id="serialQemuDeviceInput" value="COM8" spellcheck="false" placeholder="COM8">
+            </label>
+            <label id="serialWebuiDeviceLabel">WebUI endpoint (AT/OBEX)
+              <input id="serialWebuiDeviceInput" value="COM9" spellcheck="false" placeholder="COM9">
+            </label>
+            <label id="serialBaudrateLabel">Скорость COM
+              <select id="serialBaudrateSelect"><option>115200</option><option>57600</option><option>230400</option></select>
+            </label>
+            <details class="span2 advanced-otp"><summary>Дополнительные параметры OTP</summary>
+            <label class="span2">OTP0
+              <input id="otp0Input" spellcheck="false">
+            </label>
+            <label class="span2">OTP1
+              <input id="otp1Input" spellcheck="false">
+            </label>
+            </details>
+          </div>
+          <div class="checks">
+            <label><input type="checkbox" id="headlessCheck"> Без отдельного окна QEMU</label>
+            <label><input type="checkbox" id="packetTraceCheck"> Трассировка GSM/IP (PCAP, локально)</label>
+            <label><input type="checkbox" id="transparentProxyCheck" disabled> Прозрачный HTTP-прокси (для встроенного браузера; Opera Mini: выкл.)</label>
+            <label><input type="checkbox" id="persistentCheck" checked> Постоянное хранилище — работать с копией <code>phone.bin</code></label>
+            <label><input type="checkbox" id="mmcCheck"> Подключить виртуальную MMC/RS-MMC <span class="hint">экспериментально</span></label>
+            <label><input type="checkbox" id="writableCheck"> Изменять выбранный исходный .bin напрямую <strong class="danger">опасно</strong></label>
+          </div>
+<div id="actionStatus" class="action-status"></div>
+        </div>
+
+        <div class="card">
+          <h2>GSM / GPRS</h2>
+          <p class="hint">В телефоне включите GPRS, выберите профиль APN <code>internet</code> и отключите прокси. Проверка модема доступна, только когда OBEX отключён.</p>
+          <p class="hint">Контрольный адрес для браузера прошивки: <code>http://10.0.2.2:8876/gprs-test</code></p>
+          <div class="button-row">
+            <button type="button" class="btn" id="gprsStatusBtn">Проверить GPRS</button>
+            <button type="button" class="btn primary" id="gprsAttachBtn">Автоподключение GPRS</button>
+            <button type="button" class="btn" id="gprsPdpBtn">Тест PDP</button>
+          </div>
+          <p class="hint"><b>Siemens Web Proxy:</b> <code>http://10.0.2.2:8888/</code> &mdash; упрощённые страницы HTTPS. Для браузера: HTTP-прокси 10.0.2.2, порт 8888.</p>
+          <pre id="gprsResult" class="patch-result" aria-live="polite">Ожидание проверки. Регистрация GSM не равна доступу в интернет.</pre>
+        </div>
+        <div class="card status-card">
+          <h2>Состояние</h2>
+          <dl>
+            <dt>PID</dt><dd id="pidVal">—</dd>
+            <dt>Uptime</dt><dd id="uptimeVal">—</dd>
+            <dt>QMP</dt><dd id="qmpVal">—</dd>
+            <dt>USART0</dt><dd id="serialBackendVal">—</dd>
+            <dt>FullFlash</dt><dd id="currentFlash">—</dd>
+            <dt>Исходный FF</dt><dd id="sourceFlashVal">—</dd>
+            <dt>Профиль</dt><dd id="profileVal">—</dd>
+            <dt>Board</dt><dd id="currentBoard">—</dd>
+          </dl>
+          <p class="hint">Кнопки браузера отправляются в QEMU через QMP как отдельные события нажатия и отпускания. Поэтому удержание клавиши работает корректно.</p>
+        </div>
+
+        <div class="card">
+          <h2>Загрузить свой FullFlash</h2>
+          <div class="upload-row">
+            <input type="file" id="ffUpload" accept=".bin,application/octet-stream">
+            <button id="ffUploadBtn" class="btn">Загрузить в проект</button>
+          </div>
+          <div class="hint">Файл сохраняется в <code>webui/uploads/</code> и после загрузки появляется в списке FullFlash.</div>
+        </div>
+      </div>
+
+
+      <div id="tab-patches" class="tab-panel">
+        <div class="card">
+          <div class="patch-head">
+            <div>
+              <h2>Репозиторий патчей</h2>
+              <div class="hint">Онлайн-каталог Kibab + локальный Patch Manager. Модель и версия прошивки определяются по выбранному FullFlash автоматически.</div>
+            </div>
+            <button id="patchRefreshBtn" class="btn small">↻ Обновить</button>
+          </div>
+
+          <div class="patch-target-box">
+            <span>Текущий FullFlash</span>
+            <b id="patchTargetName">—</b>
+            <small id="patchTargetHint">Берётся из запущенного QEMU или из выбора на вкладке «Эмулятор».</small>
+          </div>
+
+          <div class="patch-mode-tabs">
+            <button id="patchModeRepoBtn" class="patch-mode-tab active" type="button">☁ Репозиторий Kibab</button>
+            <button id="patchModeLocalBtn" class="patch-mode-tab" type="button">💾 Локальные</button>
+          </div>
+
+          <div id="patchRepoPane" class="patch-mode-pane active">
+            <div class="repo-toolbar">
+              <label>Телефон
+                <select id="repoModelSelect"><option value="">Авто</option></select>
+              </label>
+              <label>Прошивка
+                <select id="repoSwSelect"><option value="">Авто</option></select>
+              </label>
+              <label>Тип патча
+                <select id="repoTypeSelect"><option value="">Все типы</option></select>
+              </label>
+              <label class="repo-search-label">Поиск
+                <input id="repoSearchInput" type="search" placeholder="Название, ID, автор…" autocomplete="off">
+              </label>
+              <button id="repoAutoBtn" class="btn small" type="button">Авто</button>
+              <button id="repoSyncBtn" class="btn small" type="button">↻ Синхронизировать</button>
+            </div>
+            <div id="repoTargetInfo" class="repo-target-info">Определяю модель и SW…</div>
+
+            <div class="patch-legend repo-legend">
+              <span><i class="legend-dot applied"></i> применён</span>
+              <span><i class="legend-dot not-applied"></i> не применён</span>
+              <span><i class="legend-dot conflict"></i> конфликт / частично</span>
+              <span><i class="legend-dot cloud"></i> ещё не скачан</span>
+              <span class="storage-legend">☁ облако &nbsp; 💾 локально</span>
+            </div>
+
+            <div class="patch-manager-grid repo-grid">
+              <div id="repoPatchList" class="patch-list">
+                <div class="patch-list-empty">Загрузка каталога…</div>
+              </div>
+
+              <div class="patch-detail repo-detail">
+                <div id="repoDetailEmpty" class="patch-detail-empty">Выбери патч из репозитория.</div>
+                <div id="repoDetailBody" class="hidden">
+                  <div class="patch-detail-title-row">
+                    <div>
+                      <h3 id="repoDetailTitle">—</h3>
+                      <div class="repo-badges">
+                        <span id="repoStorageBadge" class="repo-storage-badge cloud">☁ Облако</span>
+                        <span id="repoIdBadge" class="repo-id-badge">#—</span>
+                      </div>
+                    </div>
+                    <span id="repoDetailState" class="patch-state-badge">—</span>
+                  </div>
+
+                  <dl class="patch-meta repo-meta">
+                    <dt>Модель</dt><dd id="repoDetailModel">—</dd>
+                    <dt>Версия</dt><dd id="repoDetailVersion">—</dd>
+                    <dt>Тип</dt><dd id="repoDetailType">—</dd>
+                    <dt>Автор</dt><dd id="repoDetailAuthor">—</dd>
+                    <dt>Портер</dt><dd id="repoDetailPorter">—</dd>
+                    <dt>Респект</dt><dd id="repoDetailRespect">—</dd>
+                    <dt>Зависимости</dt><dd id="repoDetailDeps">—</dd>
+                    <dt>Конфликты</dt><dd id="repoDetailConflicts">—</dd>
+                    <dt>Доп. файл</dt><dd id="repoDetailExtra">—</dd>
+                    <dt>Добавлен</dt><dd id="repoDetailAdded">—</dd>
+                    <dt>Обновлён</dt><dd id="repoDetailUpdated">—</dd>
+                  </dl>
+
+                  <details id="repoImagesSpoiler" class="repo-images-spoiler hidden">
+                    <summary id="repoImagesSummary">Скриншоты патча</summary>
+                    <div id="repoImages" class="repo-images"></div>
+                  </details>
+                  <div id="repoDescription" class="repo-description">—</div>
+
+                  <label class="patch-restart-check">
+                    <input type="checkbox" id="repoRestartCheck" checked>
+                    Перезагрузка после каждого патча
+                  </label>
+                  <div class="hint restart-hint">Если телефон запущен: Stop → скачать при необходимости → изменить FF → Start с теми же параметрами.</div>
+
+                  <div class="button-row patch-buttons repo-buttons">
+                    <button id="repoDownloadBtn" class="btn" disabled>☁ Скачать</button>
+                    <button id="repoApplyBtn" class="btn primary" disabled>Применить</button>
+                    <button id="repoRevertBtn" class="btn warn-btn" disabled>Снять патч</button>
+                    <a id="repoOfficialLink" class="btn link-btn" href="https://patches.kibab.com/patches/" target="_blank" rel="noopener">Официальная база ↗</a>
+                  </div>
+                  <div id="repoResult" class="patch-result empty">Выбери патч.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="patchLocalPane" class="patch-mode-pane">
+            <div class="patch-legend">
+              <span><i class="legend-dot applied"></i> применён</span>
+              <span><i class="legend-dot not-applied"></i> не применён</span>
+              <span><i class="legend-dot conflict"></i> частично / конфликт / несовместим</span>
+            </div>
+
+            <div class="patch-manager-grid">
+              <div id="patchList" class="patch-list">
+                <div class="patch-list-empty">Загрузка локальных патчей…</div>
+              </div>
+
+              <div class="patch-detail">
+                <div id="patchDetailEmpty" class="patch-detail-empty">Выбери патч слева.</div>
+                <div id="patchDetailBody" class="hidden">
+                  <div class="patch-detail-title-row">
+                    <div>
+                      <h3 id="patchDetailTitle">—</h3>
+                      <div id="patchDetailFile" class="hint">—</div>
+                    </div>
+                    <span id="patchDetailState" class="patch-state-badge">—</span>
+                  </div>
+                  <dl class="patch-meta">
+                    <dt>Записей</dt><dd id="patchWrites">—</dd>
+                    <dt>Байт</dt><dd id="patchBytes">—</dd>
+                    <dt>Диапазон</dt><dd id="patchRange">—</dd>
+                  </dl>
+
+                  <label class="patch-restart-check">
+                    <input type="checkbox" id="patchRestartCheck" checked>
+                    Перезагрузка после каждого патча
+                  </label>
+                  <div class="hint restart-hint">Если QEMU запущен: остановить → изменить FF → запустить снова с теми же настройками.</div>
+
+                  <div class="button-row patch-buttons">
+                    <button id="patchApplySelectedBtn" class="btn primary" disabled>Применить</button>
+                    <button id="patchRevertSelectedBtn" class="btn warn-btn" disabled>Снять патч</button>
+                  </div>
+                  <div id="patchResult" class="patch-result empty">Выбери действие.</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="local-upload-box">
+              <h3>Добавить VKP вручную</h3>
+              <div class="upload-row">
+                <input type="file" id="patchUpload" accept=".vkp,text/plain">
+                <button id="patchUploadBtn" class="btn">Загрузить патч</button>
+              </div>
+              <div class="hint">Ручные VKP хранятся локально. Скачанные из Kibab тоже появляются в локальном списке.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="tab-files" class="tab-panel">
+        <div class="card files-card">
+          <div class="patch-head"><div><h2>Файловый менеджер</h2><div class="hint">Слева — телефон Siemens и его диски. Справа — этот компьютер.</div></div><div class="button-row"><button id="ffsSnapshotBtn" class="btn small primary">Снять FFS из QEMU</button><button id="filesRefreshBtn" class="btn small">↻ Обновить</button></div></div>
+          <div class="files-status-grid">
+            <div class="files-status-box"><b>Рабочий FullFlash</b><span id="filesProfileName">Профиль не создан</span><div class="button-row"><button id="profileEnsureBtn" class="btn small">Создать рабочую копию</button><button id="profileBackupBtn" class="btn small">Backup</button><button id="profileResetBtn" class="btn small warn-btn">Сбросить из base.bin</button></div></div>
+            <div class="files-status-box"><b>Телефон / OBEX</b><span id="obexState">Не подключён</span><div class="obex-proto-row"><label>Протокол</label><select id="obexTransport"><option value="auto">Авто</option><option value="plain">Transparent / SQWE</option><option value="bfb">Legacy BFB</option></select></div><div class="button-row"><button id="obexConnectBtn" class="btn small primary">Подключить телефон</button><button id="obexDisconnectBtn" class="btn small">Отключить</button></div><div class="hint">Если OBEX не подключён, виртуальная MMC всё равно доступна.</div><details class="obex-diag"><summary>Диагностика соединения</summary><pre id="obexDiag">—</pre></details></div>
+            <div class="files-status-box"><b>Виртуальная MMC</b><span id="mmcState">Не подключена</span><div class="hint">Постоянные файлы лежат в <code>webui/phones/&lt;profile&gt;/mmc/</code>.</div></div>
+          </div>
+          <div class="files-grid">
+            <section class="file-pane phone-pane">
+              <div class="file-pane-head">
+                <b id="phonePaneTitle">📱 Телефон Siemens</b>
+                <div id="phoneDriveBar" class="phone-drive-bar">
+                  <button class="phone-drive-btn active" data-drive="0"><strong>0:</strong><span>Data</span></button>
+                  <button class="phone-drive-btn" data-drive="1"><strong>1:</strong><span>Cache</span></button>
+                  <button class="phone-drive-btn" data-drive="2"><strong>2:</strong><span>Config</span></button>
+                  <button class="phone-drive-btn mmc" data-drive="mmc"><strong>MMC</strong><span>Карта памяти</span></button>
+                </div>
+                <div class="file-path-row"><button id="phoneUpBtn" class="btn tiny">↑</button><span id="phonePathPrefix" class="phone-path-prefix">0:</span><input id="phonePath" value="/" spellcheck="false"><button id="phoneGoBtn" class="btn tiny">↻</button></div>
+              </div>
+              <div id="phoneDriveHint" class="drive-hint">Drive 0 → Data</div>
+              <div id="phoneFileList" class="file-list"><div class="patch-list-empty">Запусти телефон и подключи OBEX.</div></div>
+              <div class="file-actions"><input type="file" id="phoneFileUpload"><button id="phoneUploadBtn" class="btn small">Загрузить с ПК</button><button id="phoneMkdirBtn" class="btn small">Новая папка</button><button id="phoneDownloadBtn" class="btn small">Скачать</button><button id="phoneRenameBtn" class="btn small">Переименовать</button><button id="phoneDeleteBtn" class="btn small danger-btn">Удалить</button></div>
+            </section>
+            <section class="file-pane pc-pane">
+              <div class="file-pane-head">
+                <b>🖥 Этот компьютер</b>
+                <div class="file-path-row pc-path-row"><select id="pcRootSelect"></select><button id="pcUpBtn" class="btn tiny">↑</button><input id="pcPath" value="" spellcheck="false"><button id="pcGoBtn" class="btn tiny">↻</button></div>
+              </div>
+              <div class="drive-hint">Файлы на реальном ПК, где запущен WebUI.</div>
+              <div id="pcFileList" class="file-list"><div class="patch-list-empty">Загружаю диски ПК…</div></div>
+              <div class="file-actions"><input type="file" id="pcFileUpload"><button id="pcUploadBtn" class="btn small">Загрузить сюда</button><button id="pcMkdirBtn" class="btn small">Новая папка</button><button id="pcDownloadBtn" class="btn small">Скачать в браузер</button><button id="pcRenameBtn" class="btn small">Переименовать</button><button id="pcDeleteBtn" class="btn small danger-btn">Удалить</button></div>
+            </section>
+          </div>
+          <div class="file-transfer-row"><button id="pcToPhoneBtn" class="btn primary">← ПК → Телефон</button><button id="phoneToPcBtn" class="btn primary">Телефон → ПК →</button><button id="fileEditBtn" class="btn">Редактировать текст</button></div>
+          <details id="fileEditorBox" class="file-editor-box"><summary>Текстовый редактор</summary><div class="file-editor-toolbar"><span id="fileEditorTarget">—</span><button id="fileEditorSaveBtn" class="btn small primary">Сохранить</button></div><textarea id="fileEditor" spellcheck="false"></textarea></details>
+          <div id="filesResult" class="patch-result empty">Файловый менеджер готов.</div>
+        </div>
+      </div>
+
+      <div id="tab-logs" class="tab-panel">
+        <div class="card log-card">
+          <div class="log-toolbar">
+            <h2>QEMU log</h2><button class="btn small" data-refresh-log="qemu">Обновить</button>
+          </div>
+          <pre id="qemuLog">—</pre>
+        </div>
+        <div class="card log-card">
+          <div class="log-toolbar">
+            <h2>Serial log</h2><button class="btn small" data-refresh-log="serial">Обновить</button>
+          </div>
+          <pre id="serialLog">—</pre>
+        </div>
+      </div>
+
+      <div id="tab-debug" class="tab-panel">
+        <div class="card">
+          <h2>Board keypad map</h2>
+          <div id="keyMatrix"></div>
+          <p class="hint">Это не выдуманная раскладка браузера: данные читаются из выбранного TOML board-файла QEMU с учётом <code>extends</code>.</p>
+        </div>
+        <div class="card">
+          <h2>Диагностика управления</h2>
+          <pre id="debugDump">—</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="app.js?v=20261227-transparent"></script>
+
+<!-- SGOLD_LIVE_DEBUGGER_UI_BEGIN -->
+<style>
+#sgdbg-btn{display:none;position:fixed;right:18px;bottom:18px;z-index:2147483000;border:1px solid #44617d;background:#172636;color:#dce8f4;border-radius:10px;padding:9px 14px;font:600 13px Segoe UI,Arial;cursor:pointer;box-shadow:0 6px 25px #0008}
+#sgdbg-modal{position:fixed;inset:0;z-index:2147483001;background:#0b1016f5;color:#dce5ef;display:none;font:13px/1.4 Segoe UI,Arial,sans-serif}
+#sgdbg-modal.open{display:block}#sgdbg-modal *{box-sizing:border-box}.sgdbg-top{height:52px;border-bottom:1px solid #2b3541;display:flex;align-items:center;padding:0 16px;background:#10161d}.sgdbg-title{font-weight:700;font-size:16px}.sgdbg-status{margin-left:12px;color:#94a3b2}.sgdbg-close{margin-left:auto;background:#283443;border:1px solid #405066;color:#fff;border-radius:7px;padding:7px 11px;cursor:pointer}.sgdbg-shell{height:calc(100vh - 52px);display:grid;grid-template-columns:165px 1fr}.sgdbg-nav{background:#10161d;border-right:1px solid #2b3541;padding:10px}.sgdbg-nav button{width:100%;text-align:left;background:transparent;border:0;color:#8fa0b1;padding:9px 10px;border-radius:6px;cursor:pointer}.sgdbg-nav button.on{background:#1b2937;color:#fff}.sgdbg-main{overflow:auto;padding:14px}.sgdbg-tab{display:none}.sgdbg-tab.on{display:block}.sgdbg-card{background:#141c25;border:1px solid #2b3541;border-radius:9px;padding:13px;margin-bottom:12px}.sgdbg-grid{display:grid;grid-template-columns:repeat(12,1fr);gap:10px}.sgdbg-s4{grid-column:span 4}.sgdbg-s6{grid-column:span 6}.sgdbg-s8{grid-column:span 8}.sgdbg-s12{grid-column:span 12}.sgdbg-row{display:flex;gap:8px;align-items:end}.sgdbg-row>*{flex:1}.sgdbg-lab{display:block;color:#8fa0b1;font-size:11px;margin:5px 0}.sgdbg-in,.sgdbg-ta,.sgdbg-sel{width:100%;background:#0c1218;color:#e0e9f2;border:1px solid #32404e;border-radius:6px;padding:7px 8px;font:12px Consolas,monospace}.sgdbg-ta{min-height:130px;resize:vertical}.sgdbg-b{background:#1d6fca;border:1px solid #3285df;color:#fff;border-radius:6px;padding:7px 10px;cursor:pointer}.sgdbg-b.sec{background:#222d38;border-color:#3a4959}.sgdbg-b.dng{background:#7a2d32;border-color:#a5454b}.sgdbg-tools{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0}.sgdbg-out{background:#080c11;border:1px solid #2b3541;border-radius:6px;padding:9px;min-height:90px;max-height:390px;overflow:auto;white-space:pre-wrap;font:12px Consolas,monospace}.sgdbg-warn{border-left:3px solid #d6a843;background:#211d13;color:#d9c58f;padding:7px 9px;margin:7px 0}.sgdbg-table{width:100%;border-collapse:collapse}.sgdbg-table td,.sgdbg-table th{border-bottom:1px solid #26313d;padding:6px;text-align:left}.sgdbg-path{font-family:Consolas,monospace}.sgdbg-err{color:#ff7b7b}.sgdbg-ok{color:#54d091}
+@media(max-width:850px){.sgdbg-shell{grid-template-columns:1fr}.sgdbg-nav{display:flex;overflow:auto;border-right:0;border-bottom:1px solid #2b3541}.sgdbg-nav button{width:auto;white-space:nowrap}.sgdbg-s4,.sgdbg-s6,.sgdbg-s8{grid-column:span 12}}
+</style>
+<button id="sgdbg-btn" type="button">Debugger</button>
+<div id="sgdbg-modal">
+ <div class="sgdbg-top"><div class="sgdbg-title">Siemens Live Debugger — CX70 FW56</div><div id="sgdbg-status" class="sgdbg-status">disconnected</div><button id="sgdbg-close" class="sgdbg-close">Закрыть</button></div>
+ <div class="sgdbg-shell">
+  <div class="sgdbg-nav">
+   <button class="on" data-sgdbg="conn">Connection</button><button data-sgdbg="at">AT Console</button><button data-sgdbg="mem">Memory</button><button data-sgdbg="fun">Functions</button><button data-sgdbg="fs">LiveFS</button><button data-sgdbg="sym">Symbols</button>
+  </div>
+  <div class="sgdbg-main">
+   <section id="sgdbg-conn" class="sgdbg-tab on"><div class="sgdbg-grid"><div class="sgdbg-card sgdbg-s6"><b>Serial</b><div class="sgdbg-row"><div><label class="sgdbg-lab">Host</label><input id="sgdbg-host" class="sgdbg-in" value="127.0.0.1"></div><div><label class="sgdbg-lab">Port</label><input id="sgdbg-port" class="sgdbg-in" value="4457"></div></div><div class="sgdbg-tools"><button class="sgdbg-b" onclick="sgdbgConnect()">Connect</button><button class="sgdbg-b sec" onclick="sgdbgDisconnect()">Disconnect</button><button class="sgdbg-b sec" onclick="sgdbgTest()">Test CGSN</button></div><div class="sgdbg-warn">Нужен CX70 FW56 с патчем 6846 Extended AT+CGSN. Debugger работает через штатный UART телефона; CPU/QEMU не останавливается.</div></div><div class="sgdbg-card sgdbg-s6"><b>Test output</b><div id="sgdbg-testout" class="sgdbg-out">—</div></div></div></section>
+   <section id="sgdbg-at" class="sgdbg-tab"><div class="sgdbg-card"><b>AT Console</b><div class="sgdbg-row"><div><label class="sgdbg-lab">Command</label><input id="sgdbg-atcmd" class="sgdbg-in" value="AT+CGMI"></div><div style="flex:0"><button class="sgdbg-b" onclick="sgdbgAT()">Send</button></div></div><div class="sgdbg-tools"><button class="sgdbg-b sec" onclick="sgdbgQuick('AT')">AT</button><button class="sgdbg-b sec" onclick="sgdbgQuick('ATE0')">ATE0</button><button class="sgdbg-b sec" onclick="sgdbgQuick('AT+CGMI')">CGMI</button><button class="sgdbg-b sec" onclick="sgdbgQuick('AT+CGMM')">CGMM</button><button class="sgdbg-b sec" onclick="sgdbgQuick('AT+CGMR')">CGMR</button></div><div id="sgdbg-atout" class="sgdbg-out"></div></div></section>
+   <section id="sgdbg-mem" class="sgdbg-tab"><div class="sgdbg-grid"><div class="sgdbg-card sgdbg-s4"><b>Read memory</b><label class="sgdbg-lab">Address</label><input id="sgdbg-raddr" class="sgdbg-in" value="0xA0000000"><label class="sgdbg-lab">Size</label><input id="sgdbg-rsize" class="sgdbg-in" value="256"><div class="sgdbg-tools"><button class="sgdbg-b" onclick="sgdbgRead()">Read</button></div></div><div class="sgdbg-card sgdbg-s8"><b>Hex dump</b><div id="sgdbg-rout" class="sgdbg-out"></div></div><div class="sgdbg-card sgdbg-s12"><b>Write memory</b><div class="sgdbg-warn">Произвольная запись в firmware/IO может уронить телефон. Для экспериментов используй RAM.</div><label class="sgdbg-lab">Address</label><input id="sgdbg-waddr" class="sgdbg-in" value="0xA8000000"><label class="sgdbg-lab">Hex bytes</label><textarea id="sgdbg-whex" class="sgdbg-ta" placeholder="48 65 6C 6C 6F 00"></textarea><div class="sgdbg-tools"><button class="sgdbg-b dng" onclick="sgdbgWrite()">Write</button><label><input id="sgdbg-ver" type="checkbox"> verify</label></div><div id="sgdbg-wout" class="sgdbg-out"></div></div></div></section>
+   <section id="sgdbg-fun" class="sgdbg-tab"><div class="sgdbg-grid"><div class="sgdbg-card sgdbg-s4"><b>Function call</b><label class="sgdbg-lab">Symbol</label><select id="sgdbg-fsym" class="sgdbg-sel" onchange="sgdbgSymChanged()"><option value="">custom</option></select><label class="sgdbg-lab">Address</label><input id="sgdbg-faddr" class="sgdbg-in" value="0xA0820F98"><div id="sgdbg-args"></div><div class="sgdbg-tools"><button class="sgdbg-b dng" onclick="sgdbgCall()">Call</button></div><div id="sgdbg-fsig" class="sgdbg-lab"></div></div><div class="sgdbg-card sgdbg-s8"><b>Registers after call</b><div id="sgdbg-fout" class="sgdbg-out"></div></div></div></section>
+   <section id="sgdbg-fs" class="sgdbg-tab"><div class="sgdbg-card"><b>LiveFS — родная файловая система Siemens</b><div class="sgdbg-warn">Операции идут через fopen/fread/fwrite/FindFirstFile внутри работающей прошивки. QEMU не стопается, phone.bin снаружи не редактируется.</div><div class="sgdbg-row"><div><label class="sgdbg-lab">Path</label><input id="sgdbg-path" class="sgdbg-in sgdbg-path" value="0:\\"></div><div style="flex:0"><button class="sgdbg-b" onclick="sgdbgList()">List</button></div></div><div class="sgdbg-tools"><button class="sgdbg-b sec" onclick="sgdbgUp()">Up</button><button class="sgdbg-b sec" onclick="sgdbgMkdir()">New folder</button><input id="sgdbg-file" type="file"><button class="sgdbg-b" onclick="sgdbgUpload()">Upload</button></div><div id="sgdbg-fsmsg" class="sgdbg-lab"></div><table class="sgdbg-table"><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Attr</th><th></th></tr></thead><tbody id="sgdbg-fsbody"></tbody></table></div></section>
+   <section id="sgdbg-sym" class="sgdbg-tab"><div class="sgdbg-card"><b>CX70 FW56 symbols</b><table class="sgdbg-table"><thead><tr><th>Name</th><th>Address</th><th>Mode</th><th>Signature</th></tr></thead><tbody id="sgdbg-symbody"></tbody></table></div></section>
+  </div>
+ </div>
+</div>
+<script>
+(()=>{const P='/api/live-debugger',q=id=>document.getElementById(id);let syms={};window.sgdbgApi=async(path,body={})=>{const r=await fetch(P+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await r.json();if(!r.ok||j.ok===false)throw new Error(j.error||r.statusText);return j};const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function status(t,ok){q('sgdbg-status').textContent=t;q('sgdbg-status').className='sgdbg-status '+(ok?'sgdbg-ok':'')};window.sgdbgConnect=async()=>{try{let j=await sgdbgApi('/connect',{host:q('sgdbg-host').value,port:+q('sgdbg-port').value});status('connected '+j.host+':'+j.port,true)}catch(e){status(e.message,false)}};window.sgdbgDisconnect=async()=>{try{await sgdbgApi('/disconnect');status('disconnected',false)}catch(e){status(e.message,false)}};window.sgdbgTest=async()=>{try{let j=await sgdbgApi('/test');let s='Flash probe: '+j.flash_probe+'\n';Object.entries(j.at).forEach(([k,v])=>s+=`\n[${k}] ${v.command}\n${v.text}\nHEX ${v.data_hex}\n`);q('sgdbg-testout').textContent=s}catch(e){q('sgdbg-testout').textContent='ERROR: '+e.message}};window.sgdbgAT=async()=>{try{let j=await sgdbgApi('/at',{command:q('sgdbg-atcmd').value});let v=j.result;q('sgdbg-atout').textContent+=`> ${v.command}\n${v.text}\nHEX:${v.data_hex}\n[${v.duration_ms}ms]\n`;}catch(e){q('sgdbg-atout').textContent+='ERROR: '+e.message+'\n'}};window.sgdbgQuick=c=>{q('sgdbg-atcmd').value=c;sgdbgAT()};window.sgdbgRead=async()=>{try{let j=await sgdbgApi('/memory/read',{address:q('sgdbg-raddr').value,size:q('sgdbg-rsize').value});q('sgdbg-rout').textContent=j.hexdump}catch(e){q('sgdbg-rout').textContent='ERROR: '+e.message}};window.sgdbgWrite=async()=>{if(!confirm('Write to running phone memory?'))return;try{let j=await sgdbgApi('/memory/write',{address:q('sgdbg-waddr').value,hex:q('sgdbg-whex').value,verify:q('sgdbg-ver').checked});q('sgdbg-wout').textContent='OK: '+j.bytes+' bytes'}catch(e){q('sgdbg-wout').textContent='ERROR: '+e.message}};
+window.sgdbgSymChanged=()=>{let n=q('sgdbg-fsym').value;if(n&&syms[n]){q('sgdbg-faddr').value=syms[n].address_hex;q('sgdbg-fsig').textContent=syms[n].sig}};window.sgdbgCall=async()=>{if(!confirm('Call firmware function now?'))return;let args=[...document.querySelectorAll('.sgdbg-arg')].map(x=>x.value).filter(Boolean);try{let j=await sgdbgApi('/function/call',{address:q('sgdbg-faddr').value,args});q('sgdbg-fout').textContent='R0 '+j.r0+'  CPSR '+j.cpsr+'\n'+JSON.stringify(j.regs,null,2)+'\nRAW '+j.raw_hex}catch(e){q('sgdbg-fout').textContent='ERROR: '+e.message}};
+const np=p=>p.replace(/\//g,'\\');window.sgdbgList=async()=>{let p=np(q('sgdbg-path').value);q('sgdbg-fsmsg').textContent='Reading...';try{let j=await sgdbgApi('/fs/list',{path:p}),b=q('sgdbg-fsbody');b.innerHTML='';j.items.forEach(x=>{let full=(p.endsWith('\\')?p:p+'\\')+x.name,tr=document.createElement('tr');tr.innerHTML=`<td class="sgdbg-path">${esc(x.name)}</td><td>${x.is_dir?'DIR':'FILE'}</td><td>${x.is_dir?'':x.size}</td><td>0x${Number(x.attr).toString(16).toUpperCase()}</td><td></td>`;let c=tr.lastElementChild;if(x.is_dir){let z=document.createElement('button');z.className='sgdbg-b sec';z.textContent='Open';z.onclick=()=>{q('sgdbg-path').value=full+'\\';sgdbgList()};c.appendChild(z)}else{let z=document.createElement('button');z.className='sgdbg-b sec';z.textContent='Download';z.onclick=()=>sgdbgDownload(full,x.name);c.appendChild(z)}let rn=document.createElement('button');rn.className='sgdbg-b sec';rn.textContent='Rename';rn.style.marginLeft='5px';rn.onclick=()=>sgdbgRename(full);c.appendChild(rn);let d=document.createElement('button');d.className='sgdbg-b dng';d.textContent='Delete';d.style.marginLeft='5px';d.onclick=()=>sgdbgDelete(full,x.is_dir);c.appendChild(d);b.appendChild(tr)});q('sgdbg-fsmsg').textContent=j.items.length+' entries'}catch(e){q('sgdbg-fsmsg').textContent='ERROR: '+e.message}};window.sgdbgUp=()=>{let p=np(q('sgdbg-path').value).replace(/\\+$/,''),i=p.lastIndexOf('\\');q('sgdbg-path').value=i>=2?p.slice(0,i+1):p.slice(0,2)+'\\';sgdbgList()};window.sgdbgUpload=async()=>{let f=q('sgdbg-file').files[0];if(!f)return alert('Choose file');let p=np(q('sgdbg-path').value);if(!p.endsWith('\\'))p+='\\';let a=new Uint8Array(await f.arrayBuffer()),bin='';for(let i=0;i<a.length;i+=32768)bin+=String.fromCharCode(...a.subarray(i,i+32768));q('sgdbg-fsmsg').textContent='Uploading '+f.name+'...';try{let j=await sgdbgApi('/fs/put',{path:p+f.name,base64:btoa(bin)});q('sgdbg-fsmsg').textContent='Uploaded '+j.bytes+' bytes';sgdbgList()}catch(e){q('sgdbg-fsmsg').textContent='ERROR: '+e.message}};window.sgdbgDownload=async(path,name)=>{try{let j=await sgdbgApi('/fs/get',{path}),bin=atob(j.base64),a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);let u=URL.createObjectURL(new Blob([a])),l=document.createElement('a');l.href=u;l.download=name;l.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}catch(e){q('sgdbg-fsmsg').textContent='ERROR: '+e.message}};window.sgdbgDelete=async(path,is_dir)=>{if(!confirm('Delete '+path+' ?'))return;try{await sgdbgApi('/fs/delete',{path,is_dir});sgdbgList()}catch(e){q('sgdbg-fsmsg').textContent='ERROR: '+e.message}};window.sgdbgMkdir=async()=>{let n=prompt('Folder name');if(!n)return;let p=np(q('sgdbg-path').value);if(!p.endsWith('\\'))p+='\\';try{await sgdbgApi('/fs/mkdir',{path:p+n});sgdbgList()}catch(e){q('sgdbg-fsmsg').textContent='ERROR: '+e.message}};window.sgdbgRename=async(src)=>{let n=prompt('New full path or name',src);if(!n||n===src)return;if(!n.includes('\\')){let i=src.lastIndexOf('\\');n=src.slice(0,i+1)+n}try{await sgdbgApi('/fs/rename',{src,dst:n});sgdbgList()}catch(e){q('sgdbg-fsmsg').textContent='ERROR: '+e.message}};
+async function loadSyms(){try{let r=await fetch(P+'/symbols'),j=await r.json();syms=j.symbols||{};for(let [n,s] of Object.entries(syms)){let o=document.createElement('option');o.value=n;o.textContent=n;q('sgdbg-fsym').appendChild(o);let tr=document.createElement('tr');tr.innerHTML=`<td>${esc(n)}</td><td class="sgdbg-path">${s.address_hex}</td><td>${s.mode}</td><td class="sgdbg-path">${esc(s.sig)}</td>`;q('sgdbg-symbody').appendChild(tr)}}catch(e){}};
+for(let i=0;i<8;i++){let d=document.createElement('div');d.innerHTML=`<label class="sgdbg-lab">R${i}</label><input class="sgdbg-in sgdbg-arg" ${i===0?'value="0x00000010"':''}>`;q('sgdbg-args').appendChild(d)};function sgdbgOpen(){q('sgdbg-modal').classList.add('open')} function sgdbgClose(){q('sgdbg-modal').classList.remove('open')}
+function sgdbgInstallMainTab(){
+  if(document.getElementById('sgdbg-main-tab')) return true;
+  const candidates=[...document.querySelectorAll('button,a,[role="tab"]')];
+  const logs=candidates.find(el=>el.textContent && el.textContent.trim()==='Логи');
+  if(!logs) return false;
+  const tab=logs.cloneNode(true);
+  tab.id='sgdbg-main-tab';
+  tab.textContent='Дебаггер';
+  [...tab.attributes].forEach(a=>{if(a.name.startsWith('data-')||a.name==='href'||a.name==='aria-controls'||a.name==='aria-selected')tab.removeAttribute(a.name)});
+  tab.classList.remove('active','on','selected');
+  tab.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();sgdbgOpen()});
+  logs.insertAdjacentElement('afterend',tab);
+  q('sgdbg-btn').style.display='none';
+  return true;
+}
+q('sgdbg-btn').onclick=sgdbgOpen;q('sgdbg-close').onclick=sgdbgClose;
+let sgdbgTabTries=0;const sgdbgTabTimer=setInterval(()=>{sgdbgTabTries++;if(sgdbgInstallMainTab()||sgdbgTabTries>40){clearInterval(sgdbgTabTimer);if(!document.getElementById('sgdbg-main-tab'))q('sgdbg-btn').style.display='block'}},250);
+sgdbgInstallMainTab();document.querySelectorAll('[data-sgdbg]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-sgdbg]').forEach(x=>x.classList.remove('on'));document.querySelectorAll('.sgdbg-tab').forEach(x=>x.classList.remove('on'));b.classList.add('on');q('sgdbg-'+b.dataset.sgdbg).classList.add('on')});q('sgdbg-atcmd').addEventListener('keydown',e=>{if(e.key==='Enter')sgdbgAT()});loadSyms();fetch(P+'/status').then(r=>r.json()).then(j=>status(j.connected?'connected '+j.host+':'+j.port:'disconnected',j.connected)).catch(()=>{});
+})();
+</script>
+<!-- SGOLD_LIVE_DEBUGGER_UI_END -->
+
+
+</body>
+</html>

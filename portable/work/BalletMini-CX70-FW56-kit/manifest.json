@@ -1,0 +1,111 @@
+{
+  "model": "CX70",
+  "firmware": "56",
+  "platform": "SGOLD",
+  "server": "10.0.2.2:9123",
+  "elf_original_sha256": "d45d546211599ed03978c21ba2af804557ddbc018ce86e6e5a071c7e948b7b1c",
+  "elf_local_client_sha256": "11c720a677de998437b5b422336dd547cd2c7e5e1a5ee61ff2f58e8ebcd10f61",
+  "config_size": 2488,
+  "files": {
+    "ZBin/BalletMini/AuthCode": {
+      "bytes": 72,
+      "sha256": "dac4cc0020e61744c7095dd2532702e927b291bc8ab3e6b2f09203e93b559426"
+    },
+    "ZBin/BalletMini/BalletMini.elf": {
+      "bytes": 104156,
+      "sha256": "11c720a677de998437b5b422336dd547cd2c7e5e1a5ee61ff2f58e8ebcd10f61"
+    },
+    "ZBin/BalletMini/keys.txt": {
+      "bytes": 457,
+      "sha256": "76584e606b0a46d1dc40278aca0e260799733c755bd01c085bbec516e0f55b1d"
+    },
+    "ZBin/BalletMini/lang.txt": {
+      "bytes": 951,
+      "sha256": "23ff572f596f82091d62e673571483139ccc05774860b11687ba9aa6828541ce"
+    },
+    "ZBin/BalletMini/StartPage.oms": {
+      "bytes": 4034,
+      "sha256": "48c38d207c4724d52414b0d5e5d4250b6e17cbf1d012663181d90acc0ced8619"
+    },
+    "ZBin/BalletMini/templates.txt": {
+      "bytes": 14,
+      "sha256": "4d472e17ea668a357d10a1a5fa2926167a9e520195970afb1c9968f216d9829b"
+    },
+    "ZBin/Daemons/GprsD.elf": {
+      "bytes": 944,
+      "sha256": "9e314663874c496a986a4e9aa8bcbe635a51355fda08047f002e04e3689c586f"
+    },
+    "ZBin/etc/BalletMini.bcfg": {
+      "bytes": 2488,
+      "sha256": "d50701a681d447a095fbfe6e68315a0d34979e094dde5f95d2b2039bbad4de70"
+    },
+    "ZBin/BalletMini/Bookmarks/Connection test.url": {
+      "bytes": 11,
+      "sha256": "c8ecf53a6463f27177afbaf0d37e8bd43f1ba60bbfd881e0e021320169d0d261"
+    },
+    "ZBin/BalletMini/Bookmarks/Example.url": {
+      "bytes": 20,
+      "sha256": "0f115db062b7c0dd030b16878c99dea5c354b49dc37b38eb8846179c7783e9d7"
+    },
+    "ZBin/BalletMini/Bookmarks/Google Search.url": {
+      "bytes": 37,
+      "sha256": "df2ac7cafb1ff21a92f90fdaa7bc55531708dab3995bd706f22e8033d14613bd"
+    },
+    "ZBin/BalletMini/img/bookmark.png": {
+      "bytes": 421,
+      "sha256": "8c32b54372248f66837f1bd616045fb5f5ae7b0d77a9ece10040d8274357fbd5"
+    },
+    "ZBin/BalletMini/img/button.PNG": {
+      "bytes": 242,
+      "sha256": "cc33e14ce596ca37271807252c2b5c6794844d4a74e942c45edb97ff85a276ea"
+    },
+    "ZBin/BalletMini/img/button_clkd.PNG": {
+      "bytes": 404,
+      "sha256": "c1bd0a83f46f27f41aa2b862460b0728ccfdc996577c7c87d5422c72ac83deab"
+    },
+    "ZBin/BalletMini/img/folder.png": {
+      "bytes": 3137,
+      "sha256": "78bbf9f92a2ebda5ddb947a952d0245a60e4aa35d327583403ebd3f73131a839"
+    },
+    "ZBin/BalletMini/img/list.PNG": {
+      "bytes": 488,
+      "sha256": "558ab7b66aad65ba3404aac9d3504846fae428b4ea493fce1fd09699982d52c9"
+    },
+    "ZBin/BalletMini/img/radio_bttn.png": {
+      "bytes": 201,
+      "sha256": "ee2ecea8f168442bee291b5038b41149cbd9363dd506d9541a05bf4a5e5520f3"
+    },
+    "ZBin/BalletMini/img/radio_bttn_clkd.png": {
+      "bytes": 234,
+      "sha256": "ea9cb8989ab5758b533d390a2085b1934f1bb477bf7355449d05b203e12cbb89"
+    },
+    "ZBin/BalletMini/img/text_form.PNG": {
+      "bytes": 167,
+      "sha256": "91f377696017e4eb7702ad06e0a1883f75cf76ece3c5dfd322edfc650e3ee2bf"
+    },
+    "ZBin/BalletMini/Search/google.url": {
+      "bytes": 54,
+      "sha256": "24a8a46915c69ee4878a9f6a6c18376113c0bd32819f8b1a1a34e57988403958"
+    },
+    "ZBin/BalletMini/Search/wiki.url": {
+      "bytes": 24,
+      "sha256": "25c8afee84e498ea1273c904c22796ae089491b7786adc0d039c49d9eca9879d"
+    },
+    "ZBin/BalletMini/Search/yandex.url": {
+      "bytes": 22,
+      "sha256": "a44d5b4a5ac36dbe95221d7830b7580bc6de99ee06174dcf4bc8f9c9d3a0edd2"
+    },
+    "ZBin/BalletMini/UrlCache/history.txt": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "ZBin/BalletMini/Bookmarks/Google/GMail.url": {
+      "bytes": 69,
+      "sha256": "326852110f5ca4d4e3a5b4a9e2336039d98daefb0f069320956a931ce9492815"
+    },
+    "ZBin/BalletMini/Bookmarks/Google/GoogleReader.url": {
+      "bytes": 36,
+      "sha256": "fddf49413acd6cbd588a932a29cadc1d6257b03be1b8d80f4c4b121fdae30e43"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+name: Package portable Windows release
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'portable/**'
+      - '.github/workflows/portable-release.yml'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  portable:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pmb887x-emu-GSM-win-x64
+          run-id: 52034770236
+          github-token: ${{ github.token }}
+          path: qemu-input
+      - name: Build standalone archive
+        shell: pwsh
+        run: python portable/build_release.py qemu-input/pmb887x-emu-GSM-win-x64.zip release
+      - name: Upload verified archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: Siemens-Universal-Web-0.3-win-x64
+          path: release/Siemens-Universal-Web-0.3-win-x64.zip*
+          retention-days: 30
+      - name: Publish GitHub release
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v0.3.0-win --repo "${{ github.repository }}"
+          if ($LASTEXITCODE -ne 0) {
+            gh release create v0.3.0-win release/Siemens-Universal-Web-0.3-win-x64.zip release/Siemens-Universal-Web-0.3-win-x64.zip.sha256 --target "${{ github.sha }}" --title "Siemens Universal Web 0.3 — Windows x64" --notes "Portable Windows x64, CX70 demo snapshot, GSM/GPRS, OBEX and BalletMini. Linux build planned separately."
+            if ($LASTEXITCODE -ne 0) { throw "Release upload failed" }
+          } else {
+            Write-Output "Release already exists; not overwriting assets."
+          }

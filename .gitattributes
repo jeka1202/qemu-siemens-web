@@ -1,0 +1,4 @@
+portable/work/CX70_FW56_BalletMini.bin -text
+portable/work/BalletMini-CX70-FW56-kit/phone-files/** -text
+portable/work/BalletMini-CX70-FW56-kit/manifest.json -text
+portable/work/BalletMini-CX70-FW56-kit/ElfPack_CX70sw56.vkp -text
