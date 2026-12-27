@@ -38,7 +38,7 @@ jobs:
             fi
             file="$RUNNER_TEMP/egold-images/$model.bin"
             if curl -fLsS --retry 1 --max-time 75 -o "$file" "$url"; then
-              python egold/probe.py "$file" --model "$model" --instructions 50000 --low-ram --report "reports/$model.json" || echo "$model probe blocked"
+              python egold/probe.py "$file" --model "$model" --instructions 25000000 --low-ram --report "reports/$model.json" || echo "$model probe blocked"
             else
               echo "$model image server unavailable; no firmware execution claimed"
             fi
