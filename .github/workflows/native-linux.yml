@@ -138,12 +138,17 @@ jobs:
           old='QEMU_EXE = QEMU_RUNTIME / "pmb887x-emu.exe"'
           assert s.count(old)==1
           s=s.replace(old,'QEMU_EXE = QEMU_RUNTIME / ("pmb887x-emu.exe" if os.name == "nt" else "pmb887x-emu")')
+          # Ubuntu's system Python 3.12 only understands TOML 1.0; the board files use TOML 1.1.
+          assert s.count('    import tomllib') == 1
+          s=s.replace('    import tomllib', '    import tomli as tomllib', 1)
           s=s.replace('Native Windows web control panel', 'Native web control panel')
           old='            headless = bool(cfg.get("headless", False))'
           assert s.count(old)==1
           s=s.replace(old,'            headless = os.name != "nt" or bool(cfg.get("headless", False))')
           p.write_text(s)
           PY
+          printf "%s\n" "tomli==2.4.0 --hash=sha256:1f776e7d669ebceb01dee46484485f43a4048746235e683bcdffacdf1fb4785a" > /tmp/siemens-tomli.txt
+          python3 -m pip install --target "$root/webui" --no-deps --require-hashes --only-binary=:all: --platform any -r /tmp/siemens-tomli.txt
           curl -fsSLo /tmp/node-sha.txt https://nodejs.org/dist/v26.15.1/SHASUMS256.txt
           curl -fsSLo /tmp/node-v26.15.1-linux-x64.tar.xz https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz
           (cd /tmp; grep '  node-v26.15.1-linux-x64.tar.xz$' node-sha.txt | sha256sum -c -)
@@ -179,7 +184,7 @@ jobs:
           "$runtime/qemu/bin/qemu-system-arm" --version
           ldd "$runtime/pmb887x-emu" "$runtime/qemu/bin/qemu-system-arm" | tee /tmp/siemens-ldd.txt
           if grep -q 'not found' /tmp/siemens-ldd.txt; then exit 1; fi
-          (cd "$root"; SIEMENS_QEMU_TRANSPARENT=1 PYTHONPATH=webui PYTHONDONTWRITEBYTECODE=1 python3 -c 'import server,serial; assert server.QEMU_EXE.is_file(); print("WebUI imports OK")')
+          (cd "$root"; SIEMENS_QEMU_TRANSPARENT=1 PYTHONPATH=webui PYTHONDONTWRITEBYTECODE=1 python3 -c 'import server,serial; assert server.QEMU_EXE.is_file(); assert server.board_info(server.BOARDS_DIR/"siemens-cx70.toml")["model"]=="CX70"; print("WebUI imports and CX70 TOML parse OK")')
           tar -czf "$root.tar.gz" --exclude='webui/runtime' --exclude='webui/phones' --exclude='webui/uploads' --exclude='webui/originals' --exclude='webui/backups' --exclude='webui/patched' --exclude='webui/repository' --exclude='webui/file_staging' --exclude='__pycache__' -C "$GITHUB_WORKSPACE" "$(basename "$root")"
           sha256sum "$(basename "$root").tar.gz" > "$root.tar.gz.sha256"
       - name: Smoke-test extracted Linux bundle
@@ -201,7 +206,7 @@ jobs:
               try:
                   with urllib.request.urlopen('http://127.0.0.1:8876/api/status', timeout=3) as r:
                       status=json.load(r)
-                  print(status)
+                  print('running:',status.get('running'),'last_error:',status.get('last_error'),'board:',status.get('config',{}).get('board'))
                   if status.get('running') or status.get('emulator',{}).get('running') or status.get('qemu',{}).get('running'):
                       with urllib.request.urlopen('http://127.0.0.1:8876/api/screen.png',timeout=5) as r: png=r.read()
                       if png.startswith(b'\x89PNG\r\n\x1a\n') and len(png)>200:
