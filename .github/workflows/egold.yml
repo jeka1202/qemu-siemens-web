@@ -1,0 +1,57 @@
+name: E-Gold CPU bring-up
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['egold/**', '.github/workflows/egold.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cpu-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned C166 simulator
+        run: |
+          echo 'openc166==0.7.122 --hash=sha256:fb6b350d318626026e8a8f8cf47b84781cea06a648c43ff3785f27ace444e6f1' > /tmp/egold-lock.txt
+          python -m pip install --only-binary=:all: --require-hashes -r /tmp/egold-lock.txt
+      - name: Verify CPU execution and memory mapping
+        working-directory: egold
+        run: python -m unittest -v test_probe.py
+      - name: Probe real C60 and M55 images (never retained or uploaded)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/egold-images" reports
+          trap 'rm -rf "$RUNNER_TEMP/egold-images"' EXIT
+          for model in C60 M55; do
+            if [ "$model" = C60 ]; then
+              url='https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/ff/C60%20fullflash.bin'
+            else
+              url='https://firmware.center/firmware/Siemens/M55%20%28Barracuda%29/Flash%20Files/v.91/ff/Joker_BCoreBug_noTP.bin'
+            fi
+            file="$RUNNER_TEMP/egold-images/$model.bin"
+            if curl -fLsS --retry 1 --max-time 75 -o "$file" "$url"; then
+              python egold/probe.py "$file" --model "$model" --instructions 50000 --report "reports/$model.json" || echo "$model probe blocked"
+            else
+              echo "$model image server unavailable; no firmware execution claimed"
+            fi
+            rm -f "$file"
+          done
+      - name: Package only source and reports
+        if: always()
+        run: |
+          mkdir -p package/Siemens-EGold-0.1
+          cp egold/{probe.py,test_probe.py,README.md,requirements.txt} package/Siemens-EGold-0.1/
+          if [ -d reports ]; then cp -r reports package/Siemens-EGold-0.1/; fi
+          cd package
+          zip -r Siemens-EGold-0.1-experimental.zip Siemens-EGold-0.1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Siemens-EGold-0.1-experimental
+          path: package/Siemens-EGold-0.1-experimental.zip
+          retention-days: 14
