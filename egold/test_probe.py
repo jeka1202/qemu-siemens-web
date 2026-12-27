@@ -1,4 +1,6 @@
 import unittest
+import tempfile
+from pathlib import Path
 from openc166 import sim
 from probe import logical_image, board, probe, MIB, LIMIT
 
@@ -35,6 +37,14 @@ class Tests(unittest.TestCase):
         self.assertEqual(r["instructions"],1,r)
         self.assertEqual(r["pc"],"0x200004",r)
         self.assertTrue(r["low_ram_hypothesis"])
+    def test_irom_reset_mapping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            rom=Path(directory)/"boot.bin"
+            rom.write_bytes(bytes.fromhex("E6 F0 34 12 E6 F0 34 12"))
+            r=probe(b"\xff"*LIMIT,"C60",0,1,low_ram=True,irom=rom)
+            self.assertEqual(r["instructions"],1,r)
+            self.assertEqual(r["pc"],"0x4",r)
+            self.assertTrue(r["experimental_irom"])
     def test_empty_entry_not_executed(self):
         r=probe(b"\xff"*LIMIT,"M55",0x800000,10)
         self.assertEqual(r["status"],"empty-entry")
