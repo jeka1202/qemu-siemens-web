@@ -2,7 +2,7 @@ name: E-Gold CPU bring-up
 on:
   push:
     branches: [egold-experimental]
-    paths: ['egold/**', '.github/workflows/egold.yml']
+    paths: ['egold/probe.py', 'egold/test_probe.py', 'egold/requirements.txt', 'egold/README.md', '.github/workflows/egold.yml']
   workflow_dispatch:
 concurrency:
   group: egold-bringup
