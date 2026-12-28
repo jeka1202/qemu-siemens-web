@@ -4,7 +4,7 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None):
+def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False):
     result={"validation_reached":False,"frames":[]}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
@@ -31,7 +31,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
              "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off","-gdb",f"tcp:127.0.0.1:{gp}",
              "-qtest-log","NUL"]
         if icount_shift is not None:
-            cmd+=["-accel","tcg,thread=single","-icount",f"shift={icount_shift},align=off,sleep=on"]
+            cmd+=["-accel","tcg,thread=single","-icount",f"shift={icount_shift},align=off,sleep={'off' if icount_sleep_off else 'on'}"]
         debug=root/"guest-private.log"
         if trace_post_boot or trace_prevalidation or trace_tpu_handler:
             cmd+=["-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=cfi-flash,d0950,s1d15g14,pmb7850-mailbox,time=on"]
@@ -158,7 +158,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 else:
                     if trace_radio_branch or trace_tpu_handler:
                         assert branch_until(0xce84c6)
-                    elif trace_timer_writes or trace_dsp_writes or trace_tpu_writes:
+                    elif trace_timer_writes or trace_dsp_writes or trace_tpu_writes or trace_prevalidation:
                         assert watch_until(0xce84c6)
                     else:stop_at(0xce84c6)
                     result["decode_status"]=reg("R4")
@@ -287,6 +287,7 @@ def main():
     p.add_argument("--trace-prevalidation",action="store_true")
     p.add_argument("--trace-tpu-handler",action="store_true")
     p.add_argument("--icount-shift",type=int,choices=(5,6,7,8))
+    p.add_argument("--icount-sleep-off",action="store_true")
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -296,10 +297,10 @@ def main():
     candidate[0x70000:0x80000]=vendor[0x70000:0x80000]
     assert candidate[0x7fffc:0x80000]==b"\xff"*4
     candidate[0x7fffc:0x80000]=bytes.fromhex("fa07f0ff")
-    report={"model":"C60 FW27","offline_only":True,"diagnostic_reconstructed_vector":True,"experimental_secsi_alias":a.secsi_alias,"key_hold_after_validation_wall_s":a.hold_key_after_validation,"icount_shift":a.icount_shift}
+    report={"model":"C60 FW27","offline_only":True,"diagnostic_reconstructed_vector":True,"experimental_secsi_alias":a.secsi_alias,"key_hold_after_validation_wall_s":a.hold_key_after_validation,"icount_shift":a.icount_shift,"icount_sleep_off":a.icount_sleep_off}
     with tempfile.TemporaryDirectory() as d:
         flash=pathlib.Path(d)/"candidate.bin";flash.write_bytes(candidate)
-        result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias,trace_prevalidation=a.trace_prevalidation,trace_post_boot=a.trace_post_boot,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift)
+        result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias,trace_prevalidation=a.trace_prevalidation,trace_post_boot=a.trace_post_boot,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off)
         report["original"]=result
         if otp is not None:
             report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler)
