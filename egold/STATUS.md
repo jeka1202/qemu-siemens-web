@@ -2,7 +2,7 @@
 
 Цель: загрузка оригинальной прошивки Siemens C60 до изображения на LCD 101×80, затем работа кнопок, fullflash/VKP и файловой системы в Siemens Universal Web. Windows x64 первая целевая платформа; Linux после аппаратной проверки. Основная ветка S-Gold не изменяется.
 
-**Статус на 2026-12-28 23:15 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.37 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
+**Статус на 2026-12-28 23:35 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.37 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
 
 ## Источники и воспроизводимость
 
@@ -105,3 +105,7 @@ The [0.35 baseline](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52
 
 
 [0.37 native MC60 FW10](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52405073082) reproduces E002 with unchanged test image (both SecSi alias configurations). [0.37 CPU regression](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52405126967) reproduced all 4632 exact physical comparisons and the same 253 invalid long-division differences; parity check was true, but PowerShell inherited the expected nonzero native arithmetic test exit and marked the job failed. An explicit success after parity checks is now used. [M55 0.37 cold boot](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52405413366) uses unchanged previously tested FW91 archive candidate (filename suggests bootcore modification; original pristine status not established). Actual firmware now reaches 0362 from the ordinary cold start on the speculative AMD/C60 profile; five real flash autoselect/array cycles, no LCD or GPIO I2C yet. M55's circuit sheet 6 shows the AMD 128Mbit NOR and 1024Kx16 PSRAM for the documented revision. An isolated board input hypothesis comparison is underway; no firmware modifications or identity processing.
+
+
+### 0.38: observed M55 board input
+P8.14, P7.10 and P7.12 individualized input hypotheses did not change error 0362. [0.38 native build](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52408304231) and all hardware regressions passed. At the actual M55 P7 read immediately before the reported 0362, the narrow hardware diagnostic records **P7.13 = 0** (one actual observation; full hardware input word 0x04B8 in the extended trace). Only public GPIO bit/level and known hardware access are reported; no vendor code bytes or branch targets. This pin was not exposed by the current pad model. 0.39 adds the actual P7.13 pad with an optional high input on the M55 experimental board only, with output override/release tests; physical high wiring still a hypothesis. Native cold comparison underway. No new firmware screen or menu claimed.
