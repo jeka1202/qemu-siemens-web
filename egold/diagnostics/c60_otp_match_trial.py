@@ -4,7 +4,7 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False, trace_final_status=False, trace_serial_irq=False, trace_serial_branch=False, ssc_clock_multiplier=1, trace_busy_checks=False, ssc_field2_divisor=4, trace_pmic_edges=False, no_pause_capture=False, trace_watchdog=False, trace_panic=False):
+def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False, trace_final_status=False, trace_serial_irq=False, trace_serial_branch=False, ssc_clock_multiplier=1, trace_busy_checks=False, ssc_field2_divisor=4, trace_pmic_edges=False, no_pause_capture=False, trace_watchdog=False, trace_panic=False, trace_b102_flow=False):
     result={"validation_reached":False,"frames":[],"effective_icount_shift":icount_shift,"effective_icount_sleep_off":icount_sleep_off,"effective_ssc_clock_multiplier":ssc_clock_multiplier,"effective_ssc_field2_divisor":ssc_field2_divisor,"no_pause_capture":no_pause_capture}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
@@ -34,9 +34,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
             cmd+=["-accel","tcg,thread=single","-icount",f"shift={icount_shift},align=off,sleep={'off' if icount_sleep_off else 'on'}"]
         if ssc_clock_multiplier!=1:cmd+=["-global",f"pmb7850-cgu.ssc-clock-multiplier={ssc_clock_multiplier}"]
         if ssc_field2_divisor!=4:cmd+=["-global",f"pmb7850-cgu.ssc-field2-divisor={ssc_field2_divisor}"]
+        if trace_b102_flow:cmd+=["-dfilter","0xb52000..0xb53400"]
         debug=root/"guest-private.log"
         if trace_post_boot or trace_prevalidation or trace_tpu_handler:
-            cmd+=["-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=cfi-flash,d0950,s1d15g14,pmb7850-mailbox,io=pmb7850-ssc,pmb7850-port,time=on"]
+            cmd+=["-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=cfi-flash,d0950,s1d15g14,pmb7850-mailbox,io=pmb7850-ssc,pmb7850-port"+(",c166-unknown" if trace_b102_flow else "")+",time=on"]
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             with connect_tcp(qp,p) as qs,connect_tcp(tp,p) as ts,connect_tcp(gp,p) as gs:
@@ -188,7 +189,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         branch_until()
                         q.call("quit")
                         return result,recovered
-                    if trace_panic:
+                    if trace_b102_flow:
+                        # Narrow actual executed-TB PC trace only (no in_asm, registers or bytes).
+                        q.hmp("log exec,int,guest_errors,unimp")
+                    if trace_panic or trace_b102_flow:
                         # Known original panic routine and software trap vector entries.
                         # Read only CC7 and the architectural saved executable return PC.
                         sites={0xc0,0x1fc,0x861dca,0x861dd0}
@@ -422,7 +426,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 # Intentionally retain only tightly matched status/address fields.
                 from collections import Counter,deque
                 events=Counter();traps=Counter();interrupts=Counter();mailbox=Counter();last=deque(maxlen=40)
-                irq_totals=Counter();serial_irqs=deque(maxlen=32)
+                irq_totals=Counter();serial_irqs=deque(maxlen=32);b102_pcs=deque(maxlen=90);unknown_mmio=deque(maxlen=40)
                 lcd_commands=[];ram_active=False;ram_tb_count=0;last_cmd=None;param_left=0;params=[]
                 ram_stats=[];ram_bytes=Counter();tb_values=Counter();decoded_aggregate=None
                 ssc_controls=Counter();ssc_lengths=Counter();ssc_con=0;ssc_baud=0;ram_times=[];ssc_clocks=[];ssc_ends=[];pmic_gpio=[];last_pmic_gpio={}
@@ -431,6 +435,15 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     ram_bytes.clear();tb_values.clear();ram_times.clear()
                 with debug.open("r",encoding="utf-8",errors="replace") as stream:
                     for line in stream:
+                        if trace_b102_flow:
+                            m=re.search(r"Trace \d+:.*\[[0-9a-fA-F]+/([0-9a-fA-F]+)/",line)
+                            if m:
+                                address=int(m.group(1),16)
+                                if 0xb52000<=address<=0xb53400 and (not b102_pcs or b102_pcs[-1]!=hex(address)):
+                                    b102_pcs.append(hex(address))
+                            if "c166-unknown" in line:
+                                m=re.search(r"\b(READ|WRITE)\[\d+\].*\b([0-9a-fA-F]{4}):",line)
+                                if m:unknown_mmio.append([m.group(1),m.group(2)])
                         m=re.search(r"c166: (trap|interrupt) ([0-9a-f]+) at ([0-9a-f]+)",line,re.I)
                         if m:
                             key=(m.group(2),m.group(3))
@@ -524,6 +537,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 result["interrupt_sites"]=[[k[0],k[1],v] for k,v in interrupts.most_common(30)]
                 result["irq_totals"]=dict(irq_totals)
                 result["serial_irq_sequence"]=list(serial_irqs)
+                if trace_b102_flow:
+                    result["b102_executed_pc_sequence"]=list(b102_pcs)
+                    result["last_unknown_mmio_addresses"]=list(unknown_mmio)
                 result["last_safe_events"]=list(last)
     return result,recovered
 
@@ -553,6 +569,7 @@ def main():
     p.add_argument("--no-pause-capture",action="store_true")
     p.add_argument("--trace-watchdog",action="store_true")
     p.add_argument("--trace-panic",action="store_true")
+    p.add_argument("--trace-b102-flow",action="store_true")
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -568,7 +585,7 @@ def main():
         result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias,trace_prevalidation=a.trace_prevalidation,trace_post_boot=a.trace_post_boot,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,ssc_clock_multiplier=a.ssc_clock_multiplier,ssc_field2_divisor=a.ssc_field2_divisor)
         report["original"]=result
         if otp is not None:
-            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,trace_final_status=a.trace_final_status,trace_serial_irq=a.trace_serial_irq,trace_serial_branch=a.trace_serial_branch,ssc_clock_multiplier=a.ssc_clock_multiplier,trace_busy_checks=a.trace_busy_checks,ssc_field2_divisor=a.ssc_field2_divisor,trace_pmic_edges=a.trace_pmic_edges,no_pause_capture=a.no_pause_capture,trace_watchdog=a.trace_watchdog,trace_panic=a.trace_panic)
+            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,trace_final_status=a.trace_final_status,trace_serial_irq=a.trace_serial_irq,trace_serial_branch=a.trace_serial_branch,ssc_clock_multiplier=a.ssc_clock_multiplier,trace_busy_checks=a.trace_busy_checks,ssc_field2_divisor=a.ssc_field2_divisor,trace_pmic_edges=a.trace_pmic_edges,no_pause_capture=a.no_pause_capture,trace_watchdog=a.trace_watchdog,trace_panic=a.trace_panic,trace_b102_flow=a.trace_b102_flow)
         del otp
     s=json.dumps(report,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
