@@ -134,8 +134,8 @@ pins = {
                     report["normal_branch_selected_by_firmware"]=pc()==0x7f222
                     assert report["normal_branch_selected_by_firmware"]
                     import re
-                    gs.settimeout(8)
-                    for address in (0x8728a4,0x8728a8,0x872d0c,0x872d10,0x872d3c,0x872d40,0x872d16,0x872d26,0x872d2e):
+                    gs.settimeout(10)
+                    for address in (0x872d0c,0x872d10,0x872d34,0x872d3c,0x872d40,0x872d16,0x872d26,0x872d2e):
                         assert rsp(gs,f"Z0,{address:x},2")=="OK"
                         stop=rsp(gs,"c")
                         at=pc()
