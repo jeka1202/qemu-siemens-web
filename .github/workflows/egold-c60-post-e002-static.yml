@@ -65,7 +65,7 @@ jobs:
                               hits.append((hex(at),ins[0].text))
                   pos+=2
               print("TPU write refs",hex(target),hits)
-          for a,n in ((0x876a46,80),(0x876ad6,65),(0x876b1a,70),(0x876bb8,80),(0x87659a,65),(0x86ff72,35),(0x9e21dc,50)):
+          for a,n in ((0x8206a0,45),(0x8207b0,55),(0x8e4410,45),(0x8e4f80,90),(0xb45320,70),(0xcee440,65)):
               print("FOCUS",hex(a))
               # Only vendor program bytes or explicitly identified executing code.
               buf=vendor[a:a+n*4] if a<0x200000 else data[a:a+n*4]
