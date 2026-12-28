@@ -139,7 +139,8 @@ pins = {
                                 "tfr":hex(word(13)), "psw":hex(word(0)),
                                 "r12":hex(int.from_bytes(raw[24:26],"little")),
                                 "r15":hex(int.from_bytes(raw[30:32],"little"))}
-                    for n in range(4096):
+                    report['native_clear_loops']=[]
+                    for n in range(8192):
                         before=state(); before["step"]=n
                         history.append(before)
                         if n<16: first.append(before)
@@ -147,6 +148,14 @@ pins = {
                         if pc < 0x800 and n>0:
                             report["entered_brom"]=before
                             break
+                        if pc==0x800fa2 and len(report["native_clear_loops"])<32:
+                            assert rsp(gs,"Z0,800fb6,2")=="OK"
+                            gs.settimeout(12)
+                            stopped=rsp(gs,"c")
+                            assert rsp(gs,"z0,800fb6,2")=="OK"
+                            gs.settimeout(4)
+                            report["native_clear_loops"].append({"before":before,"after":state(),"stop":stopped})
+                            continue
                         if int(before["tfr"],16):
                             report["first_trap"]=before
                             break
