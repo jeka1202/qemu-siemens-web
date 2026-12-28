@@ -1,0 +1,53 @@
+name: E-Gold native CAPCOM reload boundary comparison
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-capcom-boundary.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  capcom:
+    runs-on: windows-2025
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - run: '52324653988'
+            artifact: Siemens-EGold-0.33-gpio-i2c-win-x64
+            tag: control
+          - run: '52331183593'
+            artifact: Siemens-EGold-0.34-capcom-reload-win-x64
+            tag: candidate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = "${{ matrix.artifact }}"
+          Expand-Archive "$name.zip" dist
+          $root = "dist/$name"
+          python egold/capcom/test_capcom.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report capcom-original-status.json
+          $regression = $LASTEXITCODE
+          $failure = 0
+          foreach ($i in @(1,2,3)) {
+            python egold/capcom/test_reload_boundaries.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report "capcom-boundary-$i-status.json"
+            if ($LASTEXITCODE -ne 0) { $failure++ }
+          }
+          if ($regression -ne 0 -or $failure -ne 0) { throw "CAPCOM timer regression or boundary failure" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capcom-boundary-${{ matrix.tag }}
+          path: capcom-*-status.json
+          retention-days: 14
