@@ -99,7 +99,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             if debug.exists():
                 from collections import Counter,deque
-                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64)
+                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[]
                 # Hypothetical P6.12 clock / P6.13 data. Decode only standard
                 # I2C device addresses and ACK flags; never emit data payloads.
                 latch=direction=0;pull=(p6_pulls&3)<<12;prev_bits=(pull>>12)&3
@@ -110,6 +110,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                                              "acks":dict(ack_counts)})
                     ack_counts.clear()
                 for line in debug.open("r",encoding="utf-8",errors="replace"):
+                    error_code=re.search(r"egold-mc60-status pc=(9d95d4|9b5582) code=([0-9a-fA-F]{4})",line)
+                    if error_code:actual_codes.append({"pc":error_code.group(1),"code":error_code.group(2)})
                     control=re.search(r"egold-exi-control pc=([0-9a-fA-F]+) reg=(ffcc|ffce|ffd6|f134|f136|f1c0|f1da|ff94) rw=([RW]) flags=([0-9a-fA-F]{4})",line)
                     if control:
                         row=tuple(control.groups())
@@ -155,6 +157,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 report["external_irq_controls"]=list(exi_controls)
                 if active:finish_bus()
                 report["hypothetical_p6_i2c_transactions"]=transactions[:32]
+                report["actual_error_code_writes"]=actual_codes[:8]
     return report
 if __name__=="__main__":
     a=argparse.ArgumentParser();a.add_argument("qemu",type=pathlib.Path);a.add_argument("board",type=pathlib.Path);a.add_argument("image",type=pathlib.Path)
