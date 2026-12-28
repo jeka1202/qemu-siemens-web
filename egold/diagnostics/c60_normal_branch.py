@@ -89,7 +89,7 @@ pins = {
              "-display","none","-serial","none","-monitor","none","-S",
              "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
              "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off",
-             "-gdb",f"tcp:127.0.0.1:{gp}", "-d","guest_errors,unimp","-D",str(debug)]
+             "-gdb",f"tcp:127.0.0.1:{gp}", "-d","int,guest_errors,unimp","-debug-channels","io=c166s-wdt,c166-ebu,c166-scu,time=on","-D",str(debug)]
         with (root/"process.log").open("w+b") as log:
             p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log)
             try:
@@ -143,6 +143,12 @@ pins = {
                     with debug.open("rb") as f:
                         f.seek(max(0,debug.stat().st_size-12000))
                         report["guest_log_tail"]=f.read().decode(errors="replace")
+                    lines=debug.read_text(errors="replace").splitlines()
+                    report["first_traps"]=[line[:300] for line in lines if "c166: trap " in line][:20]
+                    report["first_interrupts"]=[line[:300] for line in lines if "c166: interrupt " in line][:20]
+                    report["ebu_writes"]=[line[:300] for line in lines if "[c166-ebu]" in line and "WRITE" in line][-80:]
+                    report["wdt_writes"]=[line[:300] for line in lines if "wdt" in line.lower() and "WRITE" in line][-40:]
+                    report["first_flash_unimp"]=[line[:250] for line in lines if "[FLASH0]: unimp" in line][:10]
     return report
 
 if __name__=="__main__":
