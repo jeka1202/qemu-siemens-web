@@ -1,4 +1,4 @@
-name: C60 native 0.20 pre-validation hardware failure trace
+name: C60 native TPU ISR timing status trace
 on:
   push:
     branches: [egold-experimental]
@@ -38,11 +38,11 @@ jobs:
           $xbz = Get-ChildItem unpacked -Recurse -Filter '*.xbz' | Select-Object -First 1
           npx --yes @sie-js/siemens-fw-tool@1.1.2 fw2bin "$($xbz.FullName)" vendor-fw27.bin
           if ($LASTEXITCODE -ne 0) { throw "Vendor conversion failed" }
-          python egold/diagnostics/c60_otp_match_trial.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" c60-fw27.bin --service vendor-fw27.bin --report c60-otp-status.json --secsi-alias --trace-post-boot --trace-prevalidation
+          python egold/diagnostics/c60_otp_match_trial.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" c60-fw27.bin --service vendor-fw27.bin --report c60-otp-status.json --secsi-alias --trace-post-boot --trace-tpu-handler
           if ($LASTEXITCODE -ne 0) { throw "Private diagnostic incomplete" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: C60-0.20-prevalidation-status
+          name: C60-0.20-TPU-handler-status
           path: c60-otp-status.json
           retention-days: 14
