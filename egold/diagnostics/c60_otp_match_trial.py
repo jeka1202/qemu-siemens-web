@@ -4,7 +4,7 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False, trace_final_status=False, trace_serial_irq=False, trace_serial_branch=False, ssc_clock_multiplier=1, trace_busy_checks=False, ssc_field2_divisor=4, trace_pmic_edges=False, no_pause_capture=False):
+def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False, trace_final_status=False, trace_serial_irq=False, trace_serial_branch=False, ssc_clock_multiplier=1, trace_busy_checks=False, ssc_field2_divisor=4, trace_pmic_edges=False, no_pause_capture=False, trace_watchdog=False):
     result={"validation_reached":False,"frames":[],"effective_icount_shift":icount_shift,"effective_icount_sleep_off":icount_sleep_off,"effective_ssc_clock_multiplier":ssc_clock_multiplier,"effective_ssc_field2_divisor":ssc_field2_divisor,"no_pause_capture":no_pause_capture}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
@@ -188,6 +188,38 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         branch_until()
                         q.call("quit")
                         return result,recovered
+                    if trace_watchdog:
+                        # Known watchdog bookkeeping variables from the verified timer paths.
+                        # Status only: no arbitrary guest memory or identity.
+                        sites={0x838ce6,0x838d18,0x838d58}
+                        rows=result.setdefault("watchdog_timing",[])
+                        for ip in sites:assert rsp(gs,f"Z0,{ip:x},2")=="OK"
+                        try:
+                            for _ in range(10):
+                                st=rsp(gs,"c");at=pc()
+                                if not st.startswith("T") or at not in sites:break
+                                d=re.search(r"C166DIAG .*?virtual_ns=(-?\d+)",q.hmp("info registers"))
+                                row={"pc":hex(at),"virtual_ns":int(d.group(1)) if d else None,
+                                     "counter":int.from_bytes(read_mem(t,0x2fffe,2),"little"),
+                                     "reload":int.from_bytes(read_mem(t,0x8443f8,2),"little"),
+                                     "tick_shift":int.from_bytes(read_mem(t,0x8443f4,2),"little"),
+                                     "service_margin":int.from_bytes(read_mem(t,0x8443fa,2),"little"),
+                                     "p4_1":bool(int(t("readw 0xffc8").split()[1],16)&2),
+                                     "tpu_count":int(t("readw 0xe034").split()[1],16)}
+                                if at==0x838ce6:row["decrement"]=reg("R12")
+                                rows.append(row)
+                                assert rsp(gs,f"z0,{at:x},2")=="OK"
+                                if at==0x838ce6:
+                                    sites.remove(at) # one sample; avoid altering every scheduler tick.
+                                else:
+                                    rsp(gs,"s")
+                                    assert rsp(gs,f"Z0,{at:x},2")=="OK"
+                        except Exception as e:result["watchdog_trace_error"]=type(e).__name__
+                        finally:
+                            for ip in sites:
+                                try:rsp(gs,f"z0,{ip:x},2")
+                                except Exception:pass
+                        q.call("quit");return result,recovered
                     if trace_pmic_edges:
                         # Watch only the actual watchdog GPIO data and direction;
                         # log bit 1 and virtual timing, never arbitrary memory.
@@ -490,6 +522,7 @@ def main():
     p.add_argument("--ssc-field2-divisor",type=int,choices=(2,4),default=4)
     p.add_argument("--trace-pmic-edges",action="store_true")
     p.add_argument("--no-pause-capture",action="store_true")
+    p.add_argument("--trace-watchdog",action="store_true")
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -505,7 +538,7 @@ def main():
         result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias,trace_prevalidation=a.trace_prevalidation,trace_post_boot=a.trace_post_boot,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,ssc_clock_multiplier=a.ssc_clock_multiplier,ssc_field2_divisor=a.ssc_field2_divisor)
         report["original"]=result
         if otp is not None:
-            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,trace_final_status=a.trace_final_status,trace_serial_irq=a.trace_serial_irq,trace_serial_branch=a.trace_serial_branch,ssc_clock_multiplier=a.ssc_clock_multiplier,trace_busy_checks=a.trace_busy_checks,ssc_field2_divisor=a.ssc_field2_divisor,trace_pmic_edges=a.trace_pmic_edges,no_pause_capture=a.no_pause_capture)
+            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,trace_final_status=a.trace_final_status,trace_serial_irq=a.trace_serial_irq,trace_serial_branch=a.trace_serial_branch,ssc_clock_multiplier=a.ssc_clock_multiplier,trace_busy_checks=a.trace_busy_checks,ssc_field2_divisor=a.ssc_field2_divisor,trace_pmic_edges=a.trace_pmic_edges,no_pause_capture=a.no_pause_capture,trace_watchdog=a.trace_watchdog)
         del otp
     s=json.dumps(report,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
