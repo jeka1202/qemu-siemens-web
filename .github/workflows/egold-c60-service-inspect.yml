@@ -68,7 +68,7 @@ jobs:
               for a in (0,0x800,0x7fffc,0x800000,0x800200,0x800846):
                   if a+4<=len(data) and data[a]==0xfa:
                       print('JMPS at absolute file offset',hex(a),'target',hex(data[a+1]*65536+int.from_bytes(data[a+2:a+4],'little')))
-          '@ | Set-Content -Encoding utf8 inspect.py
-          python inspect.py
+          '@ | Set-Content -Encoding utf8 analyze_fw.py
+          python analyze_fw.py
           Set-Location ..
           Remove-Item work -Recurse -Force
