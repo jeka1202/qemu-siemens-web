@@ -14,12 +14,17 @@
 #define TYPE_PMB7850_TWI "pmb7850-twi"
 OBJECT_DECLARE_SIMPLE_TYPE(Pmb7850Twi, PMB7850_TWI)
 enum { CONTROL=0x12, COUNT=0x14, DATA=0x16, BUFFER=0x80, WORDS=64 };
+enum WireState { WIRE_IDLE, WIRE_RX, WIRE_ACK, WIRE_TX, WIRE_MASTER_ACK, WIRE_IGNORE };
 struct Pmb7850Twi {
     Ifx16Module parent_obj;
     uint16_t control,count,data,buffer[WORDS];
     uint8_t pmic[256], selected_reg;
     bool known[256];
     int64_t deadline;
+    enum WireState wire_state;
+    bool wire_scl, wire_master_sda, wire_pull_low, wire_ack, wire_ack_clocked;
+    bool wire_address, wire_reg, wire_read, wire_master_ack;
+    uint8_t wire_byte, wire_bits;
 };
 static const DebugReg regs[]={
     {"CONTROL",CONTROL,NULL,0}, {"COUNT",COUNT,NULL,0}, {"DATA",DATA,NULL,0},
@@ -128,6 +133,97 @@ static void twi_complete(Pmb7850Twi *s) {
         DEBUG_LOG(&s->parent_obj.dbg,"D0950 shadow read %02x=%02x\n",reg,s->data);
     }
 }
+/* A second transport for the same D0950 register shadow. The actual MC60
+ * FW10 open-drain traces decode repeated address 0x31 writes and NACK;
+ * P6.12 is SCL and P6.13 SDA in the opt-in MC60 hypothesis.
+ * Only 0x31 responds; other addresses are ignored. No automatic IRQ or
+ * successful transaction is fabricated. Reset register values remain
+ * provisional as in the MMIO TWI implementation. */
+static void wire_begin_tx(Pmb7850Twi *s) {
+    uint8_t reg=s->selected_reg++;
+    s->wire_byte=s->pmic[reg];
+    if(!s->known[reg]) qemu_log_mask(LOG_UNIMP,
+        "pmb7850-twi: provisional D0950 reset read %02x\n",reg);
+    s->wire_bits=0;s->wire_state=WIRE_TX;
+    s->wire_pull_low=!(s->wire_byte&0x80);
+}
+static void wire_rx_byte(Pmb7850Twi *s) {
+    if(s->wire_address) {
+        s->wire_address=false;
+        s->wire_ack=(s->wire_byte>>1)==0x31;
+        s->wire_read=s->wire_byte&1;
+        s->wire_reg=!s->wire_read;
+        DEBUG_LOG(&s->parent_obj.dbg,"GPIO I2C address %02x %s %s\n",
+            s->wire_byte>>1,s->wire_read?"read":"write",s->wire_ack?"ACK":"NACK");
+    } else if(s->wire_reg) {
+        s->selected_reg=s->wire_byte;s->wire_reg=false;s->wire_ack=true;
+    } else {
+        uint8_t reg=s->selected_reg++;
+        s->pmic[reg]=s->wire_byte;s->known[reg]=true;s->wire_ack=true;
+        DEBUG_LOG(&s->parent_obj.dbg,"GPIO D0950 shadow write register %02x\n",reg);
+    }
+}
+bool pmb7850_twi_gpio_sda(DeviceState *dev) {
+    return !PMB7850_TWI(dev)->wire_pull_low;
+}
+void pmb7850_twi_gpio_update(DeviceState *dev,bool scl,bool master_sda) {
+    Pmb7850Twi *s=PMB7850_TWI(dev);
+    bool rise=!s->wire_scl&&scl,fall=s->wire_scl&&!scl;
+    bool data_change=s->wire_master_sda!=master_sda;
+    if(s->wire_scl&&scl&&data_change&&!s->wire_pull_low) {
+        if(!master_sda) {
+            s->wire_state=WIRE_RX;s->wire_address=true;s->wire_reg=false;
+            s->wire_read=false;s->wire_byte=s->wire_bits=0;s->wire_ack_clocked=false;
+        } else {
+            s->wire_state=WIRE_IDLE;s->wire_pull_low=false;
+        }
+    } else if(rise) {
+        switch(s->wire_state) {
+        case WIRE_RX:
+            s->wire_byte=(s->wire_byte<<1)|master_sda;
+            if(++s->wire_bits==8) wire_rx_byte(s);
+            break;
+        case WIRE_ACK:s->wire_ack_clocked=true;break;
+        case WIRE_TX:s->wire_bits++;break;
+        case WIRE_MASTER_ACK:
+            s->wire_master_ack=!master_sda;
+            s->wire_ack_clocked=true;
+            break;
+        default:break;
+        }
+    } else if(fall) {
+        switch(s->wire_state) {
+        case WIRE_RX:
+            if(s->wire_bits==8) {
+                s->wire_state=WIRE_ACK;s->wire_pull_low=s->wire_ack;
+                s->wire_ack_clocked=false;
+            }
+            break;
+        case WIRE_ACK:
+            if(s->wire_ack_clocked) {
+                s->wire_pull_low=false;
+                if(!s->wire_ack)s->wire_state=WIRE_IGNORE;
+                else if(s->wire_read)wire_begin_tx(s);
+                else {s->wire_state=WIRE_RX;s->wire_byte=s->wire_bits=0;}
+            }
+            break;
+        case WIRE_TX:
+            if(s->wire_bits==8) {
+                s->wire_pull_low=false;s->wire_state=WIRE_MASTER_ACK;
+                s->wire_ack_clocked=false;
+            } else s->wire_pull_low=!(s->wire_byte&(0x80>>s->wire_bits));
+            break;
+        case WIRE_MASTER_ACK:
+            if(s->wire_ack_clocked) {
+                if(s->wire_master_ack)wire_begin_tx(s);
+                else {s->wire_state=WIRE_IGNORE;s->wire_pull_low=false;}
+            }
+            break;
+        default:break;
+        }
+    }
+    s->wire_scl=scl;s->wire_master_sda=master_sda;
+}
 static uint32_t twi_read(Ifx16Module *module,uint32_t offset) {
     Pmb7850Twi *s=PMB7850_TWI(module);twi_complete(s);
     if(offset==CONTROL)return s->control;
@@ -151,6 +247,10 @@ static void twi_write(Ifx16Module *module,uint32_t offset,uint32_t value) {
 static void twi_reset(Object *obj,ResetType type) {
     Pmb7850Twi *s=PMB7850_TWI(obj);
     s->control=s->count=s->data=0;s->selected_reg=0;s->deadline=0;
+    s->wire_state=WIRE_IDLE;s->wire_scl=s->wire_master_sda=true;
+    s->wire_pull_low=s->wire_ack=s->wire_ack_clocked=false;
+    s->wire_address=s->wire_reg=s->wire_read=s->wire_master_ack=false;
+    s->wire_byte=s->wire_bits=0;
     memset(s->buffer,0,sizeof(s->buffer));memset(s->pmic,0,sizeof(s->pmic));memset(s->known,0,sizeof(s->known));
 }
 static void twi_class_init(ObjectClass *oc,const void *unused) {
