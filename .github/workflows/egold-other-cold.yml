@@ -1,4 +1,4 @@
-name: E-Gold MC60 actual new status code after passive input experiment
+name: E-Gold MC60 P6 candidate bus address and ACK observation
 on:
   push:
     branches: [egold-experimental]
@@ -32,8 +32,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not extract selected fullflash" }
           $img = "extracted/MC60lg91Sw10_00-100_FF.bin"
           if (!(Test-Path $img) -or (Get-Item $img).Length -ne 16777216) { throw "Unexpected raw image size" }
-          foreach ($mask in @(0,3)) {
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip amd --p6-pulls $mask --no-io-trace --status-break --report "mc60-fw10-mask$mask-status.json"
+          foreach ($mask in @(3)) {
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip amd --p6-pulls $mask --extended --report "mc60-fw10-mask$mask-status.json"
             if ($LASTEXITCODE -ne 0) { throw "Diagnostic failure" }
           }
           Remove-Item mc60-v10.rar,extracted -Recurse -Force
