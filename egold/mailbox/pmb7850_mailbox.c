@@ -57,6 +57,13 @@ static void mbox_write(Ifx16Module *module,uint32_t offset,uint32_t value) {
     case MBOX_SELECT:s->select=value;break;
     case MBOX_BUSY:s->busy=(value & ~1)|(s->busy & 1);break;
     case MBOX_PULSE:
+        /* Observation only: do not interpret additional DSP host signals. */
+        if (s->pulse != value) {
+            DEBUG_LOG(&s->parent_obj.dbg,
+                "egold-mailbox-pulse old=%u new=%u select0=%u busy0=%u done=%u\n",
+                s->pulse & 0xf, value & 0xf, s->select & 1,
+                s->busy & 1, (s->command >> 15) & 1);
+        }
         if(!(s->pulse&1) && (value&1) && (s->select&1)) {
             if(s->command==1 || s->command==3 || s->command==4 ||
                s->command==8 || s->command==0xa || s->command==0xb) {
