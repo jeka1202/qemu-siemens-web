@@ -1,0 +1,54 @@
+name: E-Gold C60 service firmware inspection
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c60-service-inspect.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          mkdir work | Out-Null
+          Set-Location work
+          curl.exe -fLsS --retry 1 --max-time 100 -o c60-v23.rar 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.23.rar'
+          if ($LASTEXITCODE -ne 0) { throw "C60 v23 archive unavailable" }
+          & 7z x -y c60-v23.rar '-oextracted'
+          if ($LASTEXITCODE -ne 0) { throw "Archive extraction failure" }
+          $fw = Get-ChildItem extracted -File -Filter *.exe | Select-Object -First 1
+          if (!$fw) { throw "No service updater file" }
+          # Parse updater bytes with an open-source parser, never execute the updater.
+          npx --yes @sie-js/siemens-fw-tool@1.1.2 unpack-exe "$($fw.FullName)" unpacked
+          if ($LASTEXITCODE -ne 0) { throw "Service updater format not recognized" }
+          Get-ChildItem unpacked -Recurse -File | Select-Object Name,Length | Format-Table
+          $n = 0
+          Get-ChildItem unpacked -Recurse -File | Where-Object { $_.Extension -in '.xbz','.xbi','.xbb','.exci','.exbi' } | ForEach-Object {
+            npx --yes @sie-js/siemens-fw-tool@1.1.2 info "$($_.FullName)"
+            npx --yes @sie-js/siemens-fw-tool@1.1.2 fw2bin "$($_.FullName)" "candidate-$n.bin"
+            $n++
+          }
+          @'
+          import pathlib, hashlib
+          for p in pathlib.Path(".").glob("candidate-*.bin"):
+              data=p.read_bytes()
+              print(p.name, 'bytes',len(data),'sha256',hashlib.sha256(data).hexdigest())
+              regions=[(hex(a),sum(b not in (0,255) for b in data[a:a+0x100000])) for a in range(0,len(data),0x100000)]
+              print('nonempty counts in 1MiB regions',regions)
+              for a in (0,0x800,0x7fffc,0x800000,0x800200,0x800846):
+                  if a+4<=len(data) and data[a]==0xfa:
+                      print('JMPS at absolute file offset',hex(a),'target',hex(data[a+1]*65536+int.from_bytes(data[a+2:a+4],'little')))
+          '@ | Set-Content -Encoding utf8 inspect.py
+          python inspect.py
+          Set-Location ..
+          Remove-Item work -Recurse -Force
