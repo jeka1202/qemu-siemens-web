@@ -115,18 +115,8 @@ pins = {
                     if report["gdb_set_pc"]!="OK":
                         raise RuntimeError("Failed to write PC via GDB")
                     report["initial_registers"]=q.hmp("info registers")
-                    # Continue rapidly to the call return, avoiding single stepping the clear loop.
-                    report['breakpoint']=rsp(gs,'Z0,8000e2,2')
-                    if report['breakpoint']=='OK':
-                        gs.settimeout(12)
-                        report['continuation_stop']=rsp(gs,'c')
-                        report['breakpoint_removed']=rsp(gs,'z0,8000e2,2')
-                        report['at_relocation_registers']=q.hmp('info registers')
-                        report['at_relocation_syscon']=t('readw 0xff12')
-                        report['low_200_matches_logical_bootcore']=read_mem(t,0x200,16)==candidate[0x800200:0x800210]
-                        report['code_200_matches_logical_bootcore']=read_mem(t,0x1000200,16)==candidate[0x800200:0x800210]
-                        report['low_200_nonzero']=any(read_mem(t,0x200,16))
-                        gs.settimeout(4)
+                    report['before_syscon']=t('readw 0xff12')
+                    report['before_low_200_matches']=read_mem(t,0x200,16)==candidate[0x800200:0x800210]
                     # Single-step from actual return; capture transition into trap.
                     import collections, re
                     history = collections.deque(maxlen=64)
@@ -142,12 +132,12 @@ pins = {
                                 "tfr":hex(word(13)), "psw":hex(word(0)),
                                 "r12":hex(int.from_bytes(raw[24:26],"little")),
                                 "r15":hex(int.from_bytes(raw[30:32],"little"))}
-                    for n in range(512):
+                    for n in range(4096):
                         before=state(); before["step"]=n
                         history.append(before)
                         if n<16: first.append(before)
                         pc=int(before["pc"],16)
-                        if pc < 0x800 and n>20:
+                        if pc < 0x800 and n>0:
                             report["entered_brom"]=before
                             break
                         if int(before["tfr"],16):
@@ -169,6 +159,9 @@ pins = {
                             row["opword"]=read_mem(t,0x1000000+pc,2).hex()
                     report["steps"]=n
                     report["last_registers"]=q.hmp("info registers")
+                    report["after_low_200_matches"]=read_mem(t,0x200,16)==candidate[0x800200:0x800210]
+                    report["after_code_200_matches"]=read_mem(t,0x1000200,16)==candidate[0x800200:0x800210]
+                    report["after_syscon"]=t("readw 0xff12")
                     report["mem_window"]={"buscon0": t("readw 0xff0c"),"addrsel1":t("readw 0xfe18"),"buscon1":t("readw 0xff14")}
                     q.call("quit")
             except Exception as e:
