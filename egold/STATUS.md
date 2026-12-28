@@ -2,7 +2,7 @@
 
 Цель: загрузка оригинальной прошивки Siemens C60 до изображения на LCD 101×80, затем работа кнопок, fullflash/VKP и файловой системы в Siemens Universal Web. Windows x64 первая целевая платформа; Linux после аппаратной проверки. Основная ветка S-Gold не изменяется.
 
-**Статус на 2026-12-28 22:25 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.35 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
+**Статус на 2026-12-28 22:35 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.35 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
 
 ## Источники и воспроизводимость
 
@@ -89,3 +89,6 @@ The upstream [egold-dev](https://github.com/siemens-mobile-hacks/egold-dev/tree/
 
 
 [Physical C60 MOV comparison](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52397371067) passed 512/512 single MOV/MOVB/MOVBZ/MOVBS register, direct/indirect, pre/post and displacement cases (corpus hash 1cf939af), comparing all GPRs, PSW flags and internal/external memory windows. Combined single-operation comparisons now have 4564 exact matches and 253 differences confined to invalid long-division cases. Next test uses multi-instruction DPP changes and extended addressing sequences. No working menu verified yet.
+
+
+[Physical C60 extended-addressing comparison](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52398875120) passed all 68 selected DPP, EXTP/EXTPR, EXTS/EXTSR, EXTR and ATOMIC instruction sequences. Total 4632 exact physical goldens, 253 differences confined to invalid long-division results. The next independent [interrupt controller test](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52400328313) runs synthetic handlers under normally executing TCG, checking physical egold-dev test expectations for interrupt entry/RETI latency, priority nesting, IEN preservation and system-stack restoration. No original boot improvement claimed yet.
