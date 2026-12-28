@@ -1,0 +1,25 @@
+name: E-Gold C60 alternate raw flash inventory
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c60-raw-inventory.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - shell: bash
+        run: |
+          set -e
+          mkdir -p "$RUNNER_TEMP/c60"
+          cd "$RUNNER_TEMP/c60"
+          for v in 23 25; do
+            curl -fLsS --retry 1 --max-time 100 -o "v.$v.rar" "https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.$v.rar" || continue
+            echo "Archive v.$v (list only)"
+            7z l -ba "v.$v.rar" | head -80 || true
+          done
+          cd "$RUNNER_TEMP"
+          rm -rf c60
