@@ -5,11 +5,11 @@ Board/LCD and flash-chip variants remain hypotheses for other phone models.
 """
 import argparse,hashlib,json,pathlib,re,subprocess,tempfile,time
 from c60_identity_boot import QMP,qtest,connect_tcp,port,rsp,keypad_path
-def trial(binary,board,flash,chip,model,extended=False,psram_mib=2):
+def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True):
     original=flash.read_bytes()
     report={"model":model,"offline_only":True,"unchanged_image":True,"bytes":len(original),
             "sha256":hashlib.sha256(original).hexdigest(),"chip_hypothesis":chip,
-            "board_hypothesis":"C60 PMB7850 Epson profile; not verified for this model","psram_mib":psram_mib,"frames":[]}
+            "board_hypothesis":"C60 PMB7850 Epson profile; not verified for this model","psram_mib":psram_mib,"io_trace":io_trace,"frames":[]}
     if len(original)!=0x1000000:
         report["reason"]="not_complete_16MiB_for_tested_profiles";return report
     report["reset_vector_far_jump"]=original[0x7fffc]==0xfa
@@ -38,7 +38,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
              "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off","-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off",
              "-gdb",f"tcp:127.0.0.1:{gp}","-qtest-log","NUL","-accel","tcg,thread=single","-icount","shift=7,align=off,sleep=off",
              "-global","pmb7850-cgu.ssc-clock-multiplier=2","-global","pmb7850-cgu.ssc-field2-divisor=2",
-             "-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=d0950,s1d15g14,io=ifx16-module,c166-unknown,time=on"]
+             "-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels",("log=d0950,s1d15g14,io=ifx16-module,c166-unknown,time=on" if io_trace else "log=d0950,s1d15g14,time=on")]
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             with connect_tcp(qp,p) as qs,connect_tcp(tp,p) as ts,connect_tcp(gp,p) as gs:
@@ -100,6 +100,6 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
     return report
 if __name__=="__main__":
     a=argparse.ArgumentParser();a.add_argument("qemu",type=pathlib.Path);a.add_argument("board",type=pathlib.Path);a.add_argument("image",type=pathlib.Path)
-    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","both"),default="both");a.add_argument("--extended",action="store_true");a.add_argument("--psram-mib",type=int,choices=(1,2),default=2);x=a.parse_args()
-    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended,x.psram_mib) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
+    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","both"),default="both");a.add_argument("--extended",action="store_true");a.add_argument("--psram-mib",type=int,choices=(1,2),default=2);a.add_argument("--no-io-trace",action="store_true");x=a.parse_args()
+    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended,x.psram_mib,not x.no_io_trace) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
     s=json.dumps(results,indent=2);x.report.write_text(s+"\n",encoding="utf-8");print(s)
