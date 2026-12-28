@@ -1,4 +1,4 @@
-name: E-Gold MC60 alternate documented 8-Mbit PSRAM comparison
+name: E-Gold MC60 alternate archive metadata
 on:
   push:
     branches: [egold-experimental]
@@ -6,35 +6,34 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 jobs:
-  cold:
+  inventory:
     runs-on: windows-2025
     timeout-minutes: 6
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: Siemens-EGold-0.28-backing-diag-win-x64
-          run-id: 52308456499
-          github-token: ${{ github.token }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          Expand-Archive Siemens-EGold-0.28-backing-diag-win-x64.zip dist
-          $root = "dist/Siemens-EGold-0.28-backing-diag-win-x64"
-          curl.exe -fLsS --retry 2 --max-time 120 -o mc60.bin 'https://firmware.center/firmware/Siemens/MC60%20%28Maguro%29/Flash%20Files/v.13/ff/Joker_Normal_TP.bin'
-          if ($LASTEXITCODE -eq 0) {
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" mc60.bin --model "MC60 FW13" --chip both --psram-mib 1 --report mc60-8m-sram-status.json
-            Remove-Item mc60.bin
+          $seven = "C:\Program Files\7-Zip\7z.exe"
+          foreach ($v in @("07", "10")) {
+            curl.exe -fLsS --retry 2 --max-time 120 -o "mc60-$v.rar" "https://firmware.center/firmware/Siemens/MC60%20%28Maguro%29/Flash%20Files/v.$v.rar"
+            if ($LASTEXITCODE -ne 0) { Write-Host "v.$v download unsuccessful"; continue }
+            $raw = & $seven l -slt "mc60-$v.rar"
+            if ($LASTEXITCODE -ne 0) { Write-Host "v.$v archive list unsuccessful"; continue }
+            $entries = ($raw -join "`n") -split "`n`n"
+            $matches = foreach ($entry in $entries) {
+              if ($entry -match '(?m)^Path = (.+)$') {
+                $filename = [IO.Path]::GetFileName($Matches[1].Trim())
+                if ($entry -match '(?m)^Size = (\d+)$') {
+                  $size = [int64]$Matches[1]
+                  if ($size -ge 4194304) { [pscustomobject]@{name=$filename;size=$size} }
+                }
+              }
+            }
+            Write-Host "MC60 v.$v potential firmware archive member metadata"
+            $matches | ConvertTo-Json -Compress
+            Remove-Item "mc60-$v.rar"
           }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: EGold-mc60-8m-sram-status-only
-          path: |
-            mc60-8m-sram-status.json
-          retention-days: 14
