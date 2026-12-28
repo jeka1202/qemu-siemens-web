@@ -117,6 +117,38 @@ def verify(binary,board):
                     check("P6 output changes",readw(0xffcc)&0x1f,0x0a)
                     writew(0xffce,0)
                     check("P6 direction cleared",readw(0xffce)&0x1f,0)
+                    # SCU edge inputs in an isolated synthetic test, no guest firmware.
+                    todo=["/machine"];scu=None
+                    while todo and not scu:
+                        parent=todo.pop(0)
+                        for entry in q.call("qom-list",{"path":parent}):
+                            kind=entry.get("type","")
+                            if not kind.startswith("child<"):continue
+                            child=parent+"/"+entry["name"]
+                            if kind=="child<c166-scu>":scu=child;break
+                            todo.append(child)
+                    assert scu,"SCU QOM object unavailable"
+                    def exi(n,v):t(f"set_irq_in {scu} EXI {n} {v}")
+                    def irq6():return readw(0xff94)&0x80
+                    check("EXICON reset",readw(0xf1c0),0)
+                    check("EXISEL reset",readw(0xf1da),0)
+                    writew(0xff94,0);writew(0xf1c0,0x1000)
+                    check("EXICON rising-edge readback",readw(0xf1c0),0x1000)
+                    check("no EXI6 request without input",irq6(),0)
+                    exi(6,1)
+                    check("EXI6 A rising generates IC30 pending",irq6(),0x80)
+                    writew(0xff94,0);exi(6,1);exi(6,0)
+                    check("same level and reverse edge ignored",irq6(),0)
+                    writew(0xf1c0,0x2000);exi(6,1)
+                    check("falling mode ignores rising edge",irq6(),0)
+                    exi(6,0);check("EXI6 falling edge",irq6(),0x80)
+                    writew(0xff94,0);writew(0xf1da,0x1000);writew(0xf1c0,0x3000)
+                    check("EXISEL B readback",readw(0xf1da),0x1000)
+                    exi(6,1);check("B selection ignores A",irq6(),0)
+                    exi(14,1);check("B rising edge",irq6(),0x80)
+                    writew(0xff94,0);exi(14,0);check("B falling edge",irq6(),0x80)
+                    writew(0xff94,0);writew(0xf1c0,0);exi(14,1)
+                    check("disabled EXI6 no interrupt",irq6(),0)
                     report["pass"]=all(x["pass"] for x in report["checks"].values())
                     q.call("quit")
             except Exception as e:report["error"]=repr(e)
