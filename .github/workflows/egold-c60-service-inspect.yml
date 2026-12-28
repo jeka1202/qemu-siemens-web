@@ -22,12 +22,11 @@ jobs:
           $ErrorActionPreference = "Stop"
           mkdir work | Out-Null
           Set-Location work
-          curl.exe -fLsS --retry 1 --max-time 100 -o c60-v23.rar 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.23.rar'
-          if ($LASTEXITCODE -ne 0) { throw "C60 v23 archive unavailable" }
-          & 7z x -y c60-v23.rar '-oextracted'
-          if ($LASTEXITCODE -ne 0) { throw "Archive extraction failure" }
-          $fw = Get-ChildItem extracted -File -Filter *.exe | Select-Object -First 1
-          if (!$fw) { throw "No service updater file" }
+          curl.exe -fLsS --retry 1 --max-time 100 -o c60_279100_service.exe 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/c60_279100_service.exe'
+          if ($LASTEXITCODE -ne 0) { throw "C60 v27 service updater unavailable" }
+          $fw = Get-Item c60_279100_service.exe
+          curl.exe -fLsS --retry 1 --max-time 100 -o c60-fw27.bin 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/ff/C60%20fullflash.bin'
+          if ($LASTEXITCODE -ne 0) { throw "C60 FW27 dump unavailable" }
           # Parse updater bytes with an open-source parser, never execute the updater.
           npx --yes @sie-js/siemens-fw-tool@1.1.2 unpack-exe "$($fw.FullName)" unpacked
           if ($LASTEXITCODE -ne 0) { throw "Service updater format not recognized" }
@@ -40,11 +39,23 @@ jobs:
           }
           @'
           import pathlib, hashlib
+          raw=pathlib.Path('c60-fw27.bin').read_bytes()
+          assert len(raw)==0xe00000
+          logical=bytes([255])*0x200000+raw
           for p in pathlib.Path(".").glob("candidate-*.bin"):
               data=p.read_bytes()
               print(p.name, 'bytes',len(data),'sha256',hashlib.sha256(data).hexdigest())
               regions=[(hex(a),sum(b not in (0,255) for b in data[a:a+0x100000])) for a in range(0,len(data),0x100000)]
               print('nonempty counts in 1MiB regions',regions)
+              low_runs=[]; curr=None
+              for i,b in enumerate(data[:0x200000]):
+                  if b!=255 and curr is None: curr=i
+                  if b==255 and curr is not None: low_runs.append((hex(curr),hex(i-1))); curr=None
+              print('low non-erased runs',low_runs[:40])
+              print('low JMPS offsets/targets',[(hex(i),hex(data[i+1]*65536+int.from_bytes(data[i+2:i+4],'little'))) for i in range(0,0x200000-3,2) if data[i]==0xfa and data[i+2]%2==0][:40])
+              for a in (0x70000,0x7f000,0x7fff0,0x7fffc,0x800000,0x800200,0x810000,0x820000):
+                  print('address',hex(a),'service_nonempty',sum(x not in (0,255) for x in data[a:a+16]),'matches_dump',data[a:a+16]==logical[a:a+16])
+              print('matching programmed bytes above 2MiB',sum(x==y for x,y in zip(data[0x200000:],logical[0x200000:]) if x!=255),'of',sum(x!=255 for x in data[0x200000:]))
               for a in (0,0x800,0x7fffc,0x800000,0x800200,0x800846):
                   if a+4<=len(data) and data[a]==0xfa:
                       print('JMPS at absolute file offset',hex(a),'target',hex(data[a+1]*65536+int.from_bytes(data[a+2:a+4],'little')))
