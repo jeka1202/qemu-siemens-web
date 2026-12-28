@@ -106,6 +106,17 @@ def verify(binary,board):
                     check("P7.10 output toggles",readw(0xffd0)&0x400,0x400)
                     writew(0xffd2,0);writew(0xffd0,0)
                     check("P7.10 input restores pull",readw(0xffd0)&0x400,0x400)
+                    # P6 uses the actual existing port latch and direction registers,
+                    # not a fake status. No external camera/pad mapping is assumed.
+                    check("DP6 reset",readw(0xffce),0)
+                    writew(0xffce,0x001f)
+                    writew(0xffcc,0x0015)
+                    check("DP6 direction retained",readw(0xffce)&0x1f,0x1f)
+                    check("P6 output latch",readw(0xffcc)&0x1f,0x15)
+                    writew(0xffcc,0x000a)
+                    check("P6 output changes",readw(0xffcc)&0x1f,0x0a)
+                    writew(0xffce,0)
+                    check("P6 direction cleared",readw(0xffce)&0x1f,0)
                     report["pass"]=all(x["pass"] for x in report["checks"].values())
                     q.call("quit")
             except Exception as e:report["error"]=repr(e)
