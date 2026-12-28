@@ -5,7 +5,7 @@ Board/LCD and flash-chip variants remain hypotheses for other phone models.
 """
 import argparse,hashlib,json,pathlib,re,subprocess,tempfile,time
 from c60_identity_boot import QMP,qtest,connect_tcp,port,rsp,keypad_path
-def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0):
+def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False):
     original=flash.read_bytes()
     report={"model":model,"offline_only":True,"unchanged_image":True,"bytes":len(original),
             "sha256":hashlib.sha256(original).hexdigest(),"chip_hypothesis":chip,
@@ -52,6 +52,24 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 q=QMP(qs);t=qtest(ts)
                 key=keypad_path(q)
                 q.call("qom-set",{"path":key,"property":"power-key","value":True})
+                if status_break:
+                    # Previously observed original FW10 writes to the public
+                    # hardware CC7 diagnostic register, not a guest code/data dump.
+                    gs.settimeout(20)
+                    sites=(0x9d95d4,0x9b5582)
+                    for site in sites:assert rsp(gs,f"Z0,{site:x},2")=="OK"
+                    stop=rsp(gs,"c")
+                    pc=int.from_bytes(bytes.fromhex(rsp(gs,"p10")),"little")
+                    if pc in sites:
+                        row={"pc":hex(pc),"prior_status":t("readw 0xfe8e"),
+                             "stop_kind":stop[:1]}
+                        assert rsp(gs,f"z0,{pc:x},2")=="OK"
+                        rsp(gs,"s")
+                        row["result_status"]=t("readw 0xfe8e")
+                        row["next_pc"]=hex(int.from_bytes(bytes.fromhex(rsp(gs,"p10")),"little"))
+                        report["original_status_write"]=row
+                    q.call("quit")
+                    return report
                 rsp(gs,"D");q.call("cont");elapsed=0;released=False
                 for delay in ((.05,.05,.1,.1,.2,.3,.5,1,2,4,8,16,24,32) if extended else (.05,.05,.1,.1,.2,.3,.5,1,2)):
                     time.sleep(delay);elapsed+=delay
@@ -107,6 +125,6 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
     return report
 if __name__=="__main__":
     a=argparse.ArgumentParser();a.add_argument("qemu",type=pathlib.Path);a.add_argument("board",type=pathlib.Path);a.add_argument("image",type=pathlib.Path)
-    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","both"),default="both");a.add_argument("--extended",action="store_true");a.add_argument("--psram-mib",type=int,choices=(1,2),default=2);a.add_argument("--no-io-trace",action="store_true");a.add_argument("--p6-pulls",type=int,choices=(0,1,2,3),default=0);x=a.parse_args()
-    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended,x.psram_mib,not x.no_io_trace,x.p6_pulls) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
+    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","both"),default="both");a.add_argument("--extended",action="store_true");a.add_argument("--psram-mib",type=int,choices=(1,2),default=2);a.add_argument("--no-io-trace",action="store_true");a.add_argument("--p6-pulls",type=int,choices=(0,1,2,3),default=0);a.add_argument("--status-break",action="store_true");x=a.parse_args()
+    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended,x.psram_mib,not x.no_io_trace,x.p6_pulls,x.status_break) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
     s=json.dumps(results,indent=2);x.report.write_text(s+"\n",encoding="utf-8");print(s)
