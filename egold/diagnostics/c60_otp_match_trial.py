@@ -70,10 +70,15 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                             if target is not None and at==target:return True
                             if not stop.startswith("T"):break
                             before=snap()
+                            timing_source=None
+                            if trace_tpu_writes:
+                                source_reg={0x8e4fa8:"R12",0x8e4fb6:"R13",0x8e4fce:"R15",0x8e4fe8:"R12",0x8e4fee:"R13",0x8e4440:"R12",0x8e4e20:"R13",0x8e4e54:"R12",0x8e4daa:"R12"}.get(at)
+                                if source_reg and at!=0x8e4440:timing_source=reg(source_reg)
                             for a in watched:assert rsp(gs,f"z2,{a:x},{width(a):x}")=="OK"
                             rsp(gs,"s")
                             after=snap()
                             row={"pc":hex(at),"before":before,"after":after}
+                            if timing_source is not None:row["timing_register_input"]=hex(timing_source)
                             m=re.search(r"watch:([0-9a-fA-F]+)",stop)
                             if m:row["watched_address"]=hex(int(m.group(1),16))
                             rows.append(row)
