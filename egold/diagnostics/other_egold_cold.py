@@ -122,7 +122,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             if debug.exists():
                 from collections import Counter,deque
-                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0
+                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter()
                 # Hypothetical P6.12 clock / P6.13 data. Decode only standard
                 # I2C device addresses and ACK flags; never emit data payloads.
                 latch=direction=0;pull=(p6_pulls&3)<<12;prev_bits=(pull>>12)&3
@@ -136,6 +136,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     wire_address=re.search(r"GPIO I2C address ([0-9a-f]{2}) (read|write) (ACK|NACK)",line)
                     if wire_address:wire_address_counts[tuple(wire_address.groups())]+=1
                     if "GPIO D0950 shadow write register" in line:wire_writes+=1
+                    route=re.search(r"SecSi read route offset=([0-9a-fA-F]{8}) mapped=([0-9a-fA-F]{8}) backing=(secsi|array)",line)
+                    if route:secsi_routes[tuple(route.groups())]+=1
                     error_code=re.search(r"egold-mc60-status pc=(9d95d4|9b5582) code=([0-9a-fA-F]{4})",line)
                     if error_code:actual_codes.append({"pc":error_code.group(1),"code":error_code.group(2)})
                     control=re.search(r"egold-exi-control pc=([0-9a-fA-F]+) reg=(ffcc|ffce|ffd6|f134|f136|f1c0|f1da|ff94) rw=([RW]) flags=([0-9a-fA-F]{4})",line)
@@ -179,6 +181,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     if "[LCD0]" in line:
                         m=re.search(r"\bWR ([0-9a-fA-F]{2}) cd=1\b",line)
                         if m:counts["LCD command "+m.group(1).upper()]+=1
+                report["secsi_read_routes"]=[{"offset":a,"mapped":b,"backing":c,"count":n} for (a,b,c),n in secsi_routes.most_common(32)]
                 report["event_counts"]=dict(counts)
                 report["trap_sites"]=[[list(k),v] for k,v in sites.most_common(16)]
                 report["last_hardware_io"]=list(last_io)
