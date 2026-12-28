@@ -46,7 +46,11 @@ def apply(qemu):
                 offset >= 0x800000 && offset < 0x800100) {
                 secsi_offset -= 0x800000;
             }
-            if (cfi_amd_secsi_find(flash, secsi_offset, &otp_data, &data_index))
+            bool secsi_backing = cfi_amd_secsi_find(flash, secsi_offset, &otp_data, &data_index);
+            /* Hardware address routing diagnostic only. Never log data. */
+            DEBUG_LOG(&flash->dbg, "SecSi read route offset=%08X mapped=%08X backing=%s\\n",
+                      offset, secsi_offset, secsi_backing ? "secsi" : "array");
+            if (secsi_backing)
                 return otp_data[data_index];
             return cfi_flash_array_read(p, offset, size);
         }"""
