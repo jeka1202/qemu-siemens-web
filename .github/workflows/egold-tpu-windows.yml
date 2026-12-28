@@ -1,4 +1,4 @@
-name: E-Gold 0.35 flash hardware routing diagnostic
+name: E-Gold 0.36 C166S ordinary interrupt pipeline
 on:
   push:
     branches: [egold-experimental]
@@ -51,23 +51,24 @@ jobs:
           python3 egold/capcom/apply_capcom.py qemu-src
           python3 egold/lcd/apply_lcd.py qemu-src cross/siemens-c60.toml
           python3 egold/diagnostics/apply_cpu_status.py qemu-src
+          python3 egold/itc/apply_irq_pipeline.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/app" -w /app egold-win-cross bash -c '
             set -eux
-            mkdir -p qemu-src/build-win dist/Siemens-EGold-0.35-flash-routing-win-x64/qemu dist/Siemens-EGold-0.35-flash-routing-win-x64/lib/gstreamer-1.0
+            mkdir -p qemu-src/build-win dist/Siemens-EGold-0.36-irq-pipeline-win-x64/qemu dist/Siemens-EGold-0.36-irq-pipeline-win-x64/lib/gstreamer-1.0
             cd qemu-src/build-win
             ../configure --cross-prefix=x86_64-w64-mingw32- --disable-user --target-list=c166-softmmu --disable-werror --disable-docs --disable-install-blobs --disable-tests --without-default-features -Dbuildtype=release --disable-qom-cast-debug --enable-trace-backends=log --enable-hmp --enable-gtk --enable-pixman --enable-png --enable-gstreamer --enable-iconv --enable-opengl --enable-dsound --enable-sdl --enable-tcg --enable-slirp --enable-vvfat --enable-qcow1
             ninja -j"$(nproc)" qemu-system-c166.exe
             cd /app
-            cp qemu-src/build-win/qemu-system-c166.exe dist/Siemens-EGold-0.35-flash-routing-win-x64/qemu/
-            cp /opt/msys2/clang64/bin/*.dll dist/Siemens-EGold-0.35-flash-routing-win-x64/qemu/
-            cp /opt/msys2/clang64/lib/gstreamer-1.0/*.dll dist/Siemens-EGold-0.35-flash-routing-win-x64/lib/gstreamer-1.0/
-            find /opt/llvm-mingw/x86_64-w64-mingw32/bin -maxdepth 1 -name "*.dll" -exec cp -n {} dist/Siemens-EGold-0.35-flash-routing-win-x64/qemu/ \; || true
+            cp qemu-src/build-win/qemu-system-c166.exe dist/Siemens-EGold-0.36-irq-pipeline-win-x64/qemu/
+            cp /opt/msys2/clang64/bin/*.dll dist/Siemens-EGold-0.36-irq-pipeline-win-x64/qemu/
+            cp /opt/msys2/clang64/lib/gstreamer-1.0/*.dll dist/Siemens-EGold-0.36-irq-pipeline-win-x64/lib/gstreamer-1.0/
+            find /opt/llvm-mingw/x86_64-w64-mingw32/bin -maxdepth 1 -name "*.dll" -exec cp -n {} dist/Siemens-EGold-0.36-irq-pipeline-win-x64/qemu/ \; || true
           '
       - name: Package portable Windows build
         run: |
-          d=dist/Siemens-EGold-0.35-flash-routing-win-x64
+          d=dist/Siemens-EGold-0.36-irq-pipeline-win-x64
           cp cross/siemens-c60.toml cross/siemens-c60-epson.toml "$d/"
           cp qemu-src/COPYING "$d/QEMU-COPYING"
           cp egold/windows/win_smoke.py "$d/"
@@ -109,19 +110,21 @@ jobs:
           mkdir -p "$d/egold/capcom"
           cp egold/capcom/* "$d/egold/capcom/"
           cp egold/diagnostics/c60_rom_vector_trial.py "$d/egold/diagnostics/"
+          mkdir -p "$d/egold/itc"
+          cp egold/itc/*.py "$d/egold/itc/"
           cp egold/nor/*.py "$d/egold/nor/"
           cp egold/windows/win_smoke.py "$d/egold/windows/"
           printf '%s\n' 'Experimental C166 QEMU with PMB7850 ROMEN/ROMS1 SRAM banks and F200 core IRAM, C166SV1 AI00006648, W30, partial CC7, documented AMD and Intel variants. No menu claim.' 'Windows 10 x64 target; boot ROM verified by Windows CI, not a physical Win10 host.' 'QEMU commit: 2538e0da40df842a2009849614e9c7bcc2cc0851' 'Board hwdb commit: d8b71eca5df305e46f3f96cd2920fab945311d03' > "$d/WINDOWS.txt"
           file "$d/qemu/qemu-system-c166.exe"
           cd dist
-          zip -q -r Siemens-EGold-0.35-flash-routing-win-x64.zip Siemens-EGold-0.35-flash-routing-win-x64
-          sha256sum Siemens-EGold-0.35-flash-routing-win-x64.zip > Siemens-EGold-0.35-flash-routing-win-x64.zip.sha256
+          zip -q -r Siemens-EGold-0.36-irq-pipeline-win-x64.zip Siemens-EGold-0.36-irq-pipeline-win-x64
+          sha256sum Siemens-EGold-0.36-irq-pipeline-win-x64.zip > Siemens-EGold-0.36-irq-pipeline-win-x64.zip.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Siemens-EGold-0.35-flash-routing-win-x64
+          name: Siemens-EGold-0.36-irq-pipeline-win-x64
           path: |
-            dist/Siemens-EGold-0.35-flash-routing-win-x64.zip
-            dist/Siemens-EGold-0.35-flash-routing-win-x64.zip.sha256
+            dist/Siemens-EGold-0.36-irq-pipeline-win-x64.zip
+            dist/Siemens-EGold-0.36-irq-pipeline-win-x64.zip.sha256
           retention-days: 14
   smoke-windows:
     needs: build-win-x64
@@ -131,7 +134,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.35-flash-routing-win-x64
+          name: Siemens-EGold-0.36-irq-pipeline-win-x64
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -141,11 +144,11 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $expected = (Get-Content Siemens-EGold-0.35-flash-routing-win-x64.zip.sha256).Split(' ')[0]
-          $actual = (Get-FileHash Siemens-EGold-0.35-flash-routing-win-x64.zip -Algorithm SHA256).Hash.ToLower()
+          $expected = (Get-Content Siemens-EGold-0.36-irq-pipeline-win-x64.zip.sha256).Split(' ')[0]
+          $actual = (Get-FileHash Siemens-EGold-0.36-irq-pipeline-win-x64.zip -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $expected) { throw "Archive SHA mismatch" }
-          Expand-Archive Siemens-EGold-0.35-flash-routing-win-x64.zip dist
-          $root = "dist/Siemens-EGold-0.35-flash-routing-win-x64"
+          Expand-Archive Siemens-EGold-0.36-irq-pipeline-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.36-irq-pipeline-win-x64"
           & "$root/qemu/qemu-system-c166.exe" --version
           python "$root/egold/capcom/test_capcom.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report win-capcom-test.json
           $sramStatus = $LASTEXITCODE
@@ -169,29 +172,17 @@ jobs:
           python "$root/egold/tpu/test_tpu.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" --report win-tpu-synthetic.json
           $tpuStatus = $LASTEXITCODE
           $regressionFailure = ($gpioI2cStatus -ne 0 -or $pullStatus -ne 0 -or $boardStatus -ne 0 -or $sramStatus -ne 0 -or $amdStatus -ne 0 -or $intelStatus -ne 0 -or $lcdStatus -ne 0 -or $secsiStatus -ne 0 -or $tpuStatus -ne 0)
-          try {
-            curl.exe -fLsS --retry 2 --max-time 120 -o mc60-v10.rar 'https://firmware.center/firmware/Siemens/MC60%20%28Maguro%29/Flash%20Files/v.10.rar'
-            if ($LASTEXITCODE -ne 0) { throw "Could not fetch test archive" }
-            & "C:\Program Files\7-Zip\7z.exe" e -y -oextracted mc60-v10.rar '-ir!MC60lg91Sw10_00-100_FF.bin' | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "Extraction failed" }
-            $img = "extracted/MC60lg91Sw10_00-100_FF.bin"
-            if (!(Test-Path $img) -or (Get-Item $img).Length -ne 16777216) { throw "Unexpected test image layout" }
-            $hash = (Get-FileHash $img -Algorithm SHA256).Hash.ToLower()
-            if ($hash -ne "7dcd3fb27c56109450deb28f4a9a4b68fe83dae26587601aaa66f592e1398bdb") { throw "Test image hash mismatch" }
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip amd --p6-pulls 3 --gpio-i2c --p8-14-high --no-io-trace --poll-status-live --report mc60-fw10-route-status.json
-            if ($LASTEXITCODE -ne 0) { throw "Diagnostic failed" }
-          } finally {
-            Remove-Item mc60-v10.rar,extracted -Recurse -Force -ErrorAction SilentlyContinue
-          }
+          python egold/diagnostics/test_itc_physical.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report itc-physical-status.json
+          if ($LASTEXITCODE -ne 0) { $regressionFailure = $true }
           if ($regressionFailure) { throw "Hardware regression failed" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EGold-Windows-0.35-hardware-status-only
+          name: EGold-Windows-0.36-hardware-status-only
           path: |
             win-capcom-test.json
             win-port6-test.json
-            mc60-fw10-route-status.json
+            itc-physical-status.json
             win-pull-test.json
             win-gpio-i2c-test.json
             win-amd-test.json
