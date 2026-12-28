@@ -1,0 +1,52 @@
+name: C60 post-E002 code origin and service low sectors
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c60-post-e002-static.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          curl.exe -fLsS --retry 2 --max-time 120 -o c60-fw27.bin 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/ff/C60%20fullflash.bin'
+          if ($LASTEXITCODE -ne 0) { throw "C60 FW27 unavailable" }
+          curl.exe -fLsS --retry 1 --max-time 100 -o c60_279100_service.exe 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/c60_279100_service.exe'
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch service flash" }
+          npx --yes @sie-js/siemens-fw-tool@1.1.2 unpack-exe c60_279100_service.exe unpacked
+          if ($LASTEXITCODE -ne 0) { throw "Service parse failed" }
+          $xbz = Get-ChildItem unpacked -Recurse -Filter '*.xbz' | Select-Object -First 1
+          npx --yes @sie-js/siemens-fw-tool@1.1.2 fw2bin "$($xbz.FullName)" vendor-fw27.bin
+          if ($LASTEXITCODE -ne 0) { throw "Vendor conversion failed" }
+          'openc166==0.7.122 --hash=sha256:705327d27e0fbdeecb9336aa5f60eb6c949d8d84dc1e85601f115eab5f0172c3' | Set-Content openc166-lock.txt
+          python -m pip install --only-binary=:all: --require-hashes -r openc166-lock.txt
+          @'
+          import pathlib, hashlib
+          from openc166 import sim
+          raw=pathlib.Path('c60-fw27.bin').read_bytes()
+          vendor=pathlib.Path('vendor-fw27.bin').read_bytes()
+          assert len(raw)==0xe00000 and hashlib.sha256(raw).hexdigest()=="1419d68dbaea4eed68ede4f29a51d12667696a1187a96bb0efd1c5bbf9695c59"
+          assert len(vendor)==0x1000000 and hashlib.sha256(vendor).hexdigest()=="fb2a03c7249f42a965137185c0192df8402e2954c303c31829b98cf92948e618"
+          data=bytes([255])*0x200000+raw
+          for a in range(0,0x200000,0x10000):
+              print("vendor sector",hex(a),"programmed",sum(x!=255 for x in vendor[a:a+0x10000]))
+          for a,n in ((0x1dd74,32),(0x20077c,26),(0x2007c2,26),(0xb5c1e8,35),(0xac4840,35),(0x8617ee,35),(0x67c61a,35)):
+              print("FOCUS",hex(a))
+              # Only vendor program bytes or explicitly identified executing code.
+              buf=vendor[a:a+n*4] if a<0x200000 else data[a:a+n*4]
+              if all(x==255 for x in buf):print("unprogrammed");continue
+              for ins in sim.disassemble(buf,a,count=n,names=False):
+                  print(hex(ins.address),ins.text,'branch',str(ins.target))
+          '@ | Set-Content -Encoding utf8 post_e002_inspect.py
+          python post_e002_inspect.py
