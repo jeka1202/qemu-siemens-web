@@ -34,7 +34,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
             cmd+=["-accel","tcg,thread=single","-icount",f"shift={icount_shift},align=off,sleep={'off' if icount_sleep_off else 'on'}"]
         debug=root/"guest-private.log"
         if trace_post_boot or trace_prevalidation or trace_tpu_handler:
-            cmd+=["-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=cfi-flash,d0950,s1d15g14,pmb7850-mailbox,time=on"]
+            cmd+=["-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=cfi-flash,d0950,s1d15g14,pmb7850-mailbox,io=pmb7850-ssc,time=on"]
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             with connect_tcp(qp,p) as qs,connect_tcp(tp,p) as ts,connect_tcp(gp,p) as gs:
@@ -194,7 +194,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     code_checked=set()
                     elapsed=0.0
                     for delay in (.02,.03,.05,.05,.05,.05,.1,.1,.1,.15,.2,.3,.4,.5,.5,.5,1,2,4,8):
-                        time.sleep(delay);elapsed+=delay;q.call("stop")
+                        time.sleep(delay);elapsed+=delay
+                        run_status=q.call("query-status")
+                        q.call("stop")
                         if not released and elapsed>=hold_key_after_validation:
                             q.call("qom-set",{"path":path,"property":"power-key","value":False})
                             released=True;result["key_released_after_validation_wall_s"]=round(elapsed,3)
@@ -205,7 +207,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                             w,h=map(int,hdr[1].split())
                             colors=len(set(hdr[3][i:i+3] for i in range(0,len(hdr[3]),3)))
                             at=reg("PC")
-                            row={"delay_s":round(elapsed,3),"size":[w,h],"colors":colors,"pc":hex(at),"cc7":t("readw 0xfe8e")}
+                            row={"delay_s":round(elapsed,3),"size":[w,h],"colors":colors,"pc":hex(at),"cc7":t("readw 0xfe8e"),"run_status":run_status.get("status")}
+                            if colors==1:row["uniform_rgb"]=list(hdr[3][:3])
                             if trace_post_boot:
                                 row["cpu_status"]={"psw":hex(reg("PSW")),"sp":hex(reg("SP"))}
                                 row["hardware_status"]={hex(a):t(f"readw 0x{a:x}") for a in (0xffae,0xffac,0xff12,0xff0c,0xff14,0xffc8,0xfe50,0xfe52,0xff50,0xff9c,0xe806,0xef3e,0xfe40,0xfe42,0xfe44,0xfe46,0xfe48,0xfe4a,0xff40,0xff42,0xff44,0xff46,0xff48,0xf0c8,0xf0cc,0xf0ce,0xf0d0,0xf0d2,0xf0d4,0xf0d6,0xf1c8,0xf1cc,0xefd6,0xed10,0xf130,0xf038,0xf03a,0xefd4,0xff94,0xff96,0xff98,0xff9a,0xffa0,0xffa2,0xffa4,0xffa6,0xffa8,0xe020,0xe022,0xe024,0xe026,0xe030,0xe034,0xe046,0xe048,0xe060,0xf186,0xf18e)}
@@ -240,6 +243,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 # Intentionally retain only tightly matched status/address fields.
                 from collections import Counter,deque
                 events=Counter();traps=Counter();interrupts=Counter();mailbox=Counter();last=deque(maxlen=40)
+                lcd_commands=[];ram_active=False;ram_tb_count=0;last_cmd=None;param_left=0;params=[]
                 with debug.open("r",encoding="utf-8",errors="replace") as stream:
                     for line in stream:
                         m=re.search(r"c166: (trap|interrupt) ([0-9a-f]+) at ([0-9a-f]+)",line,re.I)
@@ -258,13 +262,36 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                                 if label in line:events["FLASH "+label]+=1;break
                         if "[LCD0]" in line:
                             m=re.search(r"\bWR ([0-9a-fA-F]{2}) cd=1\b",line)
-                            if m:events["LCD command "+m.group(1).upper()]+=1
+                            if m:
+                                cmd=int(m.group(1),16)
+                                if ram_active:
+                                    events["SSC TB writes during RAM command"]+=ram_tb_count
+                                    ram_tb_count=0
+                                ram_active=cmd==0x2c
+                                last_cmd=cmd
+                                param_left={0x2a:2,0x2b:2,0x36:1,0x3a:1}.get(cmd,0)
+                                params=[]
+                                events["LCD command "+m.group(1).upper()]+=1
+                                lcd_commands.append({"command":hex(cmd)})
+                            else:
+                                d=re.search(r"\bWR ([0-9a-fA-F]{2}) cd=0\b",line)
+                                if d and param_left:
+                                    params.append(int(d.group(1),16));param_left-=1
+                                    if not param_left:lcd_commands[-1]["control_params"]=params
+                            if "write mode: ram" in line:events["LCD RAM mode enters"]+=1
+                            if "write mode: cmd" in line:events["LCD RAM mode exits"]+=1
+                        if "pmb7850-ssc" in line:
+                            if re.search(r"WRITE\[\d+\].*\b(?:F0B0|0004):",line,re.I):
+                                events["SSC TB writes total"]+=1
+                                if ram_active:ram_tb_count+=1
                             if "reset: released" in line:events["LCD reset released"]+=1
                         if "mailbox" in line:
                             m=re.search(r"unimplemented DSP command ([0-9a-fA-F]{4})\b",line)
                             if m:mailbox[m.group(1)]+=1
                             for label in ("completion","unimplemented","startup mailbox"):
                                 if label in line:events["MAILBOX "+label]+=1;break
+                if ram_active:events["SSC TB writes during RAM command"]+=ram_tb_count
+                result["lcd_control_commands"]=lcd_commands[:150]
                 result["event_counts"]=dict(events)
                 result["unsupported_dsp_command_ids"]=dict(mailbox)
                 result["trap_sites"]=[[k[0],k[1],v] for k,v in traps.most_common(30)]
