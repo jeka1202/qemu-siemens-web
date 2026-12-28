@@ -156,9 +156,10 @@ pins = {
                         pc=int(before["pc"],16)
                         if pc==0x800a70 and "dpp3_trial" not in report:
                             # R0 is a descending software stack in the top logical 16KiB page.
-                            # CS1 currently maps PSRAM at 0x200000; trial page 0x83
-                            # maps 0xc000..0xffff onto 0x20c000..0x20ffff.
-                            report["dpp3_trial"]={"before":before,"set":rsp(gs,"P15=8300"),"after":state()}
+                            # Prior 0x83 mapped to temporary CS1 at 0x200000, but firmware
+                            # then moves CS1 to zero. Use an always-present internal SRAM
+                            # page 0x13 (0x4c000..0x4ffff) for the diagnostic stack instead.
+                            report["dpp3_trial"]={"page":"0x13","before":before,"set":rsp(gs,"P15=1300"),"after":state()}
                             report["gdb_detach"]=rsp(gs,"D")
                             q.call("cont")
                             report["native_samples"]=[]
