@@ -42,3 +42,7 @@ The 0.11 image reaches a genuine firmware shutdown routine at PC 84B476. It rapi
 - Epson LCD controller and SSC tested with synthetic pixels, not an actual firmware image yet. Keypad, normal cold boot, Hynix, and many other modules still need work. No synthetic menu or static screenshot is presented as genuine execution.
 
 Run results are under GitHub Actions on this branch. Firmware downloaded by CI is not included in artifacts. Source applications are kept in `egold/` and pinned QEMU source remains upstream.
+
+
+### 0.22: actual 12-bit SSC transfer discovered (2026-12-28)
+Native Windows 0.20 traces [52277266559](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52277266559) establish that C60 FW27 switches SSC CON from 0xC037 (eight bits) to 0xC03B (twelve bits, MSB first) during RGB444 RAMWR. In shift-7 tests 646 of 647 observed RAM-window writes use the twelve-bit mode; the previous SSC implementation discarded that width. The 0.21 GRAM instrumentation confirms no data reached its decoder. The separate native D2C0 firmware failure remains under investigation. 0.22 preserves the exact twelve-bit frame through the internal SSI abstraction and decodes it in the Epson controller, with independent odd-count synthetic RGB tests and unchanged byte-mode handling. Native build and real boot verification: [52279027548](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52279027548). No recognizable original menu verified yet.
