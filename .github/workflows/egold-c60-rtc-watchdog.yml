@@ -1,0 +1,63 @@
+name: C60 after RTC: actual next shutdown caller
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c60-rtc-watchdog.yml','egold/diagnostics/c60_rtc_watchdog.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnostic:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/qemu-pmb887x
+          ref: 2538e0da40df842a2009849614e9c7bcc2cc0851
+          path: qemu-src
+          fetch-depth: 1
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          $files = git -C qemu-src ls-files '*d0950*'
+          foreach ($file in $files) {
+            Write-Host "PMIC path: $file"
+            Get-Content "qemu-src/$file" | Select-String -Pattern 'watchdog|WDOG|PROP_|property' -Context 3,3
+          }
+          $LASTEXITCODE = 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.12-rtc-win-x64
+          run-id: 52212293858
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Expand-Archive Siemens-EGold-0.12-rtc-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.12-rtc-win-x64"
+          curl.exe -fLsS --retry 2 --max-time 120 -o c60-fw27.bin 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/ff/C60%20fullflash.bin'
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch source flash" }
+          curl.exe -fLsS --retry 1 --max-time 100 -o c60_279100_service.exe 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/c60_279100_service.exe'
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch service flash" }
+          npx --yes @sie-js/siemens-fw-tool@1.1.2 unpack-exe c60_279100_service.exe unpacked
+          if ($LASTEXITCODE -ne 0) { throw "Service parse failed" }
+          $xbz = Get-ChildItem unpacked -Recurse -Filter '*.xbz' | Select-Object -First 1
+          npx --yes @sie-js/siemens-fw-tool@1.1.2 fw2bin "$($xbz.FullName)" vendor-fw27.bin
+          if ($LASTEXITCODE -ne 0) { throw "Vendor conversion failed" }
+          python egold/diagnostics/c60_rtc_watchdog.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" c60-fw27.bin --service vendor-fw27.bin --report c60-rtc-watchdog.json
+          if ($LASTEXITCODE -ne 0) { throw "Trap diagnostic incomplete" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: C60-first-rtc-watchdogpoint
+          path: c60-rtc-watchdog.json
+          retention-days: 14
