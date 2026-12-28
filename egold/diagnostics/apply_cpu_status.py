@@ -57,6 +57,11 @@ s=s.replace(a,a+'''
                 "egold-mc60-status pc=%" PRIx64 " code=%04x\\n",
                 pc, (unsigned)(value & 0xffff));
         }
+        if (physical == 0xffd0 && !is_write && pc == 0xa0a5c0) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                "egold-p7-input pc=%" PRIx64 " flags=%04x\\n",
+                pc, (unsigned)(value & 0xffff));
+        }
         /* Fixed public control-register allowlist, no mailbox or RAM payloads. */
         switch (physical) {
         case 0xffcc: case 0xffce:
