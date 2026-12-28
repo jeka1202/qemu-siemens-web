@@ -57,6 +57,17 @@ def run(binary, board, fullflash):
             "logical_offset":hex(OFFSET),"entry":hex(ENTRY),
             "cold_reset":False,"menu_verified":False,"linear_ebu_hypothesis":True,
             "samples":[]}
+    # PMB7850 mask ROM routine at 0x424 tests a JMPS vector at 0x7fffc.
+    # Logical service-tool dump omits low memory: locate any flash aliases
+    # at the end of each 512 KiB window and show candidate target addresses.
+    report["vector_slots"]=[]
+    for addr in range(0x7fffc,0x1000000,0x80000):
+        d=candidate[addr:addr+4]
+        if d[0]==0xfa:
+            target=(d[1]<<16) | int.from_bytes(d[2:],"little")
+            report["vector_slots"].append({"logical_address":hex(addr),"jmp_target":hex(target),
+                                           "target_nonempty":candidate[target:target+4] not in (b"\\xff"*4,b"\\0"*4)})
+    report["bootcore_return_callsite"]=hex(0x800010)
     with tempfile.TemporaryDirectory() as tmp:
         root=pathlib.Path(tmp)
         cfg=root/"c60-linear-experimental.toml"
@@ -104,7 +115,14 @@ pins = {
                     if report["gdb_set_pc"]!="OK":
                         raise RuntimeError("Failed to write PC via GDB")
                     report["initial_registers"]=q.hmp("info registers")
-                    # Single-step from genuine flash; watch first trap rather than sampling after reset.
+                    # Continue rapidly to the call return, avoiding single stepping the clear loop.
+                    report['breakpoint']=rsp(gs,'Z0,800010,2')
+                    if report['breakpoint']=='OK':
+                        gs.settimeout(12)
+                        report['continuation_stop']=rsp(gs,'c')
+                        report['breakpoint_removed']=rsp(gs,'z0,800010,2')
+                        gs.settimeout(4)
+                    # Single-step from actual return; capture transition into trap.
                     import collections, re
                     history = collections.deque(maxlen=64)
                     first = []
@@ -119,7 +137,7 @@ pins = {
                                 "tfr":hex(word(13)), "psw":hex(word(0)),
                                 "r12":hex(int.from_bytes(raw[24:26],"little")),
                                 "r15":hex(int.from_bytes(raw[30:32],"little"))}
-                    for n in range(8192):
+                    for n in range(2048):
                         before=state(); before["step"]=n
                         history.append(before)
                         if n<16: first.append(before)
