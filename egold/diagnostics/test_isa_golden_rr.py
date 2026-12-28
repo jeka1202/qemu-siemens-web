@@ -90,11 +90,12 @@ def run(binary,board,corpus,golden):
                     pc=struct.unpack("<I",raw[32:36])[0]
                     psw=struct.unpack("<H",raw[36:38])[0]
                     return regs+[psw&0x1f],pc
-                code=0xf300
+                addresses={inst:0xf300+2*i for i,inst in enumerate(sorted({c[2] for c in cases}))}
+                for inst,code in addresses.items():t(f"writew 0x{code:x} 0x{inst:x}")
                 reg(0x19,0xfc00);reg(0x1a,0xfb00)
                 for idx,name,inst,inputs,expected in cases:
                     t("write 0xfc00 0x20 0x"+struct.pack("<16H",*inputs[:16]).hex())
-                    t(f"writew 0x{code:x} 0x{inst:x}")
+                    code=addresses[inst]
                     reg(0x11,inputs[16]);reg(0x10,code,4)
                     if rep["executed"]==0:
                         before,pc=snapshot()
