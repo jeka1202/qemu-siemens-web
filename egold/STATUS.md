@@ -2,7 +2,7 @@
 
 Цель: загрузка оригинальной прошивки Siemens C60 до изображения на LCD 101×80, затем работа кнопок, fullflash/VKP и файловой системы в Siemens Universal Web. Windows x64 первая целевая платформа; Linux после аппаратной проверки. Основная ветка S-Gold не изменяется.
 
-**Статус на 2026-12-28 22:15 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.35 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
+**Статус на 2026-12-28 22:25 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.35 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
 
 ## Источники и воспроизводимость
 
@@ -86,3 +86,6 @@ The upstream [egold-dev](https://github.com/siemens-mobile-hacks/egold-dev/tree/
 
 
 [Additional physical arithmetic comparison](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52395510578): 1985 selected cases executed, 1732 exact matches and 253 differences, all in mathematical overflow/divide-by-zero examples of DIVL/DIVLU. The initial single-step harness erroneously sampled MUL/DIV before retirement; the corrected harness sees five timed steps for MUL and ten for DIV. All shifts, short multiply/divide, PRIOR, compare-increment/decrement, and all 195 valid long divisions match the actual C60. The Infineon [instruction set manual](https://www.keil.com/dd/docs/datashts/infineon/c166ism.pdf#page=78) calls MDH/MDL results invalid on overflow/divide-by-zero; the physical goldens also show two exceptional flag cases (signed -65536 divided by +/-1). No general silicon mismatch in representable long-division results, and no demonstrated connection to B102. Do not change the divider by guessing undefined results. The MOV/byte-move addressing comparison is now running. Firmware/menu state remains unchanged.
+
+
+[Physical C60 MOV comparison](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52397371067) passed 512/512 single MOV/MOVB/MOVBZ/MOVBS register, direct/indirect, pre/post and displacement cases (corpus hash 1cf939af), comparing all GPRs, PSW flags and internal/external memory windows. Combined single-operation comparisons now have 4564 exact matches and 253 differences confined to invalid long-division cases. Next test uses multi-instruction DPP changes and extended addressing sequences. No working menu verified yet.
