@@ -1,0 +1,44 @@
+name: E-Gold 0.39 P7.13 physical input regression
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-p713-regression.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.39-p713-input-win-x64
+          run-id: 52409671739
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          Expand-Archive Siemens-EGold-0.39-p713-input-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.39-p713-input-win-x64"
+          $qemu = "$root/qemu/qemu-system-c166.exe"
+          $board = "$root/siemens-c60.toml"
+          python egold/boardid/test_boardid.py $qemu $board --report board-floating.json
+          if ($LASTEXITCODE -ne 0) { throw "Default board regression failed" }
+          $text = Get-Content -Raw $board
+          foreach ($level in @(0,1)) {
+            $cfg = "$root/p713-$level.toml"
+            $text.Replace("[gpio.inputs]", "[gpio.inputs]"+[Environment]::NewLine+"P7_13 = $level") | Set-Content -Encoding utf8 $cfg
+            python egold/boardid/test_boardid.py $qemu $cfg --report "board-p713-$level.json"
+            if ($LASTEXITCODE -ne 0) { throw "Defined P7.13 input regression failed" }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-039-p713-regression-status
+          path: board-*.json
+          retention-days: 14
