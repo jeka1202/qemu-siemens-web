@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* C166 synchronous serial channel, master 8/16-bit transfers.
+/* C166 synchronous serial channel, master 8/12/16-bit transfers.
  * Register layout: Infineon C167CR data sheet table 8, confirmed by
  * C60 FW27 at 83A0C0, 83A11E, 83B654, 83C2CC. TX interrupt 45
  * (FF72, PEC dest F0B0) confirmed by guest; RX/ERR follow ITC map.
@@ -39,7 +39,7 @@ static const DebugRegs ssc_regs={
 static void ssc_start(Pmb7850SSC *s) {
     if(s->busy || !s->full || (s->con&(SSC_EN|SSC_MS))!=(SSC_EN|SSC_MS))return;
     unsigned bits=(s->con&15)+1;
-    if(bits!=8 && bits!=16)qemu_log_mask(LOG_UNIMP,"pmb7850-ssc: transfer width %u\n",bits);
+    if(bits!=8 && bits!=12 && bits!=16)qemu_log_mask(LOG_UNIMP,"pmb7850-ssc: transfer width %u\n",bits);
     s->shift=s->tb;s->full=false;s->busy=true;
     uint64_t ticks=2ULL*(s->br+1)*bits;
     uint64_t ns=MAX(clock_ticks_to_ns(s->clock,ticks),1);
@@ -53,7 +53,15 @@ static void ssc_complete(void *opaque) {
     uint16_t value=s->shift;
     uint16_t rx=0;
     if(s->con&SSC_LB)rx=value;
-    else if(bits==8 || bits==16) {
+    else if(bits==12) {
+        /* C60 uses 12 MSB-first clocks for one RGB444 pixel.
+         * Preserve the frame width on the internal SSI bus; do not truncate,
+         * pad to 16 bits, or discard the high nibble. */
+        if(s->con&SSC_HB)
+            rx=ssi_transfer(s->bus,SSI_FRAMED_WORD(12,value&0xfff))&0xfff;
+        else
+            qemu_log_mask(LOG_UNIMP,"pmb7850-ssc: 12-bit LSB-first mode unsupported\n");
+    } else if(bits==8 || bits==16) {
         if(s->con&SSC_HB) {
             for(int i=bits-8;i>=0;i-=8)
                 rx|=(ssi_transfer(s->bus,(value>>i)&255)&255)<<i;
