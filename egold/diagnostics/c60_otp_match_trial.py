@@ -232,6 +232,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                                      "virtual_ns":int(d.group(1)) if d else None,
                                      "t0_status":t("readw 0xff9c")}
                                 if at in (0xc0,0x1fc):
+                                    # Public virtual hardware memory map only, not guest memory.
+                                    row["memory_map"]=[line.strip() for line in q.hmp("info mtree -f").splitlines()
+                                        if re.search(r"\b[0-9a-fA-F]{8,16}-[0-9a-fA-F]{8,16}\b",line)
+                                        and re.search(r"PSRAM|FLASH0|SRAM|BROM|c166-ebu.window",line,re.I)][:48]
                                     sp=reg("SP")
                                     ret=read_mem(t,sp,4)
                                     addr=int.from_bytes(ret[:2],"little")+(int.from_bytes(ret[2:],"little")<<16)
