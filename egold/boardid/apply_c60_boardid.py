@@ -12,6 +12,12 @@ def apply(root,board):
     old='    { "P7_4" },'
     assert s.count(old)==1
     s=s.replace(old,old+'\n    { "P3_10" },\n    { "P7_10" },\n    { "P7_12" },\n    { "P8_14" },')
+    # C166 Port 6 data and direction, documented FFCC/FFCE. The pinned
+    # PMB7850 port model already implements ECC/ECE; only SoC mapping was absent.
+    # Physical chip-select/pad wiring in MC60 is not inferred from these registers.
+    old="    { 0x0ECA,   0xFFCA },"
+    assert s.count(old)==1
+    s=s.replace(old,old+"\n    { 0x0ECC,   0xFFCC },\n    { 0x0ECE,   0xFFCE },")
     p.write_text(s)
     b=board.read_text()
     assert "[gpio.inputs]" not in b
