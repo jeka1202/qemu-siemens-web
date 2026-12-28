@@ -45,6 +45,7 @@ def trial(binary,board,count,clock_multiplier):
                     check("no EOP before transfer",rw(0xffa8)&0x20,0)
                     assert rsp(gs,"Z0,b4,2")=="OK" # real IRQ45 vector; count is already zero when it wins.
                     ww(0xf0b0,0x0abc) # first word; PEC loads count more.
+                    check("initial shift is busy before CPU resumes",rw(0xffb2)&0x1000,0x1000)
                     stop=rsp(gs,"c")
                     at=int.from_bytes(bytes.fromhex(rsp(gs,"g"))[32:36],"little")
                     report["tx_irq_pc"]=hex(at);report["at_tx_irq"]=snapshot()
@@ -52,7 +53,7 @@ def trial(binary,board,count,clock_multiplier):
                     check("PEC count zero",rw(0xfef2),0)
                     check("EOP subnode pending",rw(0xffa8)&0x30,0x30)
                     check("EOP ITC request pending",rw(0xf180)&0x80,0x80)
-                    check("last serial word still busy",rw(0xffb2)&0x1000,0x1000)
+                    report["busy_at_delivered_tx_irq"]=bool(rw(0xffb2)&0x1000) # CPU delivery latency may span final edge.
                     # Synthetic fixture stops handling TX IRQ. Resume the loop to finish last word.
                     rsp(gs,"z0,b4,2");ww(0xff72,0)
                     assert rsp(gs,"P11=0008")=="OK"
