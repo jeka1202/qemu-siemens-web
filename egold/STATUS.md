@@ -2,7 +2,7 @@
 
 Цель: загрузка оригинальной прошивки Siemens C60 до изображения на LCD 101×80, затем работа кнопок, fullflash/VKP и файловой системы в Siemens Universal Web. Windows x64 первая целевая платформа; Linux после аппаратной проверки. Основная ветка S-Gold не изменяется.
 
-**Статус на 2026-12-28 02:51 UTC:** оригинальная C60 FW27 исполняет основную прошивку, но рабочий экран пока **не получен**. Сборки выполняются через GitHub Actions и проверяются в Windows Server, не на физическом Windows 10. Не использовать эту ветку как готовый эмулятор.
+**Статус на 2026-12-28 03:01 UTC:** оригинальная C60 FW27 исполняет основную прошивку, но рабочий экран пока **не получен**. Сборки выполняются через GitHub Actions и проверяются в Windows Server, не на физическом Windows 10. Не использовать эту ветку как готовый эмулятор.
 
 ## Источники и воспроизводимость
 
@@ -26,9 +26,9 @@
 | 0.9 | AMD LV128ML identification, MOVB bus writes, CFI/PRI, F0 read-array; firmware error 7322 resolved | [52207009343](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52207009343) |
 | 0.10 | Board strap inputs, firmware errors 0361/0362 resolved; 34 hardware checks | [52208669868](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52208669868) |
 | 0.11 | XBUS startup signature 1203 and SSC/CAPCOM IDs; 39 checks, AMD/Intel regression; 471E resolved | [52210025204](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52210025204) |
-| 0.12 | Experimental RTC access, 32.768 kHz real counter and segmented reload chain, in CI | [52212293858](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52212293858) |
+| 0.12 | RTC access, 32.768 kHz real counter and segmented reload chain, verified | [52212293858](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52212293858) |
 
-The 0.11 image reaches a genuine firmware shutdown routine at PC 84B476. It rapidly toggles P4.1 and intentionally trips the D0950; the original firmware emits E202 because the RTC hardware access handshake at F0C8/F1CC is not implemented. The PMIC timing itself is correct and is not bypassed. Version 0.12 adds an RTC hardware model, not a firmware patch.
+The 0.11 image reaches a genuine firmware shutdown routine at PC 84B476. It rapidly toggles P4.1 and intentionally trips the D0950; the original firmware emits E202 because the RTC hardware access handshake at F0C8/F1CC is not implemented. The PMIC timing itself is correct and is not bypassed. Version 0.12 adds an RTC hardware model, not a firmware patch, and the actual guest passes E202. Subsequent startup fails in the XBUS mailbox: commands 4 and 8 at E806 remain without the completion bit 15, producing firmware code 4744. Native [transaction trace](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52213440542) captures both commands. The original firmware also confirms selectable Hynix 0x22 or Epson 0x25 LCD identities via P7.5/P7.7 input pulls; actual SSC uses F0B0 and FFB2.12. The display driver is not yet implemented.
 
 ## Explicit experimental assumptions and limits
 
