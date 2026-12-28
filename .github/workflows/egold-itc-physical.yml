@@ -1,0 +1,35 @@
+name: E-Gold physical interrupt controller comparison
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-itc-physical.yml','egold/diagnostics/test_itc_physical.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.35-flash-routing-win-x64
+          run-id: 52384279962
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          Expand-Archive Siemens-EGold-0.35-flash-routing-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.35-flash-routing-win-x64"
+          python egold/diagnostics/test_itc_physical.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report itc-physical-status.json
+          if ($LASTEXITCODE -ne 0) { throw "Physical ITC comparison failed" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-physical-itc-status
+          path: itc-physical-status.json
+          retention-days: 14
