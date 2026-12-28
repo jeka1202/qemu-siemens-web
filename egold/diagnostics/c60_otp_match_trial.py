@@ -454,12 +454,16 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 irq_totals=Counter();serial_irqs=deque(maxlen=32);b102_pcs=deque(maxlen=90);unknown_mmio=deque(maxlen=40);b102_mmio=Counter();last_cpu_mmio=deque(maxlen=70);pre_b102_mmio=[]
                 lcd_commands=[];ram_active=False;ram_tb_count=0;last_cmd=None;param_left=0;params=[]
                 ram_stats=[];ram_bytes=Counter();tb_values=Counter();decoded_aggregate=None
-                mailbox_pulses=Counter();recent_pulses=deque(maxlen=30);ssc_controls=Counter();ssc_lengths=Counter();ssc_con=0;ssc_baud=0;ram_times=[];ssc_clocks=[];ssc_ends=[];pmic_gpio=[];last_pmic_gpio={}
+                data_regions=Counter();recent_data_regions=deque(maxlen=36);mailbox_pulses=Counter();recent_pulses=deque(maxlen=30);ssc_controls=Counter();ssc_lengths=Counter();ssc_con=0;ssc_baud=0;ram_times=[];ssc_clocks=[];ssc_ends=[];pmic_gpio=[];last_pmic_gpio={}
                 def flush_ram():
                     ram_stats.append({'lcd_data_bytes':sum(ram_bytes.values()),'lcd_distinct_bytes':len(ram_bytes),'lcd_nonzero_bytes':sum(v for k,v in ram_bytes.items() if k), 'ssc_distinct_words':len(tb_values),'ssc_nonzero_words':sum(v for k,v in tb_values.items() if k),'ssc_elapsed_virtual_s':round(ram_times[-1]-ram_times[0],9) if len(ram_times)>1 else None})
                     ram_bytes.clear();tb_values.clear();ram_times.clear()
                 with debug.open("r",encoding="utf-8",errors="replace") as stream:
                     for line in stream:
+                        region=re.search(r"egold-data-region pc=([0-9a-fA-F]{6}) region=(onchip-io-iram|low-64k|low-1m|1m-2m|2m-3m|3m-8m|8m-16m) rw=([RW])",line)
+                        if region:
+                            row=(region.group(1),region.group(2),region.group(3));data_regions[row]+=1
+                            if not recent_data_regions or recent_data_regions[-1]!=row:recent_data_regions.append(row)
                         if trace_b102_flow:
                             io=re.search(r"egold-io-address pc=([0-9a-fA-F]+) addr=([0-9a-fA-F]+) rw=([RW])",line)
                             if io:
@@ -571,6 +575,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 result["ssc_ram_transfer_width_baud"]=[[a,b,n] for (a,b),n in ssc_lengths.most_common(12)]
                 result["lcd_control_commands"]=lcd_commands[:150]
                 result["event_counts"]=dict(events)
+                result["b102_data_region_counts"]=[[list(k),v] for k,v in data_regions.most_common(48)]
+                result["b102_recent_data_regions"]=list(recent_data_regions)
                 result["mailbox_pulse_state_counts"]=[[list(k),v] for k,v in mailbox_pulses.most_common(30)]
                 result["mailbox_recent_pulses"]=list(recent_pulses)
                 result["unsupported_dsp_command_ids"]=dict(mailbox)
