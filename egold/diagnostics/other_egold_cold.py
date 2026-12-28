@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Control experiment: unchanged public 16 MiB E-Gold dump on experimental PMB7850 board.
+No identity recovery, no flash alteration, no physical/network use, no frame publication.
+Board/LCD and flash-chip variants remain hypotheses for other phone models.
+"""
+import argparse,hashlib,json,pathlib,re,subprocess,tempfile,time
+from c60_identity_boot import QMP,qtest,connect_tcp,port,rsp,keypad_path
+def trial(binary,board,flash,chip,model):
+    original=flash.read_bytes()
+    report={"model":model,"offline_only":True,"unchanged_image":True,"bytes":len(original),
+            "sha256":hashlib.sha256(original).hexdigest(),"chip_hypothesis":chip,
+            "board_hypothesis":"C60 PMB7850 Epson profile; not verified for this model","frames":[]}
+    if len(original)!=0x1000000:
+        report["reason"]="not_complete_16MiB_for_tested_profiles";return report
+    report["reset_vector_far_jump"]=original[0x7fffc]==0xfa
+    if not report["reset_vector_far_jump"]:
+        report["reason"]="original_reset_vector_missing_or_other_layout";return report
+    props="vid = 0x0001, pid = 0x227e, pid2 = 0x2212, pid3 = 0x2200, c166-byte-writes = true" if chip=="amd" else "vid = 0x0089, pid = 0x8856"
+    with tempfile.TemporaryDirectory() as d:
+        root=pathlib.Path(d);cfg=root/"board.toml";debug=root/"private.log"
+        cfg.write_text(board.read_text(encoding="utf-8")+"""
+[peripheral.FLASH0]
+type = "cfi-flash"
+props = {"""+props+"""}
+pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0..15]" = "D[0..15]" }
+""",encoding="utf-8")
+        ps=set()
+        while len(ps)<3:ps.add(port())
+        qp,tp,gp=ps
+        cmd=[str(binary.resolve()),"-M","generic-board,board="+str(cfg)+",fullflash=flash",
+             "-blockdev","driver=raw,node-name=flash,read-only=on,file.driver=file,file.filename="+str(flash.resolve()),
+             "-display","none","-serial","none","-monitor","none","-S","-nic","none",
+             "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off","-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off",
+             "-gdb",f"tcp:127.0.0.1:{gp}","-qtest-log","NUL","-accel","tcg,thread=single","-icount","shift=7,align=off,sleep=off",
+             "-global","pmb7850-cgu.ssc-clock-multiplier=2","-global","pmb7850-cgu.ssc-field2-divisor=2",
+             "-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=d0950,s1d15g14,time=on"]
+        p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            with connect_tcp(qp,p) as qs,connect_tcp(tp,p) as ts,connect_tcp(gp,p) as gs:
+                q=QMP(qs);t=qtest(ts)
+                key=keypad_path(q)
+                q.call("qom-set",{"path":key,"property":"power-key","value":True})
+                rsp(gs,"D");q.call("cont");elapsed=0;released=False
+                for delay in (.05,.05,.1,.1,.2,.3,.5,1,2):
+                    time.sleep(delay);elapsed+=delay
+                    status=q.call("query-status");q.call("stop")
+                    if elapsed>=.7 and not released:
+                        q.call("qom-set",{"path":key,"property":"power-key","value":False});released=True
+                    regs=q.hmp("info registers")
+                    pc=re.search(r"\bPC=([0-9a-f]+)",regs,re.I)
+                    row={"wall_s":round(elapsed,3),"pc":hex(int(pc.group(1),16)) if pc else None,"cc7":t("readw 0xfe8e"),"status":status.get("status")}
+                    frame=root/"screen.ppm"
+                    try:
+                        q.call("screendump",{"filename":str(frame),"format":"ppm"})
+                        hdr=frame.read_bytes().split(b"\n",3);w,h=map(int,hdr[1].split())
+                        row["size"]=[w,h];row["colors"]=len(set(hdr[3][i:i+3] for i in range(0,len(hdr[3]),3)))
+                    except Exception:row["frame_unavailable"]=True
+                    finally:frame.unlink(missing_ok=True)
+                    report["frames"].append(row);q.call("cont")
+                q.call("quit")
+        except Exception as e:report["error_type"]=type(e).__name__
+        finally:
+            if p.poll() is None:
+                p.terminate()
+                try:p.wait(3)
+                except subprocess.TimeoutExpired:p.kill();p.wait()
+            if debug.exists():
+                from collections import Counter
+                counts=Counter()
+                for line in debug.open("r",encoding="utf-8",errors="replace"):
+                    for label in ("power-off, watchdog edge is early","power-off, watchdog edge is late","LCD reset released"):
+                        if label in line:counts[label]+=1
+                    if "[LCD0]" in line:
+                        m=re.search(r"\bWR ([0-9a-fA-F]{2}) cd=1\b",line)
+                        if m:counts["LCD command "+m.group(1).upper()]+=1
+                report["event_counts"]=dict(counts)
+    return report
+if __name__=="__main__":
+    a=argparse.ArgumentParser();a.add_argument("qemu",type=pathlib.Path);a.add_argument("board",type=pathlib.Path);a.add_argument("image",type=pathlib.Path)
+    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);x=a.parse_args()
+    results=[trial(x.qemu,x.board,x.image,k,x.model) for k in ("amd","intel")]
+    s=json.dumps(results,indent=2);x.report.write_text(s+"\n",encoding="utf-8");print(s)
