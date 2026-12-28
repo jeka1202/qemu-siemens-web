@@ -74,8 +74,12 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             if debug.exists():
                 from collections import Counter,deque
-                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[]
+                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64)
                 for line in debug.open("r",encoding="utf-8",errors="replace"):
+                    control=re.search(r"egold-exi-control pc=([0-9a-fA-F]+) reg=(ffcc|ffce|ffd6|f134|f136|f1c0|f1da|ff94) rw=([RW]) flags=([0-9a-fA-F]{4})",line)
+                    if control:
+                        row=tuple(control.groups())
+                        if not exi_controls or exi_controls[-1]!=row:exi_controls.append(row)
                     marker=re.search(r"egold-io-address pc=([0-9a-fA-F]+) addr=([0-9a-fA-F]+) rw=([RW])",line)
                     if marker:
                         row=tuple(marker.groups())
@@ -92,6 +96,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 report["trap_sites"]=[[list(k),v] for k,v in sites.most_common(16)]
                 report["last_hardware_io"]=list(last_io)
                 report["status_write_io"] = fault_accesses[-3:]
+                report["external_irq_controls"]=list(exi_controls)
     return report
 if __name__=="__main__":
     a=argparse.ArgumentParser();a.add_argument("qemu",type=pathlib.Path);a.add_argument("board",type=pathlib.Path);a.add_argument("image",type=pathlib.Path)
