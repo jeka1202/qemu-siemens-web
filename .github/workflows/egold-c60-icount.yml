@@ -1,4 +1,4 @@
-name: C60 original B102 executed branch trace
+name: C60 actual peripheral access history before B102 panic
 on:
   push:
     branches: [egold-experimental]
@@ -15,8 +15,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.24-clock-diag-win-x64
-          run-id: 52291703831
+          name: Siemens-EGold-0.25-mmio-diag-win-x64
+          run-id: 52299994701
           github-token: ${{ github.token }}
       - uses: actions/setup-python@v5
         with:
@@ -27,8 +27,8 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          Expand-Archive Siemens-EGold-0.24-clock-diag-win-x64.zip dist
-          $root = "dist/Siemens-EGold-0.24-clock-diag-win-x64"
+          Expand-Archive Siemens-EGold-0.25-mmio-diag-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.25-mmio-diag-win-x64"
           curl.exe -fLsS --retry 2 --max-time 120 -o c60-fw27.bin 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/ff/C60%20fullflash.bin'
           if ($LASTEXITCODE -ne 0) { throw "Could not fetch source flash" }
           curl.exe -fLsS --retry 1 --max-time 100 -o c60_279100_service.exe 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/c60_279100_service.exe'
@@ -45,6 +45,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: C60-b102-executed-address-status
+          name: C60-b102-prepanic-io-status
           path: c60-icount-*-status.json
           retention-days: 14
