@@ -266,6 +266,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 events=Counter();traps=Counter();interrupts=Counter();mailbox=Counter();last=deque(maxlen=40)
                 lcd_commands=[];ram_active=False;ram_tb_count=0;last_cmd=None;param_left=0;params=[]
                 ram_stats=[];ram_bytes=Counter();tb_values=Counter();decoded_aggregate=None
+                ssc_controls=Counter();ssc_lengths=Counter();ssc_con=0;ssc_baud=0
                 def flush_ram():
                     ram_stats.append({'lcd_data_bytes':sum(ram_bytes.values()),'lcd_distinct_bytes':len(ram_bytes),'lcd_nonzero_bytes':sum(v for k,v in ram_bytes.items() if k), 'ssc_distinct_words':len(tb_values),'ssc_nonzero_words':sum(v for k,v in tb_values.items() if k)})
                     ram_bytes.clear();tb_values.clear()
@@ -311,11 +312,19 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                             if "write mode: cmd" in line:events["LCD RAM mode exits"]+=1
                             if "reset: released" in line:events["LCD reset released"]+=1
                         if "pmb7850-ssc" in line:
+                            # Known control registers only; no serial data values leave this parser.
+                            control=re.search(r"WRITE\[\d+\].*\b(FFB2|0000|F0B4|0002):\s*(?:0x)?([0-9a-fA-F]{1,4})",line,re.I)
+                            if control:
+                                address=control.group(1).upper();value=int(control.group(2),16)
+                                if address in ("FFB2","0000"):ssc_con=value
+                                else:ssc_baud=value
+                                ssc_controls[(address,hex(value))]+=1
                             tb=re.search(r"WRITE\[\d+\].*\b(?:F0B0|0004):\s*(?:0x)?([0-9a-fA-F]{1,4})?",line,re.I)
                             if tb:
                                 events["SSC TB writes total"]+=1
                                 if ram_active:
                                     ram_tb_count+=1
+                                    ssc_lengths[((ssc_con&15)+1,ssc_baud)]+=1
                                     if tb.group(1):tb_values[int(tb.group(1),16)]+=1
                         if "mailbox" in line:
                             m=re.search(r"unimplemented DSP command ([0-9a-fA-F]{4})\b",line)
@@ -327,6 +336,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     flush_ram()
                 result["lcd_ram_aggregate"]=ram_stats
                 result["decoded_gram_aggregate"]=decoded_aggregate
+                result["ssc_control_counts"]=[[a,b,n] for (a,b),n in ssc_controls.most_common(24)]
+                result["ssc_ram_transfer_width_baud"]=[[a,b,n] for (a,b),n in ssc_lengths.most_common(12)]
                 result["lcd_control_commands"]=lcd_commands[:150]
                 result["event_counts"]=dict(events)
                 result["unsupported_dsp_command_ids"]=dict(mailbox)
