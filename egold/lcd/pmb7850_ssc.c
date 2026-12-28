@@ -28,6 +28,8 @@ struct Pmb7850SSC {
     QEMUTimer *timer;
     uint16_t con,br,tb,rb,shift;
     bool busy,full;
+    uint64_t framed_started,framed_completed;
+    int64_t framed_first_ns,framed_last_ns;
 };
 static const DebugReg ssc_reg[]={
     {"CON",SSC_CON,NULL,0},{"BR",SSC_BR,NULL,0},
@@ -43,7 +45,12 @@ static void ssc_start(Pmb7850SSC *s) {
     s->shift=s->tb;s->full=false;s->busy=true;
     uint64_t ticks=2ULL*(s->br+1)*bits;
     uint64_t ns=MAX(clock_ticks_to_ns(s->clock,ticks),1);
-    timer_mod(s->timer,qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)+ns);
+    int64_t now=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    if(bits==12 && !s->framed_started++) {
+        s->framed_first_ns=now;
+        qemu_log_mask(LOG_GUEST_ERROR,"egold-ssc12-clock hz=%" PRIu64 " word_ns=%" PRIu64 "\n",(uint64_t)clock_get_hz(s->clock),ns);
+    }
+    timer_mod(s->timer,now+ns);
     /* TX request when the transmit buffer is available for the next word. */
     qemu_irq_pulse(s->irq[0]);
 }
@@ -70,6 +77,10 @@ static void ssc_complete(void *opaque) {
                 rx|=(ssi_transfer(s->bus,(value>>i)&255)&255)<<i;
         }
     }
+    if(bits==12) {
+        s->framed_completed++;
+        s->framed_last_ns=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    }
     s->rb=rx;s->busy=false;
     qemu_irq_pulse(s->irq[1]);
     ssc_start(s);
@@ -89,6 +100,11 @@ static void ssc_write(Ifx16Module *module,uint32_t offset,uint32_t value) {
     switch(offset) {
     case SSC_CON:
         if(!(value&SSC_EN)) {
+            if(s->framed_started) {
+                qemu_log_mask(LOG_GUEST_ERROR,"egold-ssc12-end started=%" PRIu64 " completed=%" PRIu64 " span_ns=%" PRId64 " busy=%u queued=%u\n",s->framed_started,s->framed_completed,s->framed_last_ns-s->framed_first_ns,(unsigned)s->busy,(unsigned)s->full);
+                s->framed_started=s->framed_completed=0;
+                s->framed_first_ns=s->framed_last_ns=0;
+            }
             timer_del(s->timer);s->busy=s->full=false;s->con=value;
         } else if(!(s->con&SSC_EN)) {
             s->con=value;ssc_start(s);
@@ -122,6 +138,8 @@ static void ssc_reset(Object *obj,ResetType type) {
     Pmb7850SSC *s=PMB7850_SSC(obj);
     timer_del(s->timer);s->con=s->br=s->tb=s->rb=s->shift=0;
     s->busy=s->full=false;
+    s->framed_started=s->framed_completed=0;
+    s->framed_first_ns=s->framed_last_ns=0;
 }
 static void ssc_finalize(Object *obj) {
     timer_free(PMB7850_SSC(obj)->timer);
