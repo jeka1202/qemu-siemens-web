@@ -50,6 +50,20 @@ jobs:
                   if pos<0:break
                   hits.append(hex(pos));pos+=1
               print('CALLS references',hex(target),hits)
+          for value in (0xd2c0,0xd200):
+              needle=value.to_bytes(2,"little")
+              pos=0;hits=[]
+              while len(hits)<40:
+                  pos=vendor.find(needle,pos)
+                  if pos<0:break
+                  if pos%2==0 and pos>=4:
+                      for off in (2,4):
+                          at=pos-off
+                          ins=list(sim.disassemble(vendor[at:at+8],at,count=1,names=False))
+                          if ins and ("#0"+f"{value:04X}"+"H") in ins[0].text:
+                              hits.append((hex(at),ins[0].text))
+                  pos+=2
+              print("D2 status references",hex(value),hits)
           for a,n in ((0x840260,100),(0x8402a4,45),(0x83bfa6,65),(0x83c2b6,50),(0x83c1c0,65),(0x83d0f4,45)):
               print("FOCUS",hex(a))
               # Only vendor program bytes or explicitly identified executing code.
