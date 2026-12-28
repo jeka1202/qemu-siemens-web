@@ -86,7 +86,7 @@ pins = {
              "-display","none","-serial","none","-monitor","none","-S",
              "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
              "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off",
-             "-gdb",f"tcp:127.0.0.1:{gp}", "-d","exec,nochain,int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=cfi-flash,d0950,time=on","-qtest-log","NUL"]
+             "-gdb",f"tcp:127.0.0.1:{gp}", "-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=cfi-flash,d0950,time=on","-qtest-log","NUL"]
         with (root/"process.log").open("w+b") as log:
             p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log)
             try:
@@ -139,6 +139,7 @@ pins = {
                     for address in addresses:
                         assert rsp(gs,f"Z0,{address:x},2")=="OK"
                     gs.settimeout(8)
+                    report["source_region_844000"]=candidate[0x844000:0x844030].hex()
                     report["break_result"]=rsp(gs,"c")
                     stop_pc=pc()
                     report["stop_pc"]=hex(stop_pc)
@@ -174,7 +175,7 @@ pins = {
                             if "c166: trap" in line and len(first_traps)<12: first_traps.append(line[:500])
                             if "c166: interrupt" in line and len(first_interrupts)<12: first_interrupts.append(line[:500])
                             if ("unimplemented" in line.lower() or "unknown" in line.lower()) and len(first_missing)<40: first_missing.append(line[:500])
-                            if "[FLASH0]" in line and ("cmd " in line or "read array" in line or "CFI " in line or "vendor id" in line or "device id" in line): flash_events.append(line[:500])
+                            if "[FLASH0]" in line and not "[   0.000000000]" in line: flash_events.append(line[:500])
                             if line.startswith("Trace "): tb_recent.append(line[:500])
                             recent.append(line[:500])
                     report["last_flash_events"]=list(flash_events)
