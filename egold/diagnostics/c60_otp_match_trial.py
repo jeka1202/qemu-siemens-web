@@ -196,6 +196,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         if at in sites:
                             result["d2c0_break"]["error_status"]=hex(reg("R13"))
                             result["d2c0_break"]["reason_zero"]=reg("R4")==0
+                            result["d2c0_break"]["psw"]=hex(reg("PSW"))
                             result["d2c0_break"]["serial_timer_status"]={hex(a):t(f"readw 0x{a:x}") for a in (0xffb2,0xf0b2,0xff72,0xff74,0xff76,0xf180,0xf0ca,0xf0c8,0xf0b0,0xe034,0xe048,0xff42,0xff62,0xfec4,0xfef2,0xfed4,0xffa8,0xffba,0xf0b4,0xefd0,0xefda)}
                             sp=reg("SP")
                             ret=read_mem(t,sp,4)
