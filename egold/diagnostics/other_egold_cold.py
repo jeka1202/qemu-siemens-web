@@ -45,7 +45,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
              "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off","-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off",
              "-gdb",f"tcp:127.0.0.1:{gp}","-qtest-log","NUL","-accel","tcg,thread=single","-icount","shift=7,align=off,sleep=off",
              "-global","pmb7850-cgu.ssc-clock-multiplier=2","-global","pmb7850-cgu.ssc-field2-divisor=2",
-             "-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels",("log=d0950,s1d15g14,io=ifx16-module,c166-unknown,time=on" if io_trace else "log=d0950,s1d15g14,time=on")]
+             "-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels",("log=d0950,s1d15g14,pmb7850-twi,io=ifx16-module,c166-unknown,time=on" if io_trace else "log=d0950,s1d15g14,pmb7850-twi,time=on")]
         if gpio_i2c:cmd+=["-global","pmb7850-port.p6-i2c=true"]
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
@@ -100,7 +100,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             if debug.exists():
                 from collections import Counter,deque
-                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[]
+                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0
                 # Hypothetical P6.12 clock / P6.13 data. Decode only standard
                 # I2C device addresses and ACK flags; never emit data payloads.
                 latch=direction=0;pull=(p6_pulls&3)<<12;prev_bits=(pull>>12)&3
@@ -111,6 +111,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                                              "acks":dict(ack_counts)})
                     ack_counts.clear()
                 for line in debug.open("r",encoding="utf-8",errors="replace"):
+                    wire_address=re.search(r"GPIO I2C address ([0-9a-f]{2}) (read|write) (ACK|NACK)",line)
+                    if wire_address:wire_address_counts[tuple(wire_address.groups())]+=1
+                    if "GPIO D0950 shadow write register" in line:wire_writes+=1
                     error_code=re.search(r"egold-mc60-status pc=(9d95d4|9b5582) code=([0-9a-fA-F]{4})",line)
                     if error_code:actual_codes.append({"pc":error_code.group(1),"code":error_code.group(2)})
                     control=re.search(r"egold-exi-control pc=([0-9a-fA-F]+) reg=(ffcc|ffce|ffd6|f134|f136|f1c0|f1da|ff94) rw=([RW]) flags=([0-9a-fA-F]{4})",line)
@@ -157,7 +160,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 report["status_write_io"] = fault_accesses[-3:]
                 report["external_irq_controls"]=list(exi_controls)
                 if active:finish_bus()
-                report["hypothetical_p6_i2c_transactions"]=transactions[:32]
+                if not gpio_i2c:report["hypothetical_p6_i2c_transactions"]=transactions[:32]
+                report["actual_gpio_i2c_address_counts"]=[[list(k),v] for k,v in wire_address_counts.items()]
+                report["actual_gpio_i2c_shadow_write_count"]=wire_writes
                 report["actual_error_code_writes"]=actual_codes[:8]
     return report
 if __name__=="__main__":
