@@ -4,8 +4,8 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False, trace_final_status=False, trace_serial_irq=False, trace_serial_branch=False, ssc_clock_multiplier=1, trace_busy_checks=False, ssc_field2_divisor=4):
-    result={"validation_reached":False,"frames":[],"effective_icount_shift":icount_shift,"effective_icount_sleep_off":icount_sleep_off,"effective_ssc_clock_multiplier":ssc_clock_multiplier,"effective_ssc_field2_divisor":ssc_field2_divisor}
+def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False, trace_final_status=False, trace_serial_irq=False, trace_serial_branch=False, ssc_clock_multiplier=1, trace_busy_checks=False, ssc_field2_divisor=4, trace_pmic_edges=False, no_pause_capture=False):
+    result={"validation_reached":False,"frames":[],"effective_icount_shift":icount_shift,"effective_icount_sleep_off":icount_sleep_off,"effective_ssc_clock_multiplier":ssc_clock_multiplier,"effective_ssc_field2_divisor":ssc_field2_divisor,"no_pause_capture":no_pause_capture}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
         root=pathlib.Path(d)
@@ -188,6 +188,33 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         branch_until()
                         q.call("quit")
                         return result,recovered
+                    if trace_pmic_edges:
+                        # Watch only the actual watchdog GPIO data and direction;
+                        # log bit 1 and virtual timing, never arbitrary memory.
+                        watched=(0xffc8,0xffca)
+                        rows=result.setdefault("pmic_gpio_writes",[])
+                        def edge_snap():
+                            st={hex(a):bool(int(t(f"readw 0x{a:x}").split()[1],16)&2) for a in watched}
+                            d=re.search(r"C166DIAG .*?virtual_ns=(-?\d+)",q.hmp("info registers"))
+                            if d:st["virtual_ns"]=int(d.group(1))
+                            return st
+                        for a in watched:assert rsp(gs,f"Z2,{a:x},2")=="OK"
+                        try:
+                            for _ in range(60):
+                                st=rsp(gs,"c")
+                                if not st.startswith("T"):break
+                                at=pc();before=edge_snap()
+                                for a in watched:assert rsp(gs,f"z2,{a:x},2")=="OK"
+                                rsp(gs,"s");after=edge_snap()
+                                rows.append({"pc":hex(at),"before":before,"after":after})
+                                for a in watched:assert rsp(gs,f"Z2,{a:x},2")=="OK"
+                        except Exception as e:result["pmic_trace_error"]=type(e).__name__
+                        finally:
+                            for a in watched:
+                                try:rsp(gs,f"z2,{a:x},2")
+                                except Exception:pass
+                        q.call("quit")
+                        return result,recovered
                     if trace_busy_checks:
                         # Exact busy-test branch; R12 is the value actually read from SSC CON.
                         # Rearm at the successor without single stepping each time.
@@ -278,7 +305,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     for delay in (.02,.03,.05,.05,.05,.05,.1,.1,.1,.15,.2,.3,.4,.5,.5,.5,1,2,4,8):
                         time.sleep(delay);elapsed+=delay
                         run_status=q.call("query-status")
-                        q.call("stop")
+                        if not no_pause_capture:q.call("stop")
                         if not released and elapsed>=hold_key_after_validation:
                             q.call("qom-set",{"path":path,"property":"power-key","value":False})
                             released=True;result["key_released_after_validation_wall_s"]=round(elapsed,3)
@@ -288,6 +315,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                             hdr=frame.read_bytes().split(b"\n",3)
                             w,h=map(int,hdr[1].split())
                             colors=len(set(hdr[3][i:i+3] for i in range(0,len(hdr[3]),3)))
+                            if no_pause_capture:
+                                row={"delay_s":round(elapsed,3),"size":[w,h],"colors":colors,"run_status":run_status.get("status")}
+                                if colors==1:row["uniform_rgb"]=list(hdr[3][:3])
+                                result["frames"].append(row)
+                                continue
                             at=reg("PC")
                             row={"delay_s":round(elapsed,3),"size":[w,h],"colors":colors,"pc":hex(at),"cc7":t("readw 0xfe8e"),"run_status":run_status.get("status")}
                             if colors==1:row["uniform_rgb"]=list(hdr[3][:3])
@@ -316,7 +348,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         except Exception:result["frames"].append({"capture_failed":True})
                         finally:frame.unlink(missing_ok=True)
                         if q.call("query-status").get("status")=="shutdown":break
-                        q.call("cont")
+                        if not no_pause_capture:q.call("cont")
                 q.call("quit")
         except Exception as e:
             result["error_type"]=type(e).__name__
@@ -446,6 +478,8 @@ def main():
     p.add_argument("--ssc-clock-multiplier",type=int,choices=(1,2),default=1)
     p.add_argument("--trace-busy-checks",action="store_true")
     p.add_argument("--ssc-field2-divisor",type=int,choices=(2,4),default=4)
+    p.add_argument("--trace-pmic-edges",action="store_true")
+    p.add_argument("--no-pause-capture",action="store_true")
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -455,13 +489,13 @@ def main():
     candidate[0x70000:0x80000]=vendor[0x70000:0x80000]
     assert candidate[0x7fffc:0x80000]==b"\xff"*4
     candidate[0x7fffc:0x80000]=bytes.fromhex("fa07f0ff")
-    report={"model":"C60 FW27","offline_only":True,"diagnostic_reconstructed_vector":True,"experimental_secsi_alias":a.secsi_alias,"key_hold_after_validation_wall_s":a.hold_key_after_validation,"icount_shift":a.icount_shift,"icount_sleep_off":a.icount_sleep_off,"ssc_clock_multiplier":a.ssc_clock_multiplier,"ssc_field2_divisor":a.ssc_field2_divisor}
+    report={"model":"C60 FW27","offline_only":True,"diagnostic_reconstructed_vector":True,"experimental_secsi_alias":a.secsi_alias,"key_hold_after_validation_wall_s":a.hold_key_after_validation,"icount_shift":a.icount_shift,"icount_sleep_off":a.icount_sleep_off,"ssc_clock_multiplier":a.ssc_clock_multiplier,"ssc_field2_divisor":a.ssc_field2_divisor,"no_pause_capture":a.no_pause_capture}
     with tempfile.TemporaryDirectory() as d:
         flash=pathlib.Path(d)/"candidate.bin";flash.write_bytes(candidate)
         result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias,trace_prevalidation=a.trace_prevalidation,trace_post_boot=a.trace_post_boot,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,ssc_clock_multiplier=a.ssc_clock_multiplier,ssc_field2_divisor=a.ssc_field2_divisor)
         report["original"]=result
         if otp is not None:
-            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,trace_final_status=a.trace_final_status,trace_serial_irq=a.trace_serial_irq,trace_serial_branch=a.trace_serial_branch,ssc_clock_multiplier=a.ssc_clock_multiplier,trace_busy_checks=a.trace_busy_checks,ssc_field2_divisor=a.ssc_field2_divisor)
+            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,trace_final_status=a.trace_final_status,trace_serial_irq=a.trace_serial_irq,trace_serial_branch=a.trace_serial_branch,ssc_clock_multiplier=a.ssc_clock_multiplier,trace_busy_checks=a.trace_busy_checks,ssc_field2_divisor=a.ssc_field2_divisor,trace_pmic_edges=a.trace_pmic_edges,no_pause_capture=a.no_pause_capture)
         del otp
     s=json.dumps(report,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
