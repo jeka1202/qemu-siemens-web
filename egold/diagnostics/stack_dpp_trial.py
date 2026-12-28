@@ -156,11 +156,13 @@ pins = {
                         pc=int(before["pc"],16)
                         if pc==0x800a70 and "dpp3_trial" not in report:
                             # R0 is a descending software stack in the top logical 16KiB page.
-                            # CS1 currently maps PSRAM at 0x200000; trial page 0x83
-                            # maps 0xc000..0xffff onto 0x20c000..0x20ffff.
-                            report["dpp3_trial"]={"before":before,"set":rsp(gs,"P15=8300"),"after":state()}
-                        if pc < 0x800 and n>0:
-                            report["entered_brom"]=before
+                            # Put the diagnostic stack in on-chip SRAM page 0x13,
+                            # independent of firmware external RAM remapping.
+                            report["dpp3_trial"]={"before":before,"set":rsp(gs,"P15=1300"),"after":state()}
+                        if pc < 0x400000 and n>0:
+                            report["low_entry"]={"state":before,"code32_matches_bootcore":read_mem(t,0x1000000+pc,32)==candidate[0x800000+pc:0x800020+pc],"code32_nonzero":any(read_mem(t,0x1000000+pc,32)),"first_32_ff":read_mem(t,0x1000000+pc,32)==bytes([255])*32}
+                            report["all_ebu"]={hex(a):t(f"readw 0x{a:x}") for a in (0xfe18,0xfe1a,0xfe1c,0xfe1e,0xff0c,0xff14,0xff16,0xff18,0xff1a)}
+                            report["entered_low_memory"]=before
                             break
                         if pc==0x800fa2 and len(report["native_clear_loops"])<32:
                             assert rsp(gs,"Z0,800fb6,2")=="OK"
