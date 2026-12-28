@@ -66,7 +66,7 @@ def run(binary, board, fullflash):
         if d[0]==0xfa:
             target=(d[1]<<16) | int.from_bytes(d[2:],"little")
             report["vector_slots"].append({"logical_address":hex(addr),"jmp_target":hex(target),
-                                           "target_nonempty":candidate[target:target+4] not in (b"\\xff"*4,b"\\0"*4)})
+                                           "target_nonempty":candidate[target:target+4] not in (bytes([255])*4,bytes(4))})
     report["bootcore_return_callsite"]=hex(0x800010)
     with tempfile.TemporaryDirectory() as tmp:
         root=pathlib.Path(tmp)
