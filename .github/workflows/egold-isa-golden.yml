@@ -1,8 +1,8 @@
-name: E-Gold physical C60 golden ISA subset
+name: E-Gold physical C60 golden ALU memory addressing
 on:
   push:
     branches: [egold-experimental]
-    paths: ['.github/workflows/egold-isa-golden.yml']
+    paths: ['.github/workflows/egold-isa-golden.yml', 'egold/diagnostics/test_isa_golden_rr.py']
   workflow_dispatch:
 permissions:
   contents: read
