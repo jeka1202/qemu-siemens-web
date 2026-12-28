@@ -49,6 +49,16 @@ s=s.replace(a,a+'''
             qemu_log_mask(LOG_GUEST_ERROR, "egold-io-address pc=%" PRIx64 " addr=%" PRIx64 " rw=%c\\n",
                           pc, physical, is_write ? 'W' : 'R');
         }
+        /* Fixed public control-register allowlist, no mailbox or RAM payloads. */
+        switch (physical) {
+        case 0xffcc: case 0xffce:
+        case 0xffd6: case 0xf134: case 0xf136:
+        case 0xf1c0: case 0xf1da: case 0xff94:
+            qemu_log_mask(LOG_GUEST_ERROR,
+                "egold-exi-control pc=%" PRIx64 " reg=%" PRIx64 " rw=%c flags=%04x\\n",
+                pc, physical, is_write ? 'W' : 'R', (unsigned)(value & 0xffff));
+            break;
+        }
     }
 ''')
 p.write_text(s)
