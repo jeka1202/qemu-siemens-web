@@ -2,7 +2,7 @@
 
 Цель: загрузка оригинальной прошивки Siemens C60 до изображения на LCD 101×80, затем работа кнопок, fullflash/VKP и файловой системы в Siemens Universal Web. Windows x64 первая целевая платформа; Linux после аппаратной проверки. Основная ветка S-Gold не изменяется.
 
-**Статус на 2026-12-28 23:05 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.37 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
+**Статус на 2026-12-28 23:15 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.37 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
 
 ## Источники и воспроизводимость
 
@@ -102,3 +102,6 @@ The [0.35 baseline](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52
 
 
 [0.37 native Windows build and tests](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52403481404) both succeeded. All seven physical-reference ITC scenarios passed, including [8,6,4] entry samples, cancellation by the very next BCLR IEN, and higher/equal/lower priority nesting with stack restoration. The late-request delay remains an experimental instruction-opportunity approximation, not calibrated cycle timing. The original stable S-Gold branch is unchanged. Unchanged MC60 FW10 boot and previous physical-golden CPU regression are now retested on the corrected build; a recognizable menu is not yet verified.
+
+
+[0.37 native MC60 FW10](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52405073082) reproduces E002 with unchanged test image (both SecSi alias configurations). [0.37 CPU regression](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52405126967) reproduced all 4632 exact physical comparisons and the same 253 invalid long-division differences; parity check was true, but PowerShell inherited the expected nonzero native arithmetic test exit and marked the job failed. An explicit success after parity checks is now used. [M55 0.37 cold boot](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52405413366) uses unchanged previously tested FW91 archive candidate (filename suggests bootcore modification; original pristine status not established). Actual firmware now reaches 0362 from the ordinary cold start on the speculative AMD/C60 profile; five real flash autoselect/array cycles, no LCD or GPIO I2C yet. M55's circuit sheet 6 shows the AMD 128Mbit NOR and 1024Kx16 PSRAM for the documented revision. An isolated board input hypothesis comparison is underway; no firmware modifications or identity processing.
