@@ -4,7 +4,7 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False, trace_final_status=False, trace_serial_irq=False, trace_serial_branch=False, ssc_clock_multiplier=1):
+def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False, trace_final_status=False, trace_serial_irq=False, trace_serial_branch=False, ssc_clock_multiplier=1, trace_busy_checks=False):
     result={"validation_reached":False,"frames":[],"effective_icount_shift":icount_shift,"effective_icount_sleep_off":icount_sleep_off,"effective_ssc_clock_multiplier":ssc_clock_multiplier}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
@@ -187,6 +187,26 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         branch_until()
                         q.call("quit")
                         return result,recovered
+                    if trace_busy_checks:
+                        # Exact busy-test branch; R12 is the value actually read from SSC CON.
+                        # Rearm at the successor without single stepping each time.
+                        checks={0x83c864,0x83c86c,0x83c8a8,0x83c220,0x83c230}
+                        armed=set(checks);rows=result.setdefault("busy_checks",[])
+                        regs=(0xffb2,0xf180,0xffa8,0xff72,0xfec4,0xfef2,0xe034)
+                        for ip in armed:assert rsp(gs,f"Z0,{ip:x},2")=="OK"
+                        for _ in range(24):
+                            st=rsp(gs,"c");at=pc()
+                            if not st.startswith("T") or at not in armed:break
+                            row={"pc":hex(at),"psw":hex(reg("PSW")),"status":{hex(a):t(f"readw 0x{a:x}") for a in regs}}
+                            if at==0x83c864:row["ssc_busy_as_read_by_guest"]=bool(reg("R12")&0x1000)
+                            rows.append(row)
+                            assert rsp(gs,f"z0,{at:x},2")=="OK";armed.remove(at)
+                            if at in (0x83c220,0x83c230):
+                                row["error_status"]=hex(reg("R13"));break
+                            for ip in checks-armed-{at}:assert rsp(gs,f"Z0,{ip:x},2")=="OK";armed.add(ip)
+                        for ip in armed:rsp(gs,f"z0,{ip:x},2")
+                        q.call("quit")
+                        return result,recovered
                     if trace_serial_branch:
                         # Existing verified firmware branch locations; stop once at each.
                         # Observe the genuine JBC and signal-return status, never the object contents.
@@ -275,6 +295,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                                 row["hardware_status"]={hex(a):t(f"readw 0x{a:x}") for a in (0xffae,0xffac,0xff12,0xff0c,0xff14,0xffc8,0xfe50,0xfe52,0xff50,0xff9c,0xe806,0xef3e,0xfe40,0xfe42,0xfe44,0xfe46,0xfe48,0xfe4a,0xff40,0xff42,0xff44,0xff46,0xff48,0xf0c8,0xf0cc,0xf0ce,0xf0d0,0xf0d2,0xf0d4,0xf0d6,0xf1c8,0xf1cc,0xefd6,0xed10,0xf130,0xf038,0xf03a,0xefd4,0xff94,0xff96,0xff98,0xff9a,0xffa0,0xffa2,0xffa4,0xffa6,0xffa8,0xe020,0xe022,0xe024,0xe026,0xe030,0xe034,0xe046,0xe048,0xe060,0xf186,0xf18e,0xfec4,0xfef2,0xfed4,0xff72,0xff74,0xff76,0xf180,0xffb2,0xf0b4,0xffba,0xefd0,0xefda)}
                                 if at not in code_checked:
                                     code_checked.add(at)
+                                    try:row["previous_instruction_is_c166_idle"]=at>=4 and read_mem(t,0x1000000+at-4,4)==bytes.fromhex("87788787")
+                                    except Exception:pass
                                     # Return only offsets of matching executed code in the known input, never bytes.
                                     try:
                                         code=read_mem(t,0x1000000+at,32)
@@ -419,6 +441,7 @@ def main():
     p.add_argument("--trace-serial-irq",action="store_true")
     p.add_argument("--trace-serial-branch",action="store_true")
     p.add_argument("--ssc-clock-multiplier",type=int,choices=(1,2),default=1)
+    p.add_argument("--trace-busy-checks",action="store_true")
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -434,7 +457,7 @@ def main():
         result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias,trace_prevalidation=a.trace_prevalidation,trace_post_boot=a.trace_post_boot,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,ssc_clock_multiplier=a.ssc_clock_multiplier)
         report["original"]=result
         if otp is not None:
-            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,trace_final_status=a.trace_final_status,trace_serial_irq=a.trace_serial_irq,trace_serial_branch=a.trace_serial_branch,ssc_clock_multiplier=a.ssc_clock_multiplier)
+            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,trace_final_status=a.trace_final_status,trace_serial_irq=a.trace_serial_irq,trace_serial_branch=a.trace_serial_branch,ssc_clock_multiplier=a.ssc_clock_multiplier,trace_busy_checks=a.trace_busy_checks)
         del otp
     s=json.dumps(report,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
