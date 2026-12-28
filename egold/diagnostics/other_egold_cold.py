@@ -5,7 +5,7 @@ Board/LCD and flash-chip variants remain hypotheses for other phone models.
 """
 import argparse,hashlib,json,pathlib,re,subprocess,tempfile,time
 from c60_identity_boot import QMP,qtest,connect_tcp,port,rsp,keypad_path
-def trial(binary,board,flash,chip,model):
+def trial(binary,board,flash,chip,model,extended=False):
     original=flash.read_bytes()
     report={"model":model,"offline_only":True,"unchanged_image":True,"bytes":len(original),
             "sha256":hashlib.sha256(original).hexdigest(),"chip_hypothesis":chip,
@@ -41,7 +41,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 key=keypad_path(q)
                 q.call("qom-set",{"path":key,"property":"power-key","value":True})
                 rsp(gs,"D");q.call("cont");elapsed=0;released=False
-                for delay in (.05,.05,.1,.1,.2,.3,.5,1,2):
+                for delay in ((.05,.05,.1,.1,.2,.3,.5,1,2,4,8) if extended else (.05,.05,.1,.1,.2,.3,.5,1,2)):
                     time.sleep(delay);elapsed+=delay
                     status=q.call("query-status");q.call("stop")
                     if elapsed>=.7 and not released:
@@ -49,6 +49,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     regs=q.hmp("info registers")
                     pc=re.search(r"\bPC=([0-9a-f]+)",regs,re.I)
                     row={"wall_s":round(elapsed,3),"pc":hex(int(pc.group(1),16)) if pc else None,"cc7":t("readw 0xfe8e"),"status":status.get("status")}
+                    ds=re.search(r"C166DIAG power=(\d+) halted=(\d+) pending=(\d+) level=(\d+) vector=(\d+) pec=(\d+) hard=(\d+) exit=(\d+) virtual_ns=(-?\d+)",regs)
+                    if ds:row["cpu_status"]=dict(zip(("power","halted","pending","level","vector","pec","hard","exit","virtual_ns"),map(int,ds.groups())))
+                    row["hw_status"]={hex(a):t(f"readw 0x{a:x}") for a in (0xffb2,0xff9a,0xffc8,0xef3a,0xef3e,0xf1b2,0xe034)}
                     frame=root/"screen.ppm"
                     try:
                         q.call("screendump",{"filename":str(frame),"format":"ppm"})
@@ -77,6 +80,6 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
     return report
 if __name__=="__main__":
     a=argparse.ArgumentParser();a.add_argument("qemu",type=pathlib.Path);a.add_argument("board",type=pathlib.Path);a.add_argument("image",type=pathlib.Path)
-    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);x=a.parse_args()
-    results=[trial(x.qemu,x.board,x.image,k,x.model) for k in ("amd","intel")]
+    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","both"),default="both");a.add_argument("--extended",action="store_true");x=a.parse_args()
+    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
     s=json.dumps(results,indent=2);x.report.write_text(s+"\n",encoding="utf-8");print(s)
