@@ -43,6 +43,9 @@ jobs:
                           if cnt>=5:runs.append((start,cnt))
                           cnt=0
               print('contiguous JMPS tables',[(hex(a),n,hex(dest(a)),hex(dest(a+4))) for a,n in sorted(runs,key=lambda x:-x[1])[:30]])
+              for target in (0x800000,0x800012,0x8000e2,0x800200,0x800846,0x80ff00):
+                  pat=bytes([0xda,target>>16,target&255,(target>>8)&255])
+                  print('direct calls to',hex(target),[hex(m.start()) for m in re.finditer(re.escape(pat),data)][:30])
               core=data[0x800000:0x810000]
               print('bootcore vectors at 0x80xxxx',[(hex(0x800000+i),hex(dest(0x800000+i))) for i in range(0,len(core)-3,2) if core[i]==0xfa and core[i+2]%2==0 and i<0x400][:50])
           if pathlib.Path('mobjoy.zip').exists():
@@ -50,6 +53,12 @@ jobs:
                   for n in ('startup.inp','C60log.inp','C60_add','MC60lite.inp','G','z','z1','z2'):
                       if n not in z.namelist():continue
                       s=z.read(n).decode('cp1251',errors='replace')
+                      if n in ('C60_add','startup.inp'):
+                          # Summarize commands and operands with addresses, without copying comments or scripts.
+                          for line in s.splitlines():
+                              cmd=line.strip().split(';')[0].strip()
+                              if cmd and not cmd.lower().startswith(('rem','comment')):
+                                  print('command signature',n,re.findall(r'(?i)[a-z_][a-z0-9_]*|[0-9a-f]{1,2}:[0-9a-f]{1,4}|[0-9a-f]+h',cmd)[:12])
                       # Extract only factual hexadecimal addresses and command categories.
                       print('mobjoy config',n,'addresses',sorted(set(re.findall(r'(?i)\b(?:[0-9a-f]{1,2}:[0-9a-f]{2,4}|[0-9a-f]{4,8}h|0x[0-9a-f]{4,8})\b',s)))[:60])
                       for line in s.splitlines():
