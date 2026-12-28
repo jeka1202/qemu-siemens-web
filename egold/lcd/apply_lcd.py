@@ -33,16 +33,27 @@ static const int pmb7850_ssc_irqs[] = { 45, 46, 47 };
     dst=root/"hw/ifx16/ssc/pmb7850_ssc.c";dst.parent.mkdir(parents=True,exist_ok=True)
     dst.write_text((here/"pmb7850_ssc.c").read_text())
     c=root/"hw/ifx16/cgu/cgu.c";s=c.read_text()
-    s=once(s,"    Clock *gpt;","    Clock *gpt;\n    Clock *ssc;")
+    s=once(s,"    Clock *gpt;","    Clock *gpt;\n    Clock *ssc;\n    uint32_t ssc_clock_multiplier;")
     a="    clock_update(p->gpt, p->mod_clk & CGU_MOD_CLK_GPT ? period : period * 4);"
     s=once(s,a,a+"""
     /* 0/1 follow the ASC clock-divider convention; 2/3 are
      * experimental SSC divider values, not measured PMB7850 timings. */
     uint32_t sel=(p->mod_clk & CGU_MOD_CLK_SSC)>>CGU_MOD_CLK_SSC_SHIFT;
     static const unsigned ssc_div[4]={2,1,4,8};
-    clock_update(p->ssc,period*ssc_div[sel]);""")
+    /* PMB7850 product brief specifies 26 MHz reference and 52 MHz core PLL.
+     * Keep the default oscillator sourcing; opt-in 2x SSC PLL is an
+     * explicit hardware timing hypothesis, not a firmware bypass. */
+    clock_update(p->ssc,period*ssc_div[sel]/MAX(p->ssc_clock_multiplier,1));""")
     a='    p->gpt = qdev_init_clock_out(dev, "FGPT");'
     s=once(s,a,a+'\n    p->ssc = qdev_init_clock_out(dev, "FSSC");')
+    a='    DEFINE_PROP_UINT32("xtal", Pmb7850Cgu, xtal, 26000000),'
+    s=once(s,a,a+'\n    DEFINE_PROP_UINT32("ssc-clock-multiplier", Pmb7850Cgu, ssc_clock_multiplier, 1),')
+    a='    cgu_update(p);\n}\n\nstatic const Property cgu_properties[]'
+    s=once(s,a,'''    if (p->ssc_clock_multiplier != 1 && p->ssc_clock_multiplier != 2) {
+        error_setg(errp, "SSC clock multiplier must be 1 or 2");
+        return;
+    }
+'''+a)
     c.write_text(s)
     k=root/"hw/ifx16/Kconfig";s=k.read_text()
     a="    select UART_BUS"
