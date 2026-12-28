@@ -151,3 +151,29 @@ for signature,write in (
     assert s.count(signature)==1
     s=s.replace(signature,signature+"\n    egold_diag_region(ctx, addr, "+write+");")
 p.write_text(s)
+
+# Narrow M55 observed hardware input diagnostic. Record only the public GPIO
+# pin selected by an executed bit read at the already observed P7 access.
+# Do not log instruction bytes, destination, jump target, or vendor code.
+p=base/"helper.h";s=p.read_text()
+s+='\nDEF_HELPER_3(egold_p7_bit, void, i32, i32, i32)\n'
+p.write_text(s)
+p=base/"op_helper.c";s=p.read_text()
+s+='''
+void HELPER(egold_p7_bit)(uint32_t site, uint32_t bit, uint32_t level) {
+    qemu_log_mask(LOG_GUEST_ERROR, "egold-p7-bit pc=%06x bit=%u level=%u\\n",
+                  site, bit, !!level);
+}
+'''
+p.write_text(s)
+p=base/"translate.c";s=p.read_text()
+a="    return test_flag(cond, extract_bit(load_short(ctx, decode_bitoff(ctx, bitoff)), bit));"
+assert s.count(a)==1
+s=s.replace(a,'''    ShortOperand operand = decode_bitoff(ctx, bitoff);
+    TCGv_i32 selected = extract_bit(load_short(ctx, operand), bit);
+    if (!operand.is_gpr && operand.addr == 0xffd0 && ctx->pc == 0xa0a5c0) {
+        gen_helper_egold_p7_bit(tcg_constant_i32(ctx->pc),
+                                tcg_constant_i32(bit), selected);
+    }
+    return test_flag(cond, selected);''')
+p.write_text(s)
