@@ -2,7 +2,7 @@ name: E-Gold native firmware diagnostic
 on:
   push:
     branches: [egold-experimental]
-    paths: ['.github/workflows/egold-native-probe.yml']
+    paths: ['.github/workflows/egold-native-probe.yml','egold/native_boot/**']
   workflow_dispatch:
 permissions:
   contents: read
