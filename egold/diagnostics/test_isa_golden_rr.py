@@ -31,6 +31,27 @@ def reg_index(name,byte):
     assert name[1].isdigit()
     return int(name[1:])
 
+def encode(name):
+    m=re.fullmatch(r"(addc?|subc?|cmp|xor|and|or)(b?)\s+([^,]+),\s*(.+)",name)
+    if not m:return None
+    op,byte,dst,src=m.groups();byte=bool(byte)
+    prefix=(OP[op]<<4)|byte
+    isreg=lambda x: bool(re.fullmatch(r"r[hl]?\d+",x))
+    # All selected forms are ordinary documented ALU operations.
+    if isreg(dst):
+        n=reg_index(dst,byte)
+        if isreg(src):return (prefix|(n<<12)|(reg_index(src,byte)<<8),)
+        ind=re.fullmatch(r"\[r([0-3])(\+)?\]",src)
+        if ind:return (prefix|8|(n<<12)|((12 if ind[2] else 8)<<8)|(int(ind[1])<<8),)
+        if src.startswith("#"):
+            imm=int(src[1:],0)
+            if not src.startswith("#0x") and 0<=imm<8:return (prefix|8|(n<<12)|(imm<<8),)
+            return (prefix|6|((0xf0+n)<<8),imm)
+        if src.startswith("0x"):return (prefix|2|((0xf0+n)<<8),int(src,0))
+    if dst.startswith("0x") and isreg(src):
+        return (prefix|4|((0xf0+reg_index(src,byte))<<8),int(dst,0))
+    return None
+
 def load_cases(corpus,golden):
     corpus=corpus.read_text(encoding="utf-8")
     golden=golden.read_text(encoding="utf-8")
@@ -50,23 +71,19 @@ def load_cases(corpus,golden):
         st=base.copy();updates(st,w[pos:pos+count*2]);pos+=count*2
         g=gold[case];assert len(g)==1+g[0]*2
         exp=st.copy();updates(exp,g[1:])
-        match=PATT.fullmatch(codes.get(ci,""))
-        if match:
-            op,byte,n,m=match.groups()
-            n,m=reg_index(n,bool(byte)),reg_index(m,bool(byte))
-            assert 0<=n<16 and 0<=m<16
-            # C166 ALU_rr low byte 0 op:3 000 byte:1; high byte n:4 m:4.
-            inst=(n<<12)|(m<<8)|(OP[op]<<4)|bool(byte)
-            assert all(i<17 for i in g[1::2]),"Unexpected non-GPR/PSW change"
-            selected.append((case,codes[ci],inst,st[:17],exp[:17]))
+        name=codes.get(ci,"")
+        inst=encode(name)
+        if inst is not None:
+            assert all(i<17 or 60<=i<76 for i in g[1::2]),"Unexpected state change"
+            selected.append((case,name,inst,st,exp))
         case+=1
-    assert case==len(gold) and len(selected)>600,(case,len(gold),len(selected))
+    assert case==len(gold) and len(selected)>1176,(case,len(gold),len(selected))
     return h1,selected
 
 def run(binary,board,corpus,golden):
     h,cases=load_cases(corpus,golden)
     rep={"corpus_hash":h,"source":"siemens-mobile-hacks/egold-dev physical C60, pinned revision",
-         "subset":"single ALU register-register word/byte; all 16 GPR + PSW compared",
+         "subset":"single ALU register, immediate, direct and indirect word/byte; GPR, PSW, external memory compared",
          "selected":len(cases),"executed":0,"failed":0,"by_instruction":{},"examples":[]}
     ports=set()
     while len(ports)<3:ports.add(port())
@@ -90,20 +107,31 @@ def run(binary,board,corpus,golden):
                     pc=struct.unpack("<I",raw[32:36])[0]
                     psw=struct.unpack("<H",raw[36:38])[0]
                     return regs+[psw&0x1f],pc
-                addresses={inst:0xf300+2*i for i,inst in enumerate(sorted({c[2] for c in cases}))}
-                for inst,code in addresses.items():t(f"writew 0x{code:x} 0x{inst:x}")
+                addresses={inst:0xf300+4*i for i,inst in enumerate(sorted({c[2] for c in cases}))}
+                assert max(addresses.values())+4<0xfa00
+                for inst,code in addresses.items():
+                    for i,word in enumerate(inst):t(f"writew 0x{code+2*i:x} 0x{word:x}")
+                # Existing physical C60 PSRAM mapping test configuration.
+                t("writew 0xfe18 0x000a");t("writew 0xff14 0x0480")
+                reg(0x21,0x1680)
+                reg(0x12,0x77);reg(0x13,0x78);reg(0x14,0x78);reg(0x15,3)
                 reg(0x19,0xfc00);reg(0x1a,0xfb00)
+                def ext_read():
+                    return list(struct.unpack("<16H",bytes.fromhex(t("read 0x1dfff0 0x20").split()[1][2:])))
                 for idx,name,inst,inputs,expected in cases:
                     t("write 0xfc00 0x20 0x"+struct.pack("<16H",*inputs[:16]).hex())
+                    t("write 0x1dfff0 0x20 0x"+struct.pack("<16H",*inputs[60:76]).hex())
                     code=addresses[inst]
                     reg(0x11,inputs[16]);reg(0x10,code,4)
                     if rep["executed"]==0:
                         before,pc=snapshot()
-                        assert before==inputs and pc==code,("initialization mismatch",before,inputs,pc)
+                        assert before==inputs[:17] and pc==code,("initialization mismatch",before,inputs[:17],pc)
+                        assert ext_read()==inputs[60:76],"External memory fixture mismatch"
                     stop=rsp(gs,"s")
                     got,pc=snapshot()
-                    expected=expected[:16]+[expected[16]&0x1f]
-                    ok=got==expected and pc==code+2
+                    ext_actual=ext_read()
+                    expected_gpr=expected[:16]+[expected[16]&0x1f]
+                    ok=got==expected_gpr and ext_actual==expected[60:76] and pc==code+2*len(inst)
                     key=name.split()[0]
                     row=rep["by_instruction"].setdefault(key,{"passed":0,"failed":0})
                     row["passed" if ok else "failed"]+=1
@@ -112,9 +140,13 @@ def run(binary,board,corpus,golden):
                         rep["failed"]+=1
                         if len(rep["examples"])<16:
                             rep["examples"].append({"case":idx,"instruction":name,"input_r4":inputs[4],
-                              "input_r5":inputs[5],"input_flags":inputs[16],"diffs":[[i,e,v] for i,(e,v) in enumerate(zip(expected,got)) if e!=v],
+                              "input_r5":inputs[5],"input_flags":inputs[16],"diffs":[[i,e,v] for i,(e,v) in enumerate(zip(expected_gpr,got)) if e!=v],
+                              "memory_diffs":[[i,e,v] for i,(e,v) in enumerate(zip(expected[60:76],ext_actual)) if e!=v],
                               "pc":pc,"stop":stop[:16]})
-                q.call("quit")
+                try:q.call("quit")
+                except (ConnectionResetError,EOFError):
+                    rep["cleanup_exit"]=p.wait(timeout=5)
+                    if rep["cleanup_exit"]!=0:raise
         except Exception as e:rep["harness_error"]=repr(e)
         finally:
             if p.poll() is None:
