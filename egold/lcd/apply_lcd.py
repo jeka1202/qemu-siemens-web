@@ -33,7 +33,7 @@ static const int pmb7850_ssc_irqs[] = { 45, 46, 47 };
     dst=root/"hw/ifx16/ssc/pmb7850_ssc.c";dst.parent.mkdir(parents=True,exist_ok=True)
     dst.write_text((here/"pmb7850_ssc.c").read_text())
     c=root/"hw/ifx16/cgu/cgu.c";s=c.read_text()
-    s=once(s,"    Clock *gpt;","    Clock *gpt;\n    Clock *ssc;\n    uint32_t ssc_clock_multiplier;")
+    s=once(s,"    Clock *gpt;","    Clock *gpt;\n    Clock *ssc;\n    uint32_t ssc_clock_multiplier;\n    uint32_t ssc_field2_divisor;")
     a="    clock_update(p->gpt, p->mod_clk & CGU_MOD_CLK_GPT ? period : period * 4);"
     s=once(s,a,a+"""
     /* 0/1 follow the ASC clock-divider convention; 2/3 are
@@ -43,14 +43,19 @@ static const int pmb7850_ssc_irqs[] = { 45, 46, 47 };
     /* PMB7850 product brief specifies 26 MHz reference and 52 MHz core PLL.
      * Keep the default oscillator sourcing; opt-in 2x SSC PLL is an
      * explicit hardware timing hypothesis, not a firmware bypass. */
-    clock_update(p->ssc,period*ssc_div[sel]/MAX(p->ssc_clock_multiplier,1));""")
+    unsigned divisor = sel==2 ? MAX(p->ssc_field2_divisor,1) : ssc_div[sel];
+    clock_update(p->ssc,period*divisor/MAX(p->ssc_clock_multiplier,1));""")
     a='    p->gpt = qdev_init_clock_out(dev, "FGPT");'
     s=once(s,a,a+'\n    p->ssc = qdev_init_clock_out(dev, "FSSC");')
     a='    DEFINE_PROP_UINT32("xtal", Pmb7850Cgu, xtal, 26000000),'
-    s=once(s,a,a+'\n    DEFINE_PROP_UINT32("ssc-clock-multiplier", Pmb7850Cgu, ssc_clock_multiplier, 1),')
+    s=once(s,a,a+'\n    DEFINE_PROP_UINT32("ssc-clock-multiplier", Pmb7850Cgu, ssc_clock_multiplier, 1),\n    DEFINE_PROP_UINT32("ssc-field2-divisor", Pmb7850Cgu, ssc_field2_divisor, 4),')
     a='    cgu_update(p);\n}\n\nstatic const Property cgu_properties[]'
     s=once(s,a,'''    if (p->ssc_clock_multiplier != 1 && p->ssc_clock_multiplier != 2) {
         error_setg(errp, "SSC clock multiplier must be 1 or 2");
+        return;
+    }
+    if (p->ssc_field2_divisor != 2 && p->ssc_field2_divisor != 4) {
+        error_setg(errp, "SSC field2 divisor must be 2 or 4");
         return;
     }
 '''+a)
