@@ -106,6 +106,15 @@ def verify(binary,board):
                     check("P7.10 output toggles",readw(0xffd0)&0x400,0x400)
                     writew(0xffd2,0);writew(0xffd0,0)
                     check("P7.10 input restores pull",readw(0xffd0)&0x400,0x400)
+                    p713=0x2000 if "P7_13 = 1" in board.read_text() else 0
+                    check("P7.13 physical input level",readw(0xffd0)&0x2000,p713)
+                    writew(0xffd0,0);writew(0xffd2,0x2000)
+                    check("P7.13 driven low overrides input",readw(0xffd0)&0x2000,0)
+                    writew(0xffd0,0x2000)
+                    check("P7.13 driven high",readw(0xffd0)&0x2000,0x2000)
+                    writew(0xffd2,0);writew(0xffd0,0)
+                    check("P7.13 release restores board input",readw(0xffd0)&0x2000,p713)
+
                     # P6 uses the actual existing port latch and direction registers,
                     # not a fake status. No external camera/pad mapping is assumed.
                     check("DP6 reset",readw(0xffce),0)
