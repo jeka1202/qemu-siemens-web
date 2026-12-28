@@ -146,7 +146,7 @@ def verify(binary,board):
                     # XBUS mailbox only acknowledges observed startup commands,
                     # and only after EF3A select and F1B2 trigger, in virtual time.
                     writew(0xf014,0x0ef0);writew(0xf114,0x14bf)
-                    for cmd in (4,8):
+                    for cmd in (1,3,4,8,0xa,0xb):
                         writew(0xe806,cmd)
                         check(f"mailbox {cmd} before submit",readw(0xe806),cmd)
                         writew(0xef3a,1);writew(0xf1b2,1);writew(0xf1b2,0)
