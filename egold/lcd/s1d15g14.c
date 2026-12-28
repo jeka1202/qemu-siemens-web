@@ -16,7 +16,7 @@ struct S1D15G14State {
     LCDState parent;
     uint8_t format, madctl, palette[20];
     bool sleeping, display;
-    uint64_t ram_bytes, ram_nonzero, pixels_written, pixels_nonzero;
+    uint64_t ram_bytes, ram_nonzero, pixels_written, pixels_nonzero, ram_words12;
 };
 static uint32_t rgb444(uint16_t v) {
     return (((v>>8)&15)*17<<16)|(((v>>4)&15)*17<<8)|((v&15)*17);
@@ -46,6 +46,24 @@ static void eps_pixel(LCDState *lcd,uint32_t pixel) {
     }
     lcd->buffer_x=x;lcd->buffer_y=y;
 }
+static void eps_report(S1D15G14State *s) {
+    qemu_log_mask(LOG_GUEST_ERROR, "egold-lcd-aggregate bytes=%" PRIu64 " nonzero_bytes=%" PRIu64 " pixels=%" PRIu64 " nonzero_pixels=%" PRIu64 " words12=%" PRIu64 "\n",
+                  s->ram_bytes,s->ram_nonzero,s->pixels_written,s->pixels_nonzero,s->ram_words12);
+}
+static void eps_framed_ram_word(LCDState *lcd,uint32_t value,unsigned width) {
+    S1D15G14State *s=S1D15G14(lcd);
+    if(width!=12 || s->format!=3) {
+        qemu_log_mask(LOG_UNIMP,"s1d15g14: framed RAM transfer width=%u format=%u unsupported\n",width,s->format);
+        return;
+    }
+    /* RGB444 is a continuous serial bit stream. A complete 12-bit frame
+     * gives one pixel, including when a previous byte left partial bits. */
+    uint32_t packed=(lcd->tmp_pixel<<12)|(value&0xfff),bits=lcd->tmp_index;
+    eps_pixel(lcd,rgb444((packed>>bits)&0xfff));
+    lcd->tmp_pixel=packed&((1u<<bits)-1);
+    s->ram_words12++;
+    if(s->ram_words12==1 || !(s->ram_words12&63))eps_report(s);
+}
 static void eps_write_bytes(LCDState *lcd,uint32_t tail,uint32_t head) {
     S1D15G14State *s=S1D15G14(lcd);
     uint32_t packed=lcd->tmp_pixel,bits=lcd->tmp_index;
@@ -65,9 +83,7 @@ static void eps_write_bytes(LCDState *lcd,uint32_t tail,uint32_t head) {
         }
     }
     lcd->tmp_pixel=packed;lcd->tmp_index=bits;
-    /* Counts only, never raw framebuffer bytes or individual pixels. */
-    qemu_log_mask(LOG_GUEST_ERROR, "egold-lcd-aggregate bytes=%" PRIu64 " nonzero_bytes=%" PRIu64 " pixels=%" PRIu64 " nonzero_pixels=%" PRIu64 "\n",
-                  s->ram_bytes,s->ram_nonzero,s->pixels_written,s->pixels_nonzero);
+    eps_report(s);
 }
 static void eps_update(LCDState *lcd) {
     S1D15G14State *s=S1D15G14(lcd);
@@ -79,7 +95,7 @@ static void eps_update(LCDState *lcd) {
 static void eps_reset(LCDState *lcd) {
     S1D15G14State *s=S1D15G14(lcd);
     s->format=3;s->madctl=0;s->sleeping=true;s->display=false;
-    s->ram_bytes=s->ram_nonzero=s->pixels_written=s->pixels_nonzero=0;
+    s->ram_bytes=s->ram_nonzero=s->pixels_written=s->pixels_nonzero=s->ram_words12=0;
     memset(s->palette,0,sizeof(s->palette));
     lcd_set_pixel_format(lcd,LCD_PIXEL_FORMAT_RGB888); /* serial RAM read unsupported; writes use custom decoder */
     eps_update(lcd);
@@ -89,6 +105,7 @@ static void eps_reset(LCDState *lcd) {
 }
 static int eps_cmd(LCDState *lcd,uint32_t cmd) {
     S1D15G14State *s=S1D15G14(lcd);
+    if(s->ram_words12)eps_report(s);
     switch(cmd) {
     case 0x01:eps_reset(lcd);return 0;
     case 0x10:s->sleeping=true;eps_update(lcd);return 0;
@@ -129,7 +146,7 @@ static void eps_realize(LCDState *lcd,Error **errp) {
 static void eps_class_init(ObjectClass *oc,const void *unused) {
     LCDClass *k=LCD_CLASS(oc);
     k->geometry=&geometry;k->cmd_width=1;k->param_width=1;
-    k->on_cmd=eps_cmd;k->on_cmd_with_params=eps_params;k->reset=eps_reset;k->realize=eps_realize;
+    k->on_cmd=eps_cmd;k->on_cmd_with_params=eps_params;k->on_framed_ram_word=eps_framed_ram_word;k->reset=eps_reset;k->realize=eps_realize;
 }
 static const TypeInfo eps_type={
     .name=TYPE_S1D15G14,.parent=TYPE_LCD,
