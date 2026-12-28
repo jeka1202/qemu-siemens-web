@@ -1,4 +1,4 @@
-name: E-Gold unchanged A65 extended 88s cold boot comparison
+name: E-Gold MC60 alternate documented 8-Mbit PSRAM comparison
 on:
   push:
     branches: [egold-experimental]
@@ -15,8 +15,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.25-mmio-diag-win-x64
-          run-id: 52299994701
+          name: Siemens-EGold-0.28-backing-diag-win-x64
+          run-id: 52308456499
           github-token: ${{ github.token }}
       - uses: actions/setup-python@v5
         with:
@@ -24,17 +24,17 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          Expand-Archive Siemens-EGold-0.25-mmio-diag-win-x64.zip dist
-          $root = "dist/Siemens-EGold-0.25-mmio-diag-win-x64"
-          curl.exe -fLsS --retry 2 --max-time 120 -o a65.bin 'https://firmware.center/firmware/Siemens/A65%20%28Puma%29/Flash%20Files/v.15/ff/A65lg91Sw15_00-100_FF-%D0%B0%D0%BC%D0%B4.bin'
+          Expand-Archive Siemens-EGold-0.28-backing-diag-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.28-backing-diag-win-x64"
+          curl.exe -fLsS --retry 2 --max-time 120 -o mc60.bin 'https://firmware.center/firmware/Siemens/MC60%20%28Maguro%29/Flash%20Files/v.13/ff/Joker_Normal_TP.bin'
           if ($LASTEXITCODE -eq 0) {
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" a65.bin --model "A65 FW15" --chip intel --extended --report a65-cold-status.json
-            Remove-Item a65.bin
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" mc60.bin --model "MC60 FW13" --chip both --psram-mib 1 --report mc60-8m-sram-status.json
+            Remove-Item mc60.bin
           }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EGold-a65-extended-status-only
+          name: EGold-mc60-8m-sram-status-only
           path: |
-            a65-cold-status.json
+            mc60-8m-sram-status.json
           retention-days: 14
