@@ -50,7 +50,7 @@ jobs:
                   if pos<0:break
                   hits.append(hex(pos));pos+=1
               print('CALLS references',hex(target),hits)
-          for a,n in ((0x811100,75),(0x81113c,50),(0x838cd8,70),(0x872c20,72),(0x85b0f0,55),(0x83c2b6,45)):
+          for a,n in ((0x86ff30,100),(0x86ffa2,35),(0x876920,65),(0x8612b4,35),(0x838d24,60),(0x8fe4e0,70)):
               print("FOCUS",hex(a))
               # Only vendor program bytes or explicitly identified executing code.
               buf=vendor[a:a+n*4] if a<0x200000 else data[a:a+n*4]
