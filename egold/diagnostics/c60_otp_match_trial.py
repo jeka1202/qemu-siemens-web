@@ -101,7 +101,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                             at=reg("PC")
                             row={"delay_s":round(elapsed,3),"size":[w,h],"colors":colors,"pc":hex(at),"cc7":t("readw 0xfe8e")}
                             if trace_post_boot:
-                                row["hardware_status"]={hex(a):t(f"readw 0x{a:x}") for a in (0xffae,0xffac,0xff12,0xff0c,0xff14,0xffc8,0xfe50,0xfe52,0xff50,0xff9c,0xe806,0xef3e)}
+                                row["cpu_status"]={"psw":hex(reg("PSW")),"sp":hex(reg("SP"))}
+                                row["hardware_status"]={hex(a):t(f"readw 0x{a:x}") for a in (0xffae,0xffac,0xff12,0xff0c,0xff14,0xffc8,0xfe50,0xfe52,0xff50,0xff9c,0xe806,0xef3e,0xfe40,0xfe42,0xfe44,0xfe46,0xfe48,0xfe4a,0xff40,0xff42,0xff44,0xff46,0xff48,0xf0c8,0xf0cc,0xf0ce,0xf0d0,0xf0d2,0xf0d4,0xf0d6,0xf1c8,0xf1cc,0xefd6,0xed10,0xf130,0xf038,0xf03a,0xefd4,0xff94,0xff96,0xff98,0xff9a,0xffa0,0xffa2,0xffa4,0xffa6,0xffa8)}
                                 if at not in code_checked:
                                     code_checked.add(at)
                                     # Return only offsets of matching executed code in the known input, never bytes.
@@ -132,7 +133,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
             if debug.exists():
                 # Intentionally retain only tightly matched status/address fields.
                 from collections import Counter,deque
-                events=Counter();traps=Counter();interrupts=Counter();last=deque(maxlen=30)
+                events=Counter();traps=Counter();interrupts=Counter();mailbox=Counter();last=deque(maxlen=40)
                 with debug.open("r",encoding="utf-8",errors="replace") as stream:
                     for line in stream:
                         m=re.search(r"c166: (trap|interrupt) ([0-9a-f]+) at ([0-9a-f]+)",line,re.I)
@@ -150,13 +151,16 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                             for label in ("SecSi sector mode","read array mode","autoselect mode","program","erase","write buffer"):
                                 if label in line:events["FLASH "+label]+=1;break
                         if "[LCD0]" in line:
-                            m=re.search(r"\b(?:cmd|command)\s*[:=]?\s*(?:0x)?([0-9a-fA-F]{2})\b",line)
+                            m=re.search(r"\bWR ([0-9a-fA-F]{2}) cd=1\b",line)
                             if m:events["LCD command "+m.group(1).upper()]+=1
                             if "reset: released" in line:events["LCD reset released"]+=1
                         if "mailbox" in line:
+                            m=re.search(r"unimplemented DSP command ([0-9a-fA-F]{4})\b",line)
+                            if m:mailbox[m.group(1)]+=1
                             for label in ("completion","unimplemented","startup mailbox"):
                                 if label in line:events["MAILBOX "+label]+=1;break
                 result["event_counts"]=dict(events)
+                result["unsupported_dsp_command_ids"]=dict(mailbox)
                 result["trap_sites"]=[[k[0],k[1],v] for k,v in traps.most_common(30)]
                 result["interrupt_sites"]=[[k[0],k[1],v] for k,v in interrupts.most_common(30)]
                 result["last_safe_events"]=list(last)
