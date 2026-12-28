@@ -34,13 +34,19 @@ def run(qemu,board):
                 with connect(qp,proc) as qs,connect(up,proc) as uart:
                     q=QMP(qs);uart.settimeout(.2)
                     q.call("cont");time.sleep(.05)
-                    uart.sendall(b"\x55")
-                    ack=expect(uart,0xa0,1)
+                    ack=b""
+                    # Match the proven smoke test: reset/PMIC may not have reached
+                    # the ROM's autobaud receiver when the first sync byte arrives.
+                    for _ in range(8):
+                        uart.sendall(b"\x55")
+                        ack+=expect(uart,0xa0,.25)
+                        if 0xa0 in ack: break
                     result["sync_reply"]=ack.hex()
                     if 0xa0 not in ack:
                         raise RuntimeError("No mask ROM A0 reply")
                     check=functools.reduce(lambda a,b:a^b,PAYLOAD,0)
-                    uart.sendall(bytes([len(PAYLOAD)])+PAYLOAD+bytes([check]))
+                    for b in bytes([len(PAYLOAD)])+PAYLOAD+bytes([check]):
+                        uart.sendall(bytes([b]));time.sleep(.002)
                     ack=expect(uart,0xa5,1)
                     result["loader_reply"]=ack.hex()
                     time.sleep(.025);q.call("stop")
