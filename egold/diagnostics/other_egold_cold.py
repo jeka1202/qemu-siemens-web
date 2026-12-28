@@ -50,7 +50,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
              "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off","-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off",
              "-gdb",f"tcp:127.0.0.1:{gp}","-qtest-log","NUL","-accel","tcg,thread=single","-icount","shift=7,align=off,sleep=off",
              "-global","pmb7850-cgu.ssc-clock-multiplier=2","-global","pmb7850-cgu.ssc-field2-divisor=2",
-             "-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels",("log=d0950,s1d15g14,pmb7850-twi,io=ifx16-module,c166-unknown,time=on" if io_trace else "log=d0950,s1d15g14,pmb7850-twi,time=on")]
+             "-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels",("log=d0950,s1d15g14,pmb7850-twi,cfi-flash,io=ifx16-module,c166-unknown,time=on" if io_trace else "log=d0950,s1d15g14,pmb7850-twi,cfi-flash,time=on")]
         if gpio_i2c:cmd+=["-global","pmb7850-port.p6-i2c=true"]
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
@@ -156,6 +156,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     if trap:sites[tuple(trap.groups())]+=1
                     for label in ("power-off, watchdog edge is early","power-off, watchdog edge is late","LCD reset released"):
                         if label in line:counts[label]+=1
+                    if "[FLASH0]" in line:
+                        for label in ("SecSi sector mode","read array mode","autoselect mode"):
+                            if label in line:counts["FLASH "+label]+=1;break
                     if "[LCD0]" in line:
                         m=re.search(r"\bWR ([0-9a-fA-F]{2}) cd=1\b",line)
                         if m:counts["LCD command "+m.group(1).upper()]+=1
