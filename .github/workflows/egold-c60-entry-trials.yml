@@ -1,0 +1,53 @@
+name: E-Gold C60 bootcore entry trials Windows
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c60-entry-trials.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  trials:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.4-c60-boot-diagnostic-win-x64
+          run-id: 52194932436
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Expand-Archive Siemens-EGold-0.4-c60-boot-diagnostic-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.4-c60-boot-diagnostic-win-x64"
+          curl.exe -fLsS --retry 2 --max-time 120 -o c60-fw27.bin 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/ff/C60%20fullflash.bin'
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch C60 source flash" }
+          $env:PYTHONPATH = "egold/boot"
+          @'
+          import json, pathlib, sys
+          import probe_c60_fullflash as probe
+          binary=pathlib.Path(sys.argv[1]); board=pathlib.Path(sys.argv[2]); image=pathlib.Path("c60-fw27.bin")
+          results=[]
+          # Both addresses point to the actual bootcore reset jump and its target.
+          for entry in (0x800200,0x800846):
+              probe.ENTRY=entry
+              results.append(probe.run(binary,board,image))
+          pathlib.Path("entry-trials.json").write_text(json.dumps(results,indent=2))
+          for r in results:
+              print(json.dumps(r,indent=2))
+          assert all(r.get("entry_data_matches") and r.get("entry_code_matches") and r.get("samples") for r in results)
+          '@ | Set-Content -Encoding utf8 trial.py
+          python trial.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Entry trace failed" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-C60-entry-trials
+          path: entry-trials.json
+          retention-days: 14
