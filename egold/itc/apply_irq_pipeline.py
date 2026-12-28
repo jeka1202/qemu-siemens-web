@@ -25,6 +25,19 @@ def apply(root):
     s=once(s,"    uint32_t flags = env->ext_state | env->odd_word_flags;",
            "    uint32_t flags = env->ext_state | env->odd_word_flags;\n    if (env->irq_delay_insns)\n        flags |= C166_TB_IRQ_DELAY;")
     p.write_text(s)
+    p=root/"target/c166/csfr.c";s=p.read_text()
+    s=once(s,"    env->psw_control = control;\n    c166_set_psw_flags(env, value);",'''    /* A guest write can apply PSW before the execution interrupt hook.
+     * Sample the actual IEN transition here, not only when the hook runs. */
+    if (env->model->pipelined_irqs && env->power_state == C166_POWER_RUN &&
+        !(env->psw_control & C166_PSW_IEN) && (control & C166_PSW_IEN) &&
+        env->irq.is_pending && !env->irq.is_pec &&
+        env->irq.level > ((control & C166_PSW_ILVL) >> C166_PSW_ILVL_SHIFT)) {
+        env->irq_delay_armed = true;
+        env->irq_delay_insns = 4;
+    }
+    env->psw_control = control;
+    c166_set_psw_flags(env, value);''')
+    p.write_text(s)
     p=root/"target/c166/interrupt.c";s=p.read_text()
     s=once(s,"/* Signals the execution loop when the core has to leave the instruction stream. */",'''static bool ordinary_irq_pipeline(const CPUC166State *env) {
     return env->model->pipelined_irqs && env->power_state == C166_POWER_RUN &&
