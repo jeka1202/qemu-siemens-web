@@ -99,7 +99,8 @@ pins = {
                     # Let actual BROM configure the external bus before manual handoff to the original vector.
                     report["initial_registers"]=q.hmp("info registers")
                     expected=candidate[ENTRY:ENTRY+4]
-                    report["reset_vector_target"]=hex((expected[1]<<16)|int.from_bytes(expected[2:4],"little"))
+                    report["service_vector_target"]=hex((candidate[0x7fff1]<<16)|int.from_bytes(candidate[0x7fff2:0x7fff4],"little"))
+                    report["service_main_branch"]=hex((candidate[0x7f253]<<16)|int.from_bytes(candidate[0x7f254:0x7f256],"little"))
                     if direct:
                         q.call("cont")
                         time.sleep(.025)
@@ -140,6 +141,12 @@ if __name__=="__main__":
     p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path)
     p.add_argument("fullflash",type=pathlib.Path);p.add_argument("--report",type=pathlib.Path,required=True)
     p.add_argument("--service",type=pathlib.Path,required=True)
-    a=p.parse_args();r=[run(a.qemu,a.board,a.fullflash,a.service,direct) for direct in (False,True)]
+    p.add_argument("--main-vector-trial",action="store_true")
+    a=p.parse_args()
+    if a.main_vector_trial:
+        ENTRY=0x40003c # real JMPS target from vendor boot sector 0x7f252
+        r=[run(a.qemu,a.board,a.fullflash,a.service,True)]
+    else:
+        r=[run(a.qemu,a.board,a.fullflash,a.service,direct) for direct in (False,True)]
     s=json.dumps(r,indent=2);a.report.write_text(s+"\n",encoding="utf-8");print(s)
     assert all(x.get("samples") for x in r),"C60 service-sector diagnostic unavailable"
