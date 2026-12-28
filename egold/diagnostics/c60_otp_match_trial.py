@@ -4,7 +4,7 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False, trace_final_status=False, trace_serial_irq=False, trace_serial_branch=False, ssc_clock_multiplier=1, trace_busy_checks=False, ssc_field2_divisor=4, trace_pmic_edges=False, no_pause_capture=False, trace_watchdog=False, trace_panic=False, trace_b102_flow=False):
+def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False, trace_final_status=False, trace_serial_irq=False, trace_serial_branch=False, ssc_clock_multiplier=1, trace_busy_checks=False, ssc_field2_divisor=4, trace_pmic_edges=False, no_pause_capture=False, trace_watchdog=False, trace_panic=False, trace_b102_flow=False, trace_dsp_poll=False):
     result={"validation_reached":False,"frames":[],"effective_icount_shift":icount_shift,"effective_icount_sleep_off":icount_sleep_off,"effective_ssc_clock_multiplier":ssc_clock_multiplier,"effective_ssc_field2_divisor":ssc_field2_divisor,"no_pause_capture":no_pause_capture}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
@@ -189,6 +189,31 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         branch_until()
                         q.call("quit")
                         return result,recovered
+                    if trace_dsp_poll:
+                        # Actual previously observed pulse and original wait/exit addresses.
+                        # Only known DSP hardware controls; no mailbox payload or RAM contents.
+                        sites={0x876472,0x876476,0xb53178,0xb53198,0xb53318,0xb53326}
+                        rows=result.setdefault("dsp_poll_status",[])
+                        for ip in sites:assert rsp(gs,f"Z0,{ip:x},2")=="OK"
+                        try:
+                            for _ in range(len(sites)):
+                                st=rsp(gs,"c");at=pc()
+                                if not st.startswith("T") or at not in sites:break
+                                d=re.search(r"C166DIAG .*?virtual_ns=(-?\d+)",q.hmp("info registers"))
+                                command=int(t("readw 0xe806").split()[1],16)
+                                known={0,1,3,4,8,10,11,0x1203,0x4180,0x41c0,0x5e01,0x5e00,0x5e7a,0x2a23}
+                                row={"pc":hex(at),"virtual_ns":int(d.group(1)) if d else None,
+                                     "pulse":t("readw 0xf1b2"),"select":t("readw 0xef3a"),"busy":t("readw 0xef3e"),
+                                     "known_command":hex(command) if (command&0x7fff) in known else "other",
+                                     "completion_bit":bool(command&0x8000),"tpu_count":t("readw 0xe034")}
+                                rows.append(row);assert rsp(gs,f"z0,{at:x},2")=="OK";sites.remove(at)
+                                if at==0xb53326:break
+                        except Exception as e:result["dsp_poll_error"]=type(e).__name__
+                        finally:
+                            for ip in sites:
+                                try:rsp(gs,f"z0,{ip:x},2")
+                                except Exception:pass
+                        q.call("quit");return result,recovered
                     if trace_b102_flow:
                         # Narrow actual executed-TB PC trace only (no in_asm, registers or bytes).
                         q.hmp("log exec,int,guest_errors,unimp")
@@ -581,6 +606,7 @@ def main():
     p.add_argument("--trace-watchdog",action="store_true")
     p.add_argument("--trace-panic",action="store_true")
     p.add_argument("--trace-b102-flow",action="store_true")
+    p.add_argument("--trace-dsp-poll",action="store_true")
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -596,7 +622,7 @@ def main():
         result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias,trace_prevalidation=a.trace_prevalidation,trace_post_boot=a.trace_post_boot,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,ssc_clock_multiplier=a.ssc_clock_multiplier,ssc_field2_divisor=a.ssc_field2_divisor)
         report["original"]=result
         if otp is not None:
-            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,trace_final_status=a.trace_final_status,trace_serial_irq=a.trace_serial_irq,trace_serial_branch=a.trace_serial_branch,ssc_clock_multiplier=a.ssc_clock_multiplier,trace_busy_checks=a.trace_busy_checks,ssc_field2_divisor=a.ssc_field2_divisor,trace_pmic_edges=a.trace_pmic_edges,no_pause_capture=a.no_pause_capture,trace_watchdog=a.trace_watchdog,trace_panic=a.trace_panic,trace_b102_flow=a.trace_b102_flow)
+            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,trace_final_status=a.trace_final_status,trace_serial_irq=a.trace_serial_irq,trace_serial_branch=a.trace_serial_branch,ssc_clock_multiplier=a.ssc_clock_multiplier,trace_busy_checks=a.trace_busy_checks,ssc_field2_divisor=a.ssc_field2_divisor,trace_pmic_edges=a.trace_pmic_edges,no_pause_capture=a.no_pause_capture,trace_watchdog=a.trace_watchdog,trace_panic=a.trace_panic,trace_b102_flow=a.trace_b102_flow,trace_dsp_poll=a.trace_dsp_poll)
         del otp
     s=json.dumps(report,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
