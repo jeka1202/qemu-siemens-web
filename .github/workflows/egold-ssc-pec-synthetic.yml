@@ -15,8 +15,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.22-ssc12-win-x64
-          run-id: 52279027548
+          name: Siemens-EGold-0.23-ssc-clock-win-x64
+          run-id: 52287423834
           github-token: ${{ github.token }}
       - uses: actions/setup-python@v5
         with:
@@ -24,13 +24,17 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          Expand-Archive Siemens-EGold-0.22-ssc12-win-x64.zip dist
-          $root = "dist/Siemens-EGold-0.22-ssc12-win-x64"
+          Expand-Archive Siemens-EGold-0.23-ssc-clock-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.23-ssc-clock-win-x64"
           python egold/lcd/test_ssc_pec.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" --report ssc-pec-synthetic-status.json
           if ($LASTEXITCODE -ne 0) { throw "Synthetic PEC boundary fixture failed" }
+          python egold/lcd/test_ssc_pec.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" --report ssc-pec-pll-status.json --ssc-clock-multiplier 2
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic PLL PEC boundary fixture failed" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: C60-ssc-pec-synthetic
-          path: ssc-pec-synthetic-status.json
+          path: |
+            ssc-pec-synthetic-status.json
+            ssc-pec-pll-status.json
           retention-days: 14
