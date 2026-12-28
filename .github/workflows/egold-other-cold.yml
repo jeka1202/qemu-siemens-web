@@ -1,4 +1,4 @@
-name: E-Gold MC60 P6 candidate bus address and ACK observation
+name: E-Gold MC60 original 0362 board strap comparison
 on:
   push:
     branches: [egold-experimental]
@@ -15,8 +15,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.31-p6-pulls-win-x64
-          run-id: 52320639679
+          name: Siemens-EGold-0.33-gpio-i2c-win-x64
+          run-id: 52324653988
           github-token: ${{ github.token }}
       - uses: actions/setup-python@v5
         with:
@@ -24,16 +24,19 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          Expand-Archive Siemens-EGold-0.31-p6-pulls-win-x64.zip dist
-          $root = "dist/Siemens-EGold-0.31-p6-pulls-win-x64"
+          Expand-Archive Siemens-EGold-0.33-gpio-i2c-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.33-gpio-i2c-win-x64"
           curl.exe -fLsS --retry 2 --max-time 120 -o mc60-v10.rar 'https://firmware.center/firmware/Siemens/MC60%20%28Maguro%29/Flash%20Files/v.10.rar'
           if ($LASTEXITCODE -ne 0) { throw "Could not fetch archive" }
           & "C:\Program Files\7-Zip\7z.exe" e -y -oextracted mc60-v10.rar '-ir!MC60lg91Sw10_00-100_FF.bin' | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "Could not extract selected fullflash" }
           $img = "extracted/MC60lg91Sw10_00-100_FF.bin"
           if (!(Test-Path $img) -or (Get-Item $img).Length -ne 16777216) { throw "Unexpected raw image size" }
-          foreach ($mask in @(3)) {
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip amd --p6-pulls $mask --extended --report "mc60-fw10-mask$mask-status.json"
+          foreach ($variant in @("default","p8high")) {
+            $extraArgs = @()
+            if ($variant -eq "p8high") { $extraArgs += "--p8-14-high" }
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip amd --p6-pulls 3 --gpio-i2c --no-io-trace @extraArgs --report "mc60-fw10-mask-$variant-quiet-status.json"
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip amd --p6-pulls 3 --gpio-i2c --extended @extraArgs --report "mc60-fw10-mask-$variant-trace-status.json"
             if ($LASTEXITCODE -ne 0) { throw "Diagnostic failure" }
           }
           Remove-Item mc60-v10.rar,extracted -Recurse -Force
