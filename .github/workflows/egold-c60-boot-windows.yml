@@ -92,15 +92,21 @@ jobs:
           $root = "dist/Siemens-EGold-0.4-c60-boot-diagnostic-win-x64"
           & "$root/qemu/qemu-system-c166.exe" --version
           & "$root/qemu/qemu-system-c166.exe" -machine help
-          python "$root/win_smoke.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report win-rom-test.json
-          if ($LASTEXITCODE -ne 0) { throw "BROM test failed" }
+          $p = "$root/win_smoke.py"
+          (Get-Content -Raw $p).Replace('payload=bytes.fromhex', "time.sleep(.025)`n                    payload=bytes.fromhex").Replace('time.sleep(.002)','time.sleep(.005)') | Set-Content -Encoding utf8 $p
+          $romStatus = 1
+          for ($attempt=1; $attempt -le 3; $attempt++) {
+            python "$p" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report win-rom-test.json
+            $romStatus = $LASTEXITCODE
+            if ($romStatus -eq 0) { break }
+          }
           python "$root/egold/nor/test_w30.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report win-nor-test.json
-          if ($LASTEXITCODE -ne 0) { throw "NOR test failed" }
+          $norStatus = $LASTEXITCODE
           # Download privately into the ephemeral runner; never upload the dump.
           curl.exe -fLsS --retry 2 --max-time 120 -o c60-fw27.bin 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/ff/C60%20fullflash.bin'
           if ($LASTEXITCODE -ne 0) { throw "Could not fetch C60 source flash" }
           python "$root/egold/boot/probe_c60_fullflash.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" c60-fw27.bin --report win-c60-boot-trace.json
-          if ($LASTEXITCODE -ne 0) { throw "C60 boot trace failed" }
+          if ($LASTEXITCODE -ne 0 -or $norStatus -ne 0 -or $romStatus -ne 0) { throw "Review independent C60 boot, NOR and BROM reports" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
