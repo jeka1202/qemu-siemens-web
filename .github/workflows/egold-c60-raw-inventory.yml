@@ -20,6 +20,21 @@ jobs:
             curl -fLsS --retry 1 --max-time 100 -o "v.$v.rar" "https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.$v.rar" || continue
             echo "Archive v.$v (list only)"
             7z l -ba "v.$v.rar" | head -80 || true
+            if [ "$v" = 25 ]; then
+              7z x -y "v.$v.rar" "map/C60_1_Standard_25_0001.map" >/dev/null || true
+              python - <<'PY'
+          from pathlib import Path
+          import re
+          p=Path("map/C60_1_Standard_25_0001.map")
+          if p.exists():
+              data=p.read_bytes()
+              print("map bytes",len(data),"ascii fraction",sum(c in (9,10,13) or 32<=c<=126 for c in data)/len(data))
+              s=data.decode("cp1251",errors="replace")
+              print("first line shapes",[re.sub(r"[0-9A-Fa-f]{2,}","<hex>",l)[:90] for l in s.splitlines()[:6]])
+              for key in ("BOOT","RESET","FLASH","CODE","STACK","EEPROM","ENTRY"):
+                  print(key,"hits",len(re.findall(key,s,re.I)))
+          PY
+            fi
           done
           cd "$RUNNER_TEMP"
           rm -rf c60
