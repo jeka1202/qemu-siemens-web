@@ -89,7 +89,7 @@ pins = {
              "-display","none","-serial","none","-monitor","none","-S",
              "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
              "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off",
-             "-gdb",f"tcp:127.0.0.1:{gp}", "-d","guest_errors,unimp","-debug-channels","io=WDT,SCU,EBU,XBUS,PORT,time=on","-D",str(debug)]
+             "-gdb",f"tcp:127.0.0.1:{gp}", "-d","guest_errors,unimp","-debug-channels","io=c166s-wdt,c166-ebu,pmb7850-port,c166-scu,c166-xbus,time=on","-D",str(debug)]
         with (root/"process.log").open("w+b") as log:
             p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log)
             try:
