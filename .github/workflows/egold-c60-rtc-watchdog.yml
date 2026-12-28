@@ -1,4 +1,4 @@
-name: C60 after RTC: actual next shutdown caller
+name: C60 after RTC - actual next shutdown caller
 on:
   push:
     branches: [egold-experimental]
