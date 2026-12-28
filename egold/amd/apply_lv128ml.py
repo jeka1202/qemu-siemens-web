@@ -51,6 +51,14 @@ def apply(qemu):
     }
 
     if (size != 2) {""")
+    # Table 10 specifies CFI-query word address 0x55, distinct from
+    # the later AMD part's unlock address 0x555.
+    anchor="    bool query_command = value == CFI_AMD_CMD_CFI_QUERY &&\\n        cfi_amd_unlock_addr_is(chip_state, offset, CFI_AMD_UNLOCK1_ADDR);"
+    s=once(s,anchor,"""    uint32_t query_addr = (flash->vid == 0x0001 && flash->pid[0] == 0x227E &&
+                           flash->pid[1] == 0x2212 && flash->pid[2] == 0x2200) ?
+                          0x55 : CFI_AMD_UNLOCK1_ADDR;
+    bool query_command = value == CFI_AMD_CMD_CFI_QUERY &&
+        cfi_amd_unlock_addr_is(chip_state, offset, query_addr);""")
     # Older LV128ML has a single 256-byte customer lockable SecSi area,
     # not the PRI 1.4 dual region or DYB indicator bits.
     anchor="    flash->chip_parts = g_new(CFIFlashChipPart, 1);"
