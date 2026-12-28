@@ -143,7 +143,7 @@ pins = {
                         import re
                         at=pc()
                         reg=q.hmp("info registers")
-                        sp=int(re.search(r"\\bSP=([0-9a-f]+)",reg,re.I).group(1),16)
+                        sp=int(re.search(r"\bSP=([0-9a-f]+)",reg,re.I).group(1),16)
                         report["samples"].append({"pc":hex(at),"opcode":read_mem(t,0x1000000+at,4).hex(),"registers":reg,
                             "stack":read_mem(t,sp,24).hex(),"cc7":t("readw 0xfe8e"),"irq32":t("readw 0xff9c"),
                             "t01con":t("readw 0xff50"),"tfr":t("readw 0xffac")})
