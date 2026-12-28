@@ -4,7 +4,7 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False, trace_final_status=False, trace_serial_irq=False, trace_serial_branch=False, ssc_clock_multiplier=1, trace_busy_checks=False, ssc_field2_divisor=4, trace_pmic_edges=False, no_pause_capture=False, trace_watchdog=False):
+def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False, trace_final_status=False, trace_serial_irq=False, trace_serial_branch=False, ssc_clock_multiplier=1, trace_busy_checks=False, ssc_field2_divisor=4, trace_pmic_edges=False, no_pause_capture=False, trace_watchdog=False, trace_panic=False):
     result={"validation_reached":False,"frames":[],"effective_icount_shift":icount_shift,"effective_icount_sleep_off":icount_sleep_off,"effective_ssc_clock_multiplier":ssc_clock_multiplier,"effective_ssc_field2_divisor":ssc_field2_divisor,"no_pause_capture":no_pause_capture}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
@@ -188,6 +188,35 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         branch_until()
                         q.call("quit")
                         return result,recovered
+                    if trace_panic:
+                        # Known original panic routine and software trap vector entries.
+                        # Read only CC7 and the architectural saved executable return PC.
+                        sites={0xc0,0x1fc,0x861dca,0x861dd0}
+                        rows=result.setdefault("panic_entries",[])
+                        for ip in sites:assert rsp(gs,f"Z0,{ip:x},2")=="OK"
+                        try:
+                            for _ in range(len(sites)):
+                                st=rsp(gs,"c");at=pc()
+                                if not st.startswith("T") or at not in sites:break
+                                d=re.search(r"C166DIAG .*?virtual_ns=(-?\d+)",q.hmp("info registers"))
+                                row={"pc":hex(at),"cc7":t("readw 0xfe8e"),"psw":hex(reg("PSW")),
+                                     "virtual_ns":int(d.group(1)) if d else None,
+                                     "t0_status":t("readw 0xff9c")}
+                                if at in (0xc0,0x1fc):
+                                    sp=reg("SP")
+                                    ret=read_mem(t,sp,4)
+                                    addr=int.from_bytes(ret[:2],"little")+(int.from_bytes(ret[2:],"little")<<16)
+                                    if 0x800000<=addr<0x1000000 or 0x800<=addr<0x50000:
+                                        row["trap_return_pc"]=hex(addr)
+                                rows.append(row)
+                                assert rsp(gs,f"z0,{at:x},2")=="OK";sites.remove(at)
+                                if at==0x861dd0:break
+                        except Exception as e:result["panic_trace_error"]=type(e).__name__
+                        finally:
+                            for ip in sites:
+                                try:rsp(gs,f"z0,{ip:x},2")
+                                except Exception:pass
+                        q.call("quit");return result,recovered
                     if trace_watchdog:
                         # Known watchdog bookkeeping variables from the verified timer paths.
                         # Status only: no arbitrary guest memory or identity.
@@ -523,6 +552,7 @@ def main():
     p.add_argument("--trace-pmic-edges",action="store_true")
     p.add_argument("--no-pause-capture",action="store_true")
     p.add_argument("--trace-watchdog",action="store_true")
+    p.add_argument("--trace-panic",action="store_true")
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -538,7 +568,7 @@ def main():
         result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias,trace_prevalidation=a.trace_prevalidation,trace_post_boot=a.trace_post_boot,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,ssc_clock_multiplier=a.ssc_clock_multiplier,ssc_field2_divisor=a.ssc_field2_divisor)
         report["original"]=result
         if otp is not None:
-            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,trace_final_status=a.trace_final_status,trace_serial_irq=a.trace_serial_irq,trace_serial_branch=a.trace_serial_branch,ssc_clock_multiplier=a.ssc_clock_multiplier,trace_busy_checks=a.trace_busy_checks,ssc_field2_divisor=a.ssc_field2_divisor,trace_pmic_edges=a.trace_pmic_edges,no_pause_capture=a.no_pause_capture,trace_watchdog=a.trace_watchdog)
+            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,trace_final_status=a.trace_final_status,trace_serial_irq=a.trace_serial_irq,trace_serial_branch=a.trace_serial_branch,ssc_clock_multiplier=a.ssc_clock_multiplier,trace_busy_checks=a.trace_busy_checks,ssc_field2_divisor=a.ssc_field2_divisor,trace_pmic_edges=a.trace_pmic_edges,no_pause_capture=a.no_pause_capture,trace_watchdog=a.trace_watchdog,trace_panic=a.trace_panic)
         del otp
     s=json.dumps(report,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
