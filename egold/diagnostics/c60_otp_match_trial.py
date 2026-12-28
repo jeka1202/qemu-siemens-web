@@ -204,9 +204,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                                 st=rsp(gs,"c")
                                 if not st.startswith("T"):break
                                 at=pc();before=edge_snap()
+                                row={"pc":hex(at),"before":before};rows.append(row)
                                 for a in watched:assert rsp(gs,f"z2,{a:x},2")=="OK"
-                                rsp(gs,"s");after=edge_snap()
-                                rows.append({"pc":hex(at),"before":before,"after":after})
+                                rsp(gs,"s");row["after"]=edge_snap()
                                 for a in watched:assert rsp(gs,f"Z2,{a:x},2")=="OK"
                         except Exception as e:result["pmic_trace_error"]=type(e).__name__
                         finally:
