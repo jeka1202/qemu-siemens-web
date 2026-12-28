@@ -2,7 +2,7 @@
 
 Цель: загрузка оригинальной прошивки Siemens C60 до изображения на LCD 101×80, затем работа кнопок, fullflash/VKP и файловой системы в Siemens Universal Web. Windows x64 первая целевая платформа; Linux после аппаратной проверки. Основная ветка S-Gold не изменяется.
 
-**Статус на 2026-12-28 22:35 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.35 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
+**Статус на 2026-12-28 22:47 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.35 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
 
 ## Источники и воспроизводимость
 
@@ -92,3 +92,7 @@ The upstream [egold-dev](https://github.com/siemens-mobile-hacks/egold-dev/tree/
 
 
 [Physical C60 extended-addressing comparison](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52398875120) passed all 68 selected DPP, EXTP/EXTPR, EXTS/EXTSR, EXTR and ATOMIC instruction sequences. Total 4632 exact physical goldens, 253 differences confined to invalid long-division results. The next independent [interrupt controller test](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52400328313) runs synthetic handlers under normally executing TCG, checking physical egold-dev test expectations for interrupt entry/RETI latency, priority nesting, IEN preservation and system-stack restoration. No original boot improvement claimed yet.
+
+
+### 0.36: ordinary interrupt sampling candidate
+The [0.35 baseline](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52400328313) matched the physical C60 nesting/priority, IEN, acknowledgment and stack-restoration tests, but immediate interrupt entry produced main-loop increment samples [0,0,0] instead of the physical [8,6,4] (not CPU cycles). The [isolated follow-up](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52400998328) also entered immediately with a request pending before IEN, and incorrectly served a software request when the next instruction cleared IEN, contrary to upstream physical test unit/itc/test.c. The candidate models bounded ordinary C166S interrupt sampling delay after IEN/RETI/new request, with guest instruction opportunities counted by the translated core. The late-request count is an experimental hypothesis; the physical reference establishes cancellation, not a precise count. Traps and PEC are not delayed and watchdog behavior is unchanged. Native build/testing underway; relation to B102 not established.
