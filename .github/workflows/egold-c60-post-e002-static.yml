@@ -41,7 +41,7 @@ jobs:
           data=bytes([255])*0x200000+raw
           for a in range(0,0x200000,0x10000):
               print("vendor sector",hex(a),"programmed",sum(x!=255 for x in vendor[a:a+0x10000]))
-          for a,n in ((0x830060,90),(0x830098,55),(0x8300de,40),(0x8fe540,100),(0x8fe588,80),(0x8fe5d4,50),(0x5416c6,25),(0x811658,35),(0x8617ee,30)):
+          for a,n in ((0x82bf80,45),(0x82bfac,22),(0x84b462,35),(0x861dca,35),(0x852462,95),(0x8525a0,75),(0x8fe4e0,70)):
               print("FOCUS",hex(a))
               # Only vendor program bytes or explicitly identified executing code.
               buf=vendor[a:a+n*4] if a<0x200000 else data[a:a+n*4]
