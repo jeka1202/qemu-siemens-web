@@ -116,6 +116,13 @@ pins = {
                         raise RuntimeError("Failed to write PC via GDB")
                     report["initial_registers"]=q.hmp("info registers")
                     report['before_syscon']=t('readw 0xff12')
+                    report['clear_loop_end_breakpoint']=rsp(gs,'Z0,800fb6,2')
+                    if report['clear_loop_end_breakpoint']=='OK':
+                        gs.settimeout(12)
+                        report['continue_stop']=rsp(gs,'c')
+                        rsp(gs,'z0,800fb6,2')
+                        gs.settimeout(4)
+                        report['post_clear_regs']=q.hmp('info registers')
                     report['before_low_200_matches']=read_mem(t,0x200,16)==candidate[0x800200:0x800210]
                     # Single-step from actual return; capture transition into trap.
                     import collections, re
