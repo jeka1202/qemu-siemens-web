@@ -26,8 +26,8 @@ jobs:
       - name: Obtain pinned C60 board and toolchain recipe
         run: |
           mkdir -p cross
-          curl -fLsS --max-time 45 -o cross/Dockerfile.windows https://raw.githubusercontent.com/siemens-mobile-hacks/pmb887x-emu/6b43d09f926e7fb326a8f86ef4656cc33c4aaa2c/docker/Dockerfile.windows
-          curl -fLsS --max-time 45 -o cross/siemens-c60.toml https://raw.githubusercontent.com/siemens-mobile-hacks/hwdb/d8b71eca5df305e46f3f96cd2920fab945311d03/board/siemens-c60.toml
+          curl -fLsS --retry 4 --retry-delay 2 --max-time 60 -o cross/Dockerfile.windows https://raw.githubusercontent.com/siemens-mobile-hacks/pmb887x-emu/6b43d09f926e7fb326a8f86ef4656cc33c4aaa2c/docker/Dockerfile.windows
+          curl -fLsS --retry 4 --retry-delay 2 --max-time 60 -o cross/siemens-c60.toml https://raw.githubusercontent.com/siemens-mobile-hacks/hwdb/d8b71eca5df305e46f3f96cd2920fab945311d03/board/siemens-c60.toml
           docker build --build-arg MSYS2_REPO=clang64 --build-arg MSYS2_PACKAGE_PREFIX=mingw-w64-clang-x86_64 -t egold-win-cross -f cross/Dockerfile.windows cross
       - name: Apply W30 CFI/PRI chip definitions
         run: |
