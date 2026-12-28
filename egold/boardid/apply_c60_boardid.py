@@ -11,7 +11,7 @@ def apply(root,board):
     p=root/"hw/ifx16/soc/chips.c";s=p.read_text()
     old='    { "P7_4" },'
     assert s.count(old)==1
-    s=s.replace(old,old+'\n    { "P3_10" },\n    { "P7_10" },\n    { "P7_12" },\n    { "P8_14" },\n    { "P6_12" },\n    { "P6_13" },')
+    s=s.replace(old,old+'\n    { "P3_10" },\n    { "P7_10" },\n    { "P7_12" },\n    { "P7_13" },\n    { "P8_14" },\n    { "P6_12" },\n    { "P6_13" },')
     # C166 Port 6 data and direction, documented FFCC/FFCE. The pinned
     # PMB7850 port model already implements ECC/ECE; only SoC mapping was absent.
     # Physical chip-select/pad wiring in MC60 is not inferred from these registers.
