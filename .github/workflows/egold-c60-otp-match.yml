@@ -1,0 +1,48 @@
+name: C60 FW27 isolated OTP compatibility test
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c60-otp-match.yml','egold/diagnostics/c60_otp_match_trial.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnostic:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.18-capcom-win-x64
+          run-id: 52219025911
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Expand-Archive Siemens-EGold-0.18-capcom-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.18-capcom-win-x64"
+          curl.exe -fLsS --retry 2 --max-time 120 -o c60-fw27.bin 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/ff/C60%20fullflash.bin'
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch source flash" }
+          curl.exe -fLsS --retry 1 --max-time 100 -o c60_279100_service.exe 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/c60_279100_service.exe'
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch service flash" }
+          npx --yes @sie-js/siemens-fw-tool@1.1.2 unpack-exe c60_279100_service.exe unpacked
+          if ($LASTEXITCODE -ne 0) { throw "Service parse failed" }
+          $xbz = Get-ChildItem unpacked -Recurse -Filter '*.xbz' | Select-Object -First 1
+          npx --yes @sie-js/siemens-fw-tool@1.1.2 fw2bin "$($xbz.FullName)" vendor-fw27.bin
+          if ($LASTEXITCODE -ne 0) { throw "Vendor conversion failed" }
+          python egold/diagnostics/c60_otp_match_trial.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" c60-fw27.bin --service vendor-fw27.bin --report c60-otp-status.json
+          if ($LASTEXITCODE -ne 0) { throw "Private diagnostic incomplete" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: C60-OTP-status-only
+          path: c60-otp-status.json
+          retention-days: 14
