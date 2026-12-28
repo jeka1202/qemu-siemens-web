@@ -1,0 +1,67 @@
+name: E-Gold 0.37 native physical CPU regression
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-037-isa-regression.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.37-ien-pipeline-win-x64
+          run-id: 52403481404
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: physical-c60-alu-corpus
+          run-id: 52392322787
+          github-token: ${{ github.token }}
+          path: alu
+      - uses: actions/download-artifact@v4
+        with:
+          name: physical-c60-move-corpus
+          run-id: 52397371067
+          github-token: ${{ github.token }}
+          path: move
+      - uses: actions/download-artifact@v4
+        with:
+          name: physical-c60-arith-corpus
+          run-id: 52395510578
+          github-token: ${{ github.token }}
+          path: arith
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          Expand-Archive Siemens-EGold-0.37-ien-pipeline-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.37-ien-pipeline-win-x64"
+          $qemu = "$root/qemu/qemu-system-c166.exe"
+          $board = "$root/siemens-c60.toml"
+          python egold/diagnostics/test_isa_golden_rr.py $qemu $board alu/alu-corpus.inc alu/alu-golden.inc --report 037-alu-status.json
+          $a = $LASTEXITCODE
+          python egold/diagnostics/test_isa_golden_move.py $qemu $board move/move-corpus.inc move/move-golden.inc --report 037-move-status.json
+          $m = $LASTEXITCODE
+          python egold/diagnostics/test_isa_golden_ext.py $qemu $board move/move-corpus.inc move/move-golden.inc --report 037-ext-status.json
+          $e = $LASTEXITCODE
+          python egold/diagnostics/test_isa_golden_arith.py $qemu $board arith/arith-corpus.inc arith/arith-golden.inc --report 037-arith-status.json
+          $r = Get-Content -Raw 037-arith-status.json | ConvertFrom-Json
+          # Known physical invalid DIVL/DIVLU results do not match the model.
+          # Require the exact same prior counts; this is regression parity,
+          # not full physical arithmetic conformance.
+          $arithParity = ($r.executed -eq 1985 -and $r.failed -eq 253 -and !$r.harness_error -and $r.by_instruction.divl.failed -eq 133 -and $r.by_instruction.divlu.failed -eq 120)
+          Write-Host "0.37 previous arithmetic regression parity: $arithParity"
+          if ($a -ne 0 -or $m -ne 0 -or $e -ne 0 -or !$arithParity) { throw "CPU regression mismatch" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-0.37-isa-regression-status
+          path: 037-*-status.json
+          retention-days: 14
