@@ -38,7 +38,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
              "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off","-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off",
              "-gdb",f"tcp:127.0.0.1:{gp}","-qtest-log","NUL","-accel","tcg,thread=single","-icount","shift=7,align=off,sleep=off",
              "-global","pmb7850-cgu.ssc-clock-multiplier=2","-global","pmb7850-cgu.ssc-field2-divisor=2",
-             "-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=d0950,s1d15g14,time=on"]
+             "-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=d0950,s1d15g14,io=ifx16-module,c166-unknown,time=on"]
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             with connect_tcp(qp,p) as qs,connect_tcp(tp,p) as ts,connect_tcp(gp,p) as gs:
@@ -73,15 +73,25 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 try:p.wait(3)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             if debug.exists():
-                from collections import Counter
-                counts=Counter()
+                from collections import Counter,deque
+                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[]
                 for line in debug.open("r",encoding="utf-8",errors="replace"):
+                    marker=re.search(r"egold-io-address pc=([0-9a-fA-F]+) addr=([0-9a-fA-F]+) rw=([RW])",line)
+                    if marker:
+                        row=tuple(marker.groups())
+                        if not last_io or last_io[-1]!=row:last_io.append(row)
+                        if row[1].lower()=="fe8e" and row[2]=="W":fault_accesses.append({"status_write_pc":row[0],"preceding_hardware_access":list(last_io)})
+                    trap=re.search(r"c166: trap ([0-9a-fA-F]+) at ([0-9a-fA-F]+)",line)
+                    if trap:sites[tuple(trap.groups())]+=1
                     for label in ("power-off, watchdog edge is early","power-off, watchdog edge is late","LCD reset released"):
                         if label in line:counts[label]+=1
                     if "[LCD0]" in line:
                         m=re.search(r"\bWR ([0-9a-fA-F]{2}) cd=1\b",line)
                         if m:counts["LCD command "+m.group(1).upper()]+=1
                 report["event_counts"]=dict(counts)
+                report["trap_sites"]=[[list(k),v] for k,v in sites.most_common(16)]
+                report["last_hardware_io"]=list(last_io)
+                report["status_write_io"] = fault_accesses[-3:]
     return report
 if __name__=="__main__":
     a=argparse.ArgumentParser();a.add_argument("qemu",type=pathlib.Path);a.add_argument("board",type=pathlib.Path);a.add_argument("image",type=pathlib.Path)
