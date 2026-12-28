@@ -4,7 +4,7 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False):
+def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0):
     result={"validation_reached":False,"frames":[]}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
@@ -152,7 +152,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     result["comparison_status"]=reg("R4")
                     stop_at(0xac4840)
                     result["caller_status"]=reg("R4")
-                    q.call("qom-set",{"path":path,"property":"power-key","value":False})
+                    released=hold_key_after_validation<=0
+                    if released:q.call("qom-set",{"path":path,"property":"power-key","value":False})
                     if trace_radio_branch:
                         branch_until()
                         q.call("quit")
@@ -168,6 +169,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     elapsed=0.0
                     for delay in (.02,.03,.05,.05,.05,.05,.1,.1,.1,.15,.2,.3,.4,.5,.5,.5,1,2,4,8):
                         time.sleep(delay);elapsed+=delay;q.call("stop")
+                        if not released and elapsed>=hold_key_after_validation:
+                            q.call("qom-set",{"path":path,"property":"power-key","value":False})
+                            released=True;result["key_released_after_validation_wall_s"]=round(elapsed,3)
                         frame=root/"frame.ppm"
                         try:
                             q.call("screendump",{"filename":str(frame),"format":"ppm"})
@@ -252,6 +256,7 @@ def main():
     p.add_argument("--trace-timer-writes",action="store_true")
     p.add_argument("--trace-dsp-writes",action="store_true")
     p.add_argument("--trace-radio-branch",action="store_true")
+    p.add_argument("--hold-key-after-validation",type=float,choices=(0.0,0.5,1.0,1.5),default=0.0)
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -261,13 +266,13 @@ def main():
     candidate[0x70000:0x80000]=vendor[0x70000:0x80000]
     assert candidate[0x7fffc:0x80000]==b"\xff"*4
     candidate[0x7fffc:0x80000]=bytes.fromhex("fa07f0ff")
-    report={"model":"C60 FW27","offline_only":True,"diagnostic_reconstructed_vector":True,"experimental_secsi_alias":a.secsi_alias}
+    report={"model":"C60 FW27","offline_only":True,"diagnostic_reconstructed_vector":True,"experimental_secsi_alias":a.secsi_alias,"key_hold_after_validation_wall_s":a.hold_key_after_validation}
     with tempfile.TemporaryDirectory() as d:
         flash=pathlib.Path(d)/"candidate.bin";flash.write_bytes(candidate)
         result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias)
         report["original"]=result
         if otp is not None:
-            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch)
+            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation)
         del otp
     s=json.dumps(report,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
