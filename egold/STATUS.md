@@ -2,7 +2,7 @@
 
 Цель: загрузка оригинальной прошивки Siemens C60 до изображения на LCD 101×80, затем работа кнопок, fullflash/VKP и файловой системы в Siemens Universal Web. Windows x64 первая целевая платформа; Linux после аппаратной проверки. Основная ветка S-Gold не изменяется.
 
-**Статус на 2026-12-28 22:55 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.35 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
+**Статус на 2026-12-28 23:05 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.37 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
 
 ## Источники и воспроизводимость
 
@@ -99,3 +99,6 @@ The [0.35 baseline](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52
 
 
 [0.36 native](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52402120165) compiled but smoke failed two initial-latency checks: first IRQ after two increments, subsequent IRQs two apart ([6,4,2], physical [8,6,4]). The direct late-request cancellation now succeeds (IR retained; handler not entered), all nesting/context and stack checks pass; other synthetic regressions passed. Initial IRQ was armed after the core PSW had already changed, incorrectly taking the two-instruction new-request path. 0.37 observes the actual IEN rising transition in c166_set_psw with an eligible pending ordinary IRQ; RETI still uses two steps. Validation pending, no firmware boot claim.
+
+
+[0.37 native Windows build and tests](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52403481404) both succeeded. All seven physical-reference ITC scenarios passed, including [8,6,4] entry samples, cancellation by the very next BCLR IEN, and higher/equal/lower priority nesting with stack restoration. The late-request delay remains an experimental instruction-opportunity approximation, not calibrated cycle timing. The original stable S-Gold branch is unchanged. Unchanged MC60 FW10 boot and previous physical-golden CPU regression are now retested on the corrected build; a recognizable menu is not yet verified.
