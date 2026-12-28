@@ -286,8 +286,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         if "[FLASH0]" in line:
                             for label in ("SecSi sector mode","read array mode","autoselect mode","program","erase","write buffer"):
                                 if label in line:events["FLASH "+label]+=1;break
-                        m=re.search(r"egold-lcd-aggregate bytes=(\d+) nonzero_bytes=(\d+) pixels=(\d+) nonzero_pixels=(\d+)",line)
-                        if m:decoded_aggregate=dict(zip(("bytes","nonzero_bytes","pixels","nonzero_pixels"),map(int,m.groups())))
+                        m=re.search(r"egold-lcd-aggregate bytes=(\d+) nonzero_bytes=(\d+) pixels=(\d+) nonzero_pixels=(\d+)(?: words12=(\d+))?",line)
+                        if m:decoded_aggregate=dict(zip(("bytes","nonzero_bytes","pixels","nonzero_pixels","words12"),(int(x) if x else 0 for x in m.groups())))
                         if "[LCD0]" in line:
                             m=re.search(r"\bWR ([0-9a-fA-F]{2}) cd=1\b",line)
                             if m:
