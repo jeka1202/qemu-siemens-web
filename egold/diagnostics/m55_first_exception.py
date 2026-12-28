@@ -120,23 +120,14 @@ pins = {
                         if word(13) and n>0:
                             report["first_exception"]=row
                             break
-                        if n>0 and pc==0x8a6:
-                            # Native run until the observed busy loop finishes.
-                            for bp in (0x8ac,0x8ae,0x8b0):
-                                rsp(gs,f"Z0,{bp:x},2")
-                            gs.settimeout(6)
-                            try: report["loop_exit_stop"]=rsp(gs,"c")
-                            except TimeoutError:
-                                q.call("stop");report["loop_exit_timeout"]=True;break
-                            finally:
-                                gs.settimeout(4)
-                                for bp in (0x8ac,0x8ae,0x8b0):
-                                    rsp(gs,f"z0,{bp:x},2")
-                            continue
                         if time.monotonic()-begin>90:break
                         stop=rsp(gs,"s")
                         if not stop.startswith(("S","T")):raise RuntimeError(stop)
                     report["initial_steps"]=initial
+                    for row in list(history)[-12:]:
+                        addr=int(row['pc'],16)
+                        row['opword']=read_mem(t,0x1000000+addr,2).hex()
+                    report['loop_8a6_last_regs']=q.hmp('info registers')
                     report["samples"]=list(history)
                     report["last_regs"]=q.hmp("info registers")
                     report["syscon"]=t("readw 0xff12")
