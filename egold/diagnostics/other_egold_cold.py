@@ -5,11 +5,11 @@ Board/LCD and flash-chip variants remain hypotheses for other phone models.
 """
 import argparse,hashlib,json,pathlib,re,subprocess,tempfile,time
 from c60_identity_boot import QMP,qtest,connect_tcp,port,rsp,keypad_path
-def trial(binary,board,flash,chip,model,extended=False):
+def trial(binary,board,flash,chip,model,extended=False,psram_mib=2):
     original=flash.read_bytes()
     report={"model":model,"offline_only":True,"unchanged_image":True,"bytes":len(original),
             "sha256":hashlib.sha256(original).hexdigest(),"chip_hypothesis":chip,
-            "board_hypothesis":"C60 PMB7850 Epson profile; not verified for this model","frames":[]}
+            "board_hypothesis":"C60 PMB7850 Epson profile; not verified for this model","psram_mib":psram_mib,"frames":[]}
     if len(original)!=0x1000000:
         report["reason"]="not_complete_16MiB_for_tested_profiles";return report
     report["reset_vector_far_jump"]=original[0x7fffc]==0xfa
@@ -18,7 +18,12 @@ def trial(binary,board,flash,chip,model,extended=False):
     props="vid = 0x0001, pid = 0x227e, pid2 = 0x2212, pid3 = 0x2200, c166-byte-writes = true" if chip=="amd" else "vid = 0x0089, pid = 0x8856"
     with tempfile.TemporaryDirectory() as d:
         root=pathlib.Path(d);cfg=root/"board.toml";debug=root/"private.log"
-        cfg.write_text(board.read_text(encoding="utf-8")+"""
+        config=board.read_text(encoding="utf-8")
+        if psram_mib==1:
+            assert config.count("size = 0x200000")==1
+            assert config.count('"A[0..19]" = "A[1..20]"')==1
+            config=config.replace("size = 0x200000","size = 0x100000").replace('"A[0..19]" = "A[1..20]"','"A[0..18]" = "A[1..19]"')
+        cfg.write_text(config+"""
 [peripheral.FLASH0]
 type = "cfi-flash"
 props = {"""+props+"""}
@@ -80,6 +85,6 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
     return report
 if __name__=="__main__":
     a=argparse.ArgumentParser();a.add_argument("qemu",type=pathlib.Path);a.add_argument("board",type=pathlib.Path);a.add_argument("image",type=pathlib.Path)
-    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","both"),default="both");a.add_argument("--extended",action="store_true");x=a.parse_args()
-    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
+    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","both"),default="both");a.add_argument("--extended",action="store_true");a.add_argument("--psram-mib",type=int,choices=(1,2),default=2);x=a.parse_args()
+    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended,x.psram_mib) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
     s=json.dumps(results,indent=2);x.report.write_text(s+"\n",encoding="utf-8");print(s)
