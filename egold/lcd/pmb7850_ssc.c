@@ -1,0 +1,132 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* C166 synchronous serial channel, master 8/16-bit transfers.
+ * Register layout: Infineon C167CR data sheet table 8, confirmed by
+ * C60 FW27 at 83A0C0, 83A11E, 83B654, 83C2CC. TX interrupt 45
+ * (FF72, PEC dest F0B0) confirmed by guest; RX/ERR follow ITC map.
+ * Virtual clock transfer timing; unsupported slave/sub-byte modes
+ * are logged. No invented LCD pixels. */
+#include "qemu/osdep.h"
+#include "qemu/log.h"
+#include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
+#include "hw/ifx16/mod.h"
+#include "hw/ssi/ssi.h"
+#include "hw/ssi/ssi-port.h"
+#define TYPE_PMB7850_SSC "pmb7850-ssc"
+OBJECT_DECLARE_SIMPLE_TYPE(Pmb7850SSC, PMB7850_SSC)
+#define SSC_EN 0x8000
+#define SSC_MS 0x4000
+#define SSC_BSY 0x1000
+#define SSC_LB 0x0080
+#define SSC_HB 0x0010
+enum { SSC_CON=0, SSC_BR=2, SSC_TB=4, SSC_RB=6 };
+struct Pmb7850SSC {
+    Ifx16Module parent_obj;
+    SSIBus *bus;
+    Clock *clock;
+    qemu_irq irq[3], sclk, mtsr;
+    QEMUTimer *timer;
+    uint16_t con,br,tb,rb,shift;
+    bool busy,full;
+};
+static const DebugReg ssc_reg[]={
+    {"CON",SSC_CON,NULL,0},{"BR",SSC_BR,NULL,0},
+    {"TB",SSC_TB,NULL,0},{"RB",SSC_RB,NULL,0},
+};
+static const DebugRegs ssc_regs={
+    .regs=ssc_reg,.count=ARRAY_SIZE(ssc_reg),.reg_size=2,.addr_digits=4,
+};
+static void ssc_start(Pmb7850SSC *s) {
+    if(s->busy || !s->full || (s->con&(SSC_EN|SSC_MS))!=(SSC_EN|SSC_MS))return;
+    unsigned bits=(s->con&15)+1;
+    if(bits!=8 && bits!=16)qemu_log_mask(LOG_UNIMP,"pmb7850-ssc: transfer width %u\n",bits);
+    s->shift=s->tb;s->full=false;s->busy=true;
+    uint64_t ticks=2ULL*(s->br+1)*bits;
+    uint64_t ns=MAX(clock_ticks_to_ns(s->clock,ticks),1);
+    timer_mod(s->timer,qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)+ns);
+    /* TX request when the transmit buffer is available for the next word. */
+    qemu_irq_pulse(s->irq[0]);
+}
+static void ssc_complete(void *opaque) {
+    Pmb7850SSC *s=opaque;
+    unsigned bits=(s->con&15)+1;
+    uint16_t value=s->shift;
+    uint16_t rx=0;
+    if(s->con&SSC_LB)rx=value;
+    else if(bits==8 || bits==16) {
+        if(s->con&SSC_HB) {
+            for(int i=bits-8;i>=0;i-=8)
+                rx|=(ssi_transfer(s->bus,(value>>i)&255)&255)<<i;
+        } else {
+            for(unsigned i=0;i<bits;i+=8)
+                rx|=(ssi_transfer(s->bus,(value>>i)&255)&255)<<i;
+        }
+    }
+    s->rb=rx;s->busy=false;
+    qemu_irq_pulse(s->irq[1]);
+    ssc_start(s);
+}
+static uint32_t ssc_read(Ifx16Module *module,uint32_t offset) {
+    Pmb7850SSC *s=PMB7850_SSC(module);
+    switch(offset) {
+    case SSC_CON:return (s->con&SSC_EN)?(s->con&0xc000)|(s->busy?SSC_BSY:0):s->con;
+    case SSC_BR:return s->br;
+    case SSC_TB:return s->tb;
+    case SSC_RB:return s->rb;
+    default:return 0;
+    }
+}
+static void ssc_write(Ifx16Module *module,uint32_t offset,uint32_t value) {
+    Pmb7850SSC *s=PMB7850_SSC(module);
+    switch(offset) {
+    case SSC_CON:
+        if(!(value&SSC_EN)) {
+            timer_del(s->timer);s->busy=s->full=false;s->con=value;
+        } else if(!(s->con&SSC_EN)) {
+            s->con=value;ssc_start(s);
+        } else {
+            s->con=(s->con&0x3fff)|(value&0xc000);
+        }
+        break;
+    case SSC_BR:s->br=value;break;
+    case SSC_TB:
+        if(s->full)qemu_irq_pulse(s->irq[2]);
+        s->tb=value;s->full=true;ssc_start(s);
+        break;
+    }
+}
+static void ssc_gpio_in(void *opaque,int n,int level){}
+static void ssc_init(Object *obj) {
+    Pmb7850SSC *s=PMB7850_SSC(obj);DeviceState *dev=DEVICE(obj);
+    s->clock=qdev_init_clock_in(dev,"clk",NULL,NULL,0);
+    s->timer=timer_new_ns(QEMU_CLOCK_VIRTUAL,ssc_complete,s);
+    s->bus=ssi_create_bus(dev,TYPE_PMB7850_SSC);
+    static const char *const lines[SSI_SERIAL_PINS]={
+        [SSI_SERIAL_PIN_SCLK]="SCLK",[SSI_SERIAL_PIN_MTSR]="MTSR",[SSI_SERIAL_PIN_MRST]="MRST",
+    };
+    qdev_init_gpio_out_named(dev,&s->sclk,"SCLK",1);
+    qdev_init_gpio_out_named(dev,&s->mtsr,"MTSR",1);
+    qdev_init_gpio_in_named(dev,ssc_gpio_in,"MRST",1);
+    qdev_init_gpio_out_named(dev,s->irq,"irq",3);
+    pin_group_add_bus(dev,"SSI",&ssi_serial_pin_protocol,lines,BUS(s->bus));
+}
+static void ssc_reset(Object *obj,ResetType type) {
+    Pmb7850SSC *s=PMB7850_SSC(obj);
+    timer_del(s->timer);s->con=s->br=s->tb=s->rb=s->shift=0;
+    s->busy=s->full=false;
+}
+static void ssc_finalize(Object *obj) {
+    timer_free(PMB7850_SSC(obj)->timer);
+}
+static void ssc_class_init(ObjectClass *oc,const void *unused) {
+    Ifx16ModuleClass *mc=IFX16_MODULE_CLASS(oc);
+    mc->regs=&ssc_regs;mc->read=ssc_read;mc->write=ssc_write;
+    RESETTABLE_CLASS(oc)->phases.hold=ssc_reset;
+}
+static const TypeInfo ssc_type={
+    .name=TYPE_PMB7850_SSC,.parent=TYPE_IFX16_MODULE,
+    .instance_size=sizeof(Pmb7850SSC),.instance_init=ssc_init,
+    .instance_finalize=ssc_finalize,.class_init=ssc_class_init,
+};
+static void ssc_register_types(void){type_register_static(&ssc_type);}
+type_init(ssc_register_types)
