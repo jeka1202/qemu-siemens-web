@@ -56,9 +56,12 @@ def run(binary,board,kind):
                 elif kind=="end_enabled":
                     channel(0,SRC,DST,0x4001);ww(PECISNC,1)
                     main+=raise_req
-                elif kind=="end_late_enable":
+                elif kind in ("end_late_enable","end_late_then_new"):
                     channel(0,SRC,DST,0x4001)
                     main+=raise_req+mov_out(7,0xfd00)+bitop(PECISNC,0,True)+N*32
+                    if kind=="end_late_then_new":
+                        reg(4,0x4001)
+                        main+=mov_out(7,0xfd02)+bitop(PECISNC,1,False)+mov_out(4,PECC0)+raise_req
                 elif kind=="linked":
                     channel(0,SRC,DST,0x4a02);channel(1,SRC+4,DST+4,0x4a02);ww(PECISNC,5)
                     main+=raise_req*2+mov_out(7,0xfd00)+raise_req*2+mov_out(7,0xfd02)+raise_req
@@ -83,9 +86,11 @@ def run(binary,board,kind):
                 elif kind=="end_enabled":
                     check("end request replaces source IRQ",get(6),0);check("one end IRQ",get(7),1)
                     check("end flag and enable",flags&3,3);check("word copied",dest[0],0x1102)
-                elif kind=="end_late_enable":
+                elif kind in ("end_late_enable","end_late_then_new"):
                     check("no interrupt while subnode disabled",rw(0xfd00),0)
-                    check("late enable does not revive old end",get(7),0)
+                    check("late enable does not revive old end",get(7) if kind=="end_late_enable" else rw(0xfd02),0)
+                    if kind=="end_late_then_new":
+                        check("fresh completion after flag clear raises IRQ",get(7),1)
                     check("end flag retained",flags&3,3);check("word copied",dest[0],0x1102)
                 elif kind=="linked":
                     check("first block end IRQ",rw(0xfd00),1);check("second block end IRQ",rw(0xfd02),2)
@@ -108,6 +113,6 @@ def run(binary,board,kind):
 
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path);p.add_argument("--report",required=True,type=pathlib.Path);a=p.parse_args()
-    result=[run(a.qemu,a.board,k) for k in ("count","end_enabled","end_late_enable","linked","endless")]
+    result=[run(a.qemu,a.board,k) for k in ("count","end_enabled","end_late_enable","end_late_then_new","linked","endless")]
     s=json.dumps(result,indent=2);a.report.write_text(s+"\n",encoding="utf-8");print(s)
     assert all(x["pass"] for x in result),"PEC physical expectations failed"
