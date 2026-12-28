@@ -4,7 +4,7 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0):
+def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False):
     result={"validation_reached":False,"frames":[]}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
@@ -49,8 +49,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     assert stop.startswith("T") and pc()==addr
                     assert rsp(gs,f"z0,{addr:x},2")=="OK"
                 watched=(0xe806,) if trace_dsp_writes else (0xff42,0xff62,0xffc8,0xfe42)
+                if trace_tpu_writes:watched=(0xe000,0xf186,0xf18e)
+                def width(a):return 0x100 if a==0xe000 else 2
                 def snap():
-                    values={hex(a):t(f"readw 0x{a:x}") for a in watched}
+                    values={hex(a):t(f"readw 0x{a:x}") for a in watched if a!=0xe000}
                     if trace_dsp_writes:
                         v=int(values["0xe806"].split()[1],16)
                         known={0,1,3,4,8,10,11,0x1203,0x4180,0x41c0,0x5e7a,0x5e01,0x2a23,0x5e00}
@@ -59,8 +61,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 def watch_until(target=None):
                     # Known public MMIO status only: never print GDB memory/register packet contents.
                     if target is not None:assert rsp(gs,f"Z0,{target:x},2")=="OK"
-                    for a in watched:assert rsp(gs,f"Z2,{a:x},2")=="OK"
-                    rows=result.setdefault("dsp_writes" if trace_dsp_writes else "timer_writes",[])
+                    for a in watched:assert rsp(gs,f"Z2,{a:x},{width(a):x}")=="OK"
+                    rows=result.setdefault("tpu_writes" if trace_tpu_writes else ("dsp_writes" if trace_dsp_writes else "timer_writes"),[])
                     try:
                         for _ in range(250):
                             stop=rsp(gs,"c")
@@ -68,15 +70,18 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                             if target is not None and at==target:return True
                             if not stop.startswith("T"):break
                             before=snap()
-                            for a in watched:assert rsp(gs,f"z2,{a:x},2")=="OK"
+                            for a in watched:assert rsp(gs,f"z2,{a:x},{width(a):x}")=="OK"
                             rsp(gs,"s")
                             after=snap()
-                            rows.append({"pc":hex(at),"before":before,"after":after})
-                            for a in watched:assert rsp(gs,f"Z2,{a:x},2")=="OK"
+                            row={"pc":hex(at),"before":before,"after":after}
+                            m=re.search(r"watch:([0-9a-fA-F]+)",stop)
+                            if m:row["watched_address"]=hex(int(m.group(1),16))
+                            rows.append(row)
+                            for a in watched:assert rsp(gs,f"Z2,{a:x},{width(a):x}")=="OK"
                     except Exception as e:result["watch_error_type"]=type(e).__name__
                     finally:
                         try:
-                            for a in watched:rsp(gs,f"z2,{a:x},2")
+                            for a in watched:rsp(gs,f"z2,{a:x},{width(a):x}")
                             if target is not None:rsp(gs,f"z0,{target:x},2")
                         except Exception:pass
                     return False
@@ -132,7 +137,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 else:
                     if trace_radio_branch:
                         assert branch_until(0xce84c6)
-                    elif trace_timer_writes or trace_dsp_writes:
+                    elif trace_timer_writes or trace_dsp_writes or trace_tpu_writes:
                         assert watch_until(0xce84c6)
                     else:stop_at(0xce84c6)
                     result["decode_status"]=reg("R4")
@@ -158,7 +163,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         branch_until()
                         q.call("quit")
                         return result,recovered
-                    if trace_timer_writes or trace_dsp_writes:
+                    if trace_timer_writes or trace_dsp_writes or trace_tpu_writes:
                         watch_until()
                         q.call("quit")
                         return result,recovered
@@ -257,6 +262,7 @@ def main():
     p.add_argument("--trace-dsp-writes",action="store_true")
     p.add_argument("--trace-radio-branch",action="store_true")
     p.add_argument("--hold-key-after-validation",type=float,choices=(0.0,0.5,1.0,1.5),default=0.0)
+    p.add_argument("--trace-tpu-writes",action="store_true")
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -272,7 +278,7 @@ def main():
         result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias)
         report["original"]=result
         if otp is not None:
-            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation)
+            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes)
         del otp
     s=json.dumps(report,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
