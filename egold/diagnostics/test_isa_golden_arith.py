@@ -134,13 +134,22 @@ def run(binary,board,corpus,golden):
                         assert before==inputs[:20] and pc==code,("initialization mismatch",before,inputs[:20],pc)
                         assert ext_read()==inputs[60:76],"External memory fixture mismatch"
                     stop=rsp(gs,"s")
-                    if name.startswith("div"):stop=rsp(gs,"s")
+                    # In icount mode QEMU deliberately keeps PC at the instruction
+                    # until its arithmetic microsteps finish. The physical golden
+                    # is sampled AFTER architectural retirement, not mid-operation.
+                    microsteps=1
+                    if name.startswith(("mul","div")):
+                        while int.from_bytes(bytes.fromhex(rsp(gs,"p10")),"little")==code:
+                            if microsteps>=64:raise RuntimeError("MUL/DIV did not retire after 64 bounded steps")
+                            stop=rsp(gs,"s");microsteps+=1
+                        if name.startswith("div"):stop=rsp(gs,"s")
                     got,pc=snapshot()
                     ext_actual=ext_read()
                     expected_gpr=expected[:16]+[expected[16]&0x1f,expected[17],expected[18],expected[19]&0x10]
                     ok=got==expected_gpr and ext_actual==expected[60:76] and pc==code+2*len(inst)
                     key=name.split()[0]
-                    row=rep["by_instruction"].setdefault(key,{"passed":0,"failed":0})
+                    row=rep["by_instruction"].setdefault(key,{"passed":0,"failed":0,"max_microsteps":0})
+                    row["max_microsteps"]=max(row["max_microsteps"],microsteps)
                     row["passed" if ok else "failed"]+=1
                     rep["executed"]+=1
                     if not ok:
@@ -149,7 +158,7 @@ def run(binary,board,corpus,golden):
                             rep["examples"].append({"case":idx,"instruction":name,"input_r4":inputs[4],
                               "input_r5":inputs[5],"input_flags":inputs[16],"input_md":inputs[17:20],"diffs":[[i,e,v] for i,(e,v) in enumerate(zip(expected_gpr,got)) if e!=v],
                               "memory_diffs":[[i,e,v] for i,(e,v) in enumerate(zip(expected[60:76],ext_actual)) if e!=v],
-                              "pc":pc,"stop":stop[:16]})
+                              "pc":pc,"expected_pc":code+2*len(inst),"microsteps":microsteps,"stop":stop[:16]})
                 try:q.call("quit")
                 except (ConnectionResetError,EOFError):
                     rep["cleanup_exit"]=p.wait(timeout=5)
