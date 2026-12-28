@@ -4,7 +4,7 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False):
+def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False):
     result={"validation_reached":False,"frames":[]}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
@@ -48,6 +48,33 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     stop=rsp(gs,"c")
                     assert stop.startswith("T") and pc()==addr
                     assert rsp(gs,f"z0,{addr:x},2")=="OK"
+                watched=(0xff42,0xff62,0xffc8,0xfe42)
+                def snap():
+                    return {hex(a):t(f"readw 0x{a:x}") for a in watched}
+                def watch_until(target=None):
+                    # Known public MMIO status only: never print GDB memory/register packet contents.
+                    if target is not None:assert rsp(gs,f"Z0,{target:x},2")=="OK"
+                    for a in watched:assert rsp(gs,f"Z2,{a:x},2")=="OK"
+                    rows=result.setdefault("timer_writes",[])
+                    try:
+                        for _ in range(250):
+                            stop=rsp(gs,"c")
+                            at=pc()
+                            if target is not None and at==target:return True
+                            if not stop.startswith("T"):break
+                            before=snap()
+                            for a in watched:assert rsp(gs,f"z2,{a:x},2")=="OK"
+                            rsp(gs,"s")
+                            after=snap()
+                            rows.append({"pc":hex(at),"before":before,"after":after})
+                            for a in watched:assert rsp(gs,f"Z2,{a:x},2")=="OK"
+                    except Exception as e:result["watch_error_type"]=type(e).__name__
+                    finally:
+                        try:
+                            for a in watched:rsp(gs,f"z2,{a:x},2")
+                            if target is not None:rsp(gs,f"z0,{target:x},2")
+                        except Exception:pass
+                    return False
                 if otp is None:
                     stop_at(0xce84c6)
                     result["validation_reached"]=True
@@ -66,7 +93,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         tmp=bytearray([255]*256);tmp[0x10:0x17]=data[:7]
                         recovered=bytes(tmp)
                 else:
-                    stop_at(0xce84c6)
+                    if trace_timer_writes:
+                        assert watch_until(0xce84c6)
+                    else:stop_at(0xce84c6)
                     result["decode_status"]=reg("R4")
                     page=int(t("readw 0xfe02").split()[1],16)
                     dest=page*0x4000+(reg("R0")&0x3fff)
@@ -85,6 +114,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     stop_at(0xac4840)
                     result["caller_status"]=reg("R4")
                     q.call("qom-set",{"path":path,"property":"power-key","value":False})
+                    if trace_timer_writes:
+                        watch_until()
+                        q.call("quit")
+                        return result,recovered
                     rsp(gs,"D")
                     q.call("cont")
                     source_image=flash.read_bytes() if trace_post_boot else b""
@@ -173,6 +206,7 @@ def main():
     p.add_argument("--report",type=pathlib.Path,required=True)
     p.add_argument("--secsi-alias",action="store_true")
     p.add_argument("--trace-post-boot",action="store_true")
+    p.add_argument("--trace-timer-writes",action="store_true")
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -188,7 +222,7 @@ def main():
         result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias)
         report["original"]=result
         if otp is not None:
-            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot)
+            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes)
         del otp
     s=json.dumps(report,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
