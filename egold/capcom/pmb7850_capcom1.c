@@ -114,8 +114,11 @@ static void cap_init(Object *obj) {
 static void cap_reset(Object *obj,ResetType type) {
     Pmb7850Capcom1 *s=PMB7850_CAPCOM1(obj);
     s->cc7=s->con=s->ccm[0]=s->ccm[1]=0;
-    cap_update(s);
-    for(unsigned i=0;i<2;i++){s->timer[i].reload=0;ifx16_counter_set(&s->timer[i].counter,0);}
+    for(unsigned i=0;i<2;i++) {
+        Ifx16Counter *c=&s->timer[i].counter;
+        ifx16_counter_configure(c,8,false,false);
+        s->timer[i].reload=0;ifx16_counter_set(c,0);
+    }
 }
 static void cap_class_init(ObjectClass *oc,const void *unused) {
     Ifx16ModuleClass *mc=IFX16_MODULE_CLASS(oc);
