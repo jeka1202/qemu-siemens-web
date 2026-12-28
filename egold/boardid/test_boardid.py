@@ -113,7 +113,12 @@ def verify(binary,board):
                     writew(0xffd0,0x2000)
                     check("P7.13 driven high",readw(0xffd0)&0x2000,0x2000)
                     writew(0xffd2,0);writew(0xffd0,0)
-                    check("P7.13 release restores board input",readw(0xffd0)&0x2000,p713)
+                    released_p713=readw(0xffd0)&0x2000
+                    if "P7_13 = 1" in board.read_text() or "P7_13 = 0" in board.read_text():
+                        check("P7.13 release restores driven board input",released_p713,p713)
+                    else:
+                        # No external source is attached: floating pad release is not a defined logic level.
+                        report["floating_p7_13_after_release"]=hex(released_p713)
 
                     # P6 uses the actual existing port latch and direction registers,
                     # not a fake status. No external camera/pad mapping is assumed.
