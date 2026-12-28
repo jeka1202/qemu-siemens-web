@@ -40,6 +40,10 @@ jobs:
           assert r.get("qmp_ok") and r.get("scu_id_is_6101") and r.get("brom_prefix_matches_reference")
           PY
           rm -f "$RUNNER_TEMP/pmb7850.bin"
+      - name: Confirm actual Mask ROM can execute RAM loader payload
+        continue-on-error: true
+        run: |
+          python egold/native_boot/rom_loader.py native-build/Siemens-EGold-native/qemu-system-c166 native-build/Siemens-EGold-native/siemens-c60.toml --report reports/c60-native-romloader.json
       - name: Execute bounded trace of real firmware images on test RAM map
         shell: bash
         run: |
