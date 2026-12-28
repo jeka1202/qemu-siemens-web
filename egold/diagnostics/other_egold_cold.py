@@ -41,7 +41,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 key=keypad_path(q)
                 q.call("qom-set",{"path":key,"property":"power-key","value":True})
                 rsp(gs,"D");q.call("cont");elapsed=0;released=False
-                for delay in ((.05,.05,.1,.1,.2,.3,.5,1,2,4,8) if extended else (.05,.05,.1,.1,.2,.3,.5,1,2)):
+                for delay in ((.05,.05,.1,.1,.2,.3,.5,1,2,4,8,16,24,32) if extended else (.05,.05,.1,.1,.2,.3,.5,1,2)):
                     time.sleep(delay);elapsed+=delay
                     status=q.call("query-status");q.call("stop")
                     if elapsed>=.7 and not released:
