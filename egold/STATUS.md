@@ -2,7 +2,7 @@
 
 Цель: загрузка оригинальной прошивки Siemens C60 до изображения на LCD 101×80, затем работа кнопок, fullflash/VKP и файловой системы в Siemens Universal Web. Windows x64 первая целевая платформа; Linux после аппаратной проверки. Основная ветка S-Gold не изменяется.
 
-**Статус на 2026-12-28 03:55 UTC:** оригинальная C60 FW27 исполняет основную прошивку, но рабочий экран пока **не получен**. Сборки выполняются через GitHub Actions и проверяются в Windows Server, не на физическом Windows 10. Не использовать эту ветку как готовый эмулятор.
+**Статус на 2026-12-28 13:27 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.25 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
 
 ## Источники и воспроизводимость
 
@@ -54,3 +54,9 @@ Native Windows x64 [52279027548](https://github.com/jeka1202/qemu-siemens-web/ac
 
 ### 0.24 timing/CPU diagnostics
 Native [52291703831](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52291703831) compiled and ran all existing regressions. With experimental SSC PLL multiplier 2 and field2 divisor 2, the modeled SSC input is 26 MHz; at BR=1 a 12-bit word takes 1846 ns. The first complete original 8080-word transfer took 14,915,680 ns with BUSY and queued flags clear. The original 3-color framebuffer is visible and D2C0 was not seen in that trial; a later real watchdog edge still ended emulation. This is an experimental clock configuration, not a calibrated physical clock tree. Baseline freeze was observed with CPU in RUN, not halted, pending IRQ41/hard request and unchanged virtual nanoseconds; this is a separate scheduler issue. Further confirmation is required. No original menu has yet been verified.
+
+
+### 0.25: новый блокер B102 (2026-12-28 13:27 UTC)
+[Windows CI 52299994701](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52299994701) passed native hardware regressions and reproduced genuine display output with three distinct colors. The alternative experimental SSC input clock resolves the former D2C0 abort in shift-7 trials; the native trace shows two completed 8080-pixel transfers. Firmware software trap B102 at B53326 precedes PMIC shutdown; the documented watchdog timing remains unchanged. [Address-only trace](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52303010604) shows recurrent writes to DSP host signal F1B2, but no direct peripheral access in the examined error routine other than the CC7 status write. [Breakpoint observation](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52303492753) sees bit 3 pulse while the old startup mailbox is complete and not busy, but debugger stops disturb timing. 0.26 adds flag-only pulse observation without changing hardware replies. [Native build](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52304764657) pending. Actual DSP operation remains unimplemented; B102 cause is still unknown.
+
+Unmodified 16-MiB public MC60 FW13 and A65 FW15 cold-boot comparisons on the speculative C60 board are not verified support for either model. MC60 has an early error; [A65 Intel hypothesis](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52303657728) remains executing at 1.29 virtual seconds, with no display initialization or visible frame. [Longer A65 observation](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52304585681) pending. Original dumps are read-only, no identity recovery for these models, no proprietary firmware or framebuffer included in CI artifacts. No menu claim.
