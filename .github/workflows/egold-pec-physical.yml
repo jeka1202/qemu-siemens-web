@@ -1,0 +1,35 @@
+name: E-Gold 0.39 PEC completion physical regression
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-pec-physical.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.39-p713-input-win-x64
+          run-id: 52409671739
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          Expand-Archive Siemens-EGold-0.39-p713-input-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.39-p713-input-win-x64"
+          python egold/diagnostics/test_pec_physical.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report pec-physical-status.json
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-039-pec-physical-status
+          path: pec-physical-status.json
+          retention-days: 14
