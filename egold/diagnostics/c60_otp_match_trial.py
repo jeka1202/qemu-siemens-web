@@ -186,6 +186,24 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         branch_until()
                         q.call("quit")
                         return result,recovered
+                    if trace_final_status:
+                        # Two known firmware error stores. Report only reason flags and executable caller.
+                        sites=(0x83c220,0x83c230)
+                        for ip in sites:assert rsp(gs,f"Z0,{ip:x},2")=="OK"
+                        st=rsp(gs,"c")
+                        at=pc()
+                        result["d2c0_break"]={"hit":st.startswith("T") and at in sites,"pc":hex(at)}
+                        if at in sites:
+                            result["d2c0_break"]["error_status"]=hex(reg("R13"))
+                            result["d2c0_break"]["reason_zero"]=reg("R4")==0
+                            sp=reg("SP")
+                            ret=read_mem(t,sp,4)
+                            address=int.from_bytes(ret[:2],"little")+(int.from_bytes(ret[2:],"little")<<16)
+                            if 0x800000<=address<0x1000000:
+                                result["d2c0_break"]["return_pc"]=hex(address)
+                        for ip in sites:rsp(gs,f"z0,{ip:x},2")
+                        q.call("quit")
+                        return result,recovered
                     if trace_timer_writes or trace_dsp_writes or trace_tpu_writes:
                         watch_until()
                         q.call("quit")
@@ -246,6 +264,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 from collections import Counter,deque
                 events=Counter();traps=Counter();interrupts=Counter();mailbox=Counter();last=deque(maxlen=40)
                 lcd_commands=[];ram_active=False;ram_tb_count=0;last_cmd=None;param_left=0;params=[]
+                ram_stats=[];ram_bytes=Counter();tb_values=Counter()
+                def flush_ram():
+                    ram_stats.append({'lcd_data_bytes':sum(ram_bytes.values()),'lcd_distinct_bytes':len(ram_bytes),'lcd_nonzero_bytes':sum(v for k,v in ram_bytes.items() if k), 'ssc_distinct_words':len(tb_values),'ssc_nonzero_words':sum(v for k,v in tb_values.items() if k)})
+                    ram_bytes.clear();tb_values.clear()
                 with debug.open("r",encoding="utf-8",errors="replace") as stream:
                     for line in stream:
                         m=re.search(r"c166: (trap|interrupt) ([0-9a-f]+) at ([0-9a-f]+)",line,re.I)
@@ -268,6 +290,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                                 cmd=int(m.group(1),16)
                                 if ram_active:
                                     events["SSC TB writes during RAM command"]+=ram_tb_count
+                                    flush_ram()
                                     ram_tb_count=0
                                 ram_active=cmd==0x2c
                                 last_cmd=cmd
@@ -277,6 +300,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                                 lcd_commands.append({"command":hex(cmd)})
                             else:
                                 d=re.search(r"\bWR ([0-9a-fA-F]{2}) cd=0\b",line)
+                                if d and ram_active:ram_bytes[int(d.group(1),16)]+=1
                                 if d and param_left:
                                     params.append(int(d.group(1),16));param_left-=1
                                     if not param_left:lcd_commands[-1]["control_params"]=params
@@ -284,15 +308,21 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                             if "write mode: cmd" in line:events["LCD RAM mode exits"]+=1
                             if "reset: released" in line:events["LCD reset released"]+=1
                         if "pmb7850-ssc" in line:
-                            if re.search(r"WRITE\[\d+\].*\b(?:F0B0|0004):",line,re.I):
+                            tb=re.search(r"WRITE\[\d+\].*\b(?:F0B0|0004):\s*(?:0x)?([0-9a-fA-F]{1,4})?",line,re.I)
+                            if tb:
                                 events["SSC TB writes total"]+=1
-                                if ram_active:ram_tb_count+=1
+                                if ram_active:
+                                    ram_tb_count+=1
+                                    if tb.group(1):tb_values[int(tb.group(1),16)]+=1
                         if "mailbox" in line:
                             m=re.search(r"unimplemented DSP command ([0-9a-fA-F]{4})\b",line)
                             if m:mailbox[m.group(1)]+=1
                             for label in ("completion","unimplemented","startup mailbox"):
                                 if label in line:events["MAILBOX "+label]+=1;break
-                if ram_active:events["SSC TB writes during RAM command"]+=ram_tb_count
+                if ram_active:
+                    events["SSC TB writes during RAM command"]+=ram_tb_count
+                    flush_ram()
+                result["lcd_ram_aggregate"]=ram_stats
                 result["lcd_control_commands"]=lcd_commands[:150]
                 result["event_counts"]=dict(events)
                 result["unsupported_dsp_command_ids"]=dict(mailbox)
