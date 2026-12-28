@@ -1,4 +1,4 @@
-name: E-Gold 0.31 repeat CAPCOM and isolated MC60 input levels
+name: E-Gold MC60 actual new status code after passive input experiment
 on:
   push:
     branches: [egold-experimental]
@@ -32,15 +32,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not extract selected fullflash" }
           $img = "extracted/MC60lg91Sw10_00-100_FF.bin"
           if (!(Test-Path $img) -or (Get-Item $img).Length -ne 16777216) { throw "Unexpected raw image size" }
-          foreach ($repeat in @(1,2,3)) {
-            python "$root/egold/capcom/test_capcom.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report "capcom-repeat-$repeat.json"
-            Write-Host "CAPCOM repeat $repeat exit $LASTEXITCODE"
-          }
-          foreach ($mask in @(0,1,2,3)) {
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip amd --p6-pulls $mask --no-io-trace --report "mc60-fw10-mask$mask-status.json"
+          foreach ($mask in @(0,3)) {
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip amd --p6-pulls $mask --no-io-trace --status-break --report "mc60-fw10-mask$mask-status.json"
             if ($LASTEXITCODE -ne 0) { throw "Diagnostic failure" }
           }
-          python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip amd --p6-pulls 3 --extended --report "mc60-fw10-masktrace-status.json"
           Remove-Item mc60-v10.rar,extracted -Recurse -Force
       - uses: actions/upload-artifact@v4
         if: always()
@@ -48,5 +43,4 @@ jobs:
           name: EGold-mc60-fw10-scu-control-status
           path: |
             mc60-fw10-mask*-status.json
-            capcom-repeat-*.json
           retention-days: 14
