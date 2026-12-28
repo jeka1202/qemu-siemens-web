@@ -74,6 +74,8 @@ pins = {{
                     writeb(base+0x555,0x55)
                     writeb(base+0xaaa,0x90)
                     report["id"]=[hex(readw(base+n)) for n in (0,2,0x1c,0x1e)]
+                    report["experimental_c60_id_alias"]=hex(readw(base+8))
+                    assert report["experimental_c60_id_alias"]=="0x1"
                     writeb(base,0xf0)
                     report["array_after_id"]=[hex(readw(base+0x100)),hex(readw(base+0x102))]
                     writeb(base+0xaa,0x98)
