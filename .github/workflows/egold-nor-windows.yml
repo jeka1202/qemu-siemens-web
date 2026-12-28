@@ -1,0 +1,104 @@
+name: E-Gold W30 NOR Windows x64
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-nor-windows.yml','egold/nor/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: egold-nor-win-x64
+  cancel-in-progress: true
+jobs:
+  build-win-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout upstream QEMU
+        uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/qemu-pmb887x
+          ref: 2538e0da40df842a2009849614e9c7bcc2cc0851
+          path: qemu-src
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Obtain pinned C60 board and toolchain recipe
+        run: |
+          mkdir -p cross
+          curl -fLsS --max-time 45 -o cross/Dockerfile.windows https://raw.githubusercontent.com/siemens-mobile-hacks/pmb887x-emu/6b43d09f926e7fb326a8f86ef4656cc33c4aaa2c/docker/Dockerfile.windows
+          curl -fLsS --max-time 45 -o cross/siemens-c60.toml https://raw.githubusercontent.com/siemens-mobile-hacks/hwdb/d8b71eca5df305e46f3f96cd2920fab945311d03/board/siemens-c60.toml
+          docker build --build-arg MSYS2_REPO=clang64 --build-arg MSYS2_PACKAGE_PREFIX=mingw-w64-clang-x86_64 -t egold-win-cross -f cross/Dockerfile.windows cross
+      - name: Apply W30 CFI/PRI chip definitions
+        run: |
+          python3 egold/nor/apply_w30.py
+          python3 egold/nor/apply_w30.py --qemu qemu-src
+      - name: Cross-compile C166 QEMU for Windows x64
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/app" -w /app egold-win-cross bash -c '
+            set -eux
+            mkdir -p qemu-src/build-win dist/Siemens-EGold-0.3-nor-diagnostic-win-x64/qemu dist/Siemens-EGold-0.3-nor-diagnostic-win-x64/lib/gstreamer-1.0
+            cd qemu-src/build-win
+            ../configure --cross-prefix=x86_64-w64-mingw32- --disable-user --target-list=c166-softmmu --disable-werror --disable-docs --disable-install-blobs --disable-tests --without-default-features -Dbuildtype=release --disable-qom-cast-debug --enable-trace-backends=log --enable-hmp --enable-gtk --enable-pixman --enable-png --enable-gstreamer --enable-iconv --enable-opengl --enable-dsound --enable-sdl --enable-tcg --enable-slirp --enable-vvfat --enable-qcow1
+            ninja -j"$(nproc)" qemu-system-c166.exe
+            cd /app
+            cp qemu-src/build-win/qemu-system-c166.exe dist/Siemens-EGold-0.3-nor-diagnostic-win-x64/qemu/
+            cp /opt/msys2/clang64/bin/*.dll dist/Siemens-EGold-0.3-nor-diagnostic-win-x64/qemu/
+            cp /opt/msys2/clang64/lib/gstreamer-1.0/*.dll dist/Siemens-EGold-0.3-nor-diagnostic-win-x64/lib/gstreamer-1.0/
+            find /opt/llvm-mingw/x86_64-w64-mingw32/bin -maxdepth 1 -name "*.dll" -exec cp -n {} dist/Siemens-EGold-0.3-nor-diagnostic-win-x64/qemu/ \; || true
+          '
+      - name: Package portable Windows build
+        run: |
+          d=dist/Siemens-EGold-0.3-nor-diagnostic-win-x64
+          cp cross/siemens-c60.toml "$d/"
+          cp qemu-src/COPYING "$d/QEMU-COPYING"
+          cp egold/windows/win_smoke.py "$d/"
+          cp egold/E-GOLD-0.2-RU.md "$d/"
+          mkdir -p "$d/egold/nor" "$d/egold/windows"
+          cp egold/nor/*.py "$d/egold/nor/"
+          cp egold/windows/win_smoke.py "$d/egold/windows/"
+          printf '%s\n' 'Experimental native C166 QEMU with W30 chip models. Synthetic lower bank test; not a full phone emulator.' 'Windows 10 x64 target; boot ROM verified by Windows CI, not a physical Win10 host.' 'QEMU commit: 2538e0da40df842a2009849614e9c7bcc2cc0851' 'Board hwdb commit: d8b71eca5df305e46f3f96cd2920fab945311d03' > "$d/WINDOWS.txt"
+          file "$d/qemu/qemu-system-c166.exe"
+          cd dist
+          zip -q -r Siemens-EGold-0.3-nor-diagnostic-win-x64.zip Siemens-EGold-0.3-nor-diagnostic-win-x64
+          sha256sum Siemens-EGold-0.3-nor-diagnostic-win-x64.zip > Siemens-EGold-0.3-nor-diagnostic-win-x64.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Siemens-EGold-0.3-nor-diagnostic-win-x64
+          path: |
+            dist/Siemens-EGold-0.3-nor-diagnostic-win-x64.zip
+            dist/Siemens-EGold-0.3-nor-diagnostic-win-x64.zip.sha256
+          retention-days: 14
+  smoke-windows:
+    needs: build-win-x64
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.3-nor-diagnostic-win-x64
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $expected = (Get-Content Siemens-EGold-0.3-nor-diagnostic-win-x64.zip.sha256).Split(' ')[0]
+          $actual = (Get-FileHash Siemens-EGold-0.3-nor-diagnostic-win-x64.zip -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $expected) { throw "Archive SHA mismatch" }
+          Expand-Archive Siemens-EGold-0.3-nor-diagnostic-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.3-nor-diagnostic-win-x64"
+          & "$root/qemu/qemu-system-c166.exe" --version
+          & "$root/qemu/qemu-system-c166.exe" -machine help
+          python "$root/win_smoke.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report win-rom-test.json
+          if ($LASTEXITCODE -ne 0) { throw "BROM test failed" }
+          python "$root/egold/nor/test_w30.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report win-nor-test.json
+          if ($LASTEXITCODE -ne 0) { throw "NOR test failed" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-Windows-NOR-test
+          path: |
+            win-rom-test.json
+            win-nor-test.json
+          retention-days: 14
