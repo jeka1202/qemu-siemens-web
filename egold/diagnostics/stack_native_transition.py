@@ -93,7 +93,7 @@ pins = {
              "-blockdev","driver=raw,node-name=flash,read-only=on,file.driver=file,file.filename="+str(flash),
              "-display","none","-serial","none","-monitor","none","-S",
              "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
-             "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off",
+             "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off","-qtest-log","NUL",
              "-gdb",f"tcp:127.0.0.1:{gp}", "-d","guest_errors,unimp","-D",str(debug)]
         with (root/"process.log").open("w+b") as log:
             p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log)
@@ -175,7 +175,13 @@ pins = {
                                         "syscon":t("readw 0xff12"),"addrsel1":t("readw 0xfe18"),
                                         "buscon0":t("readw 0xff0c"),"buscon1":t("readw 0xff14")})
                                     pc=int(at["pc"],16)
-                                    if pc<=0x200:break
+                                    if pc<=0x200:
+                                        # Read bounded RAM pages, report only counts/hashes, never dump content.
+                                        report["ram_page_summary"]=[]
+                                        for base in range(0,0x80000,0x1000):
+                                            page=read_mem(t,base,0x1000)
+                                            report["ram_page_summary"].append({"base":hex(base),"nonzero":sum(b!=0 for b in page),"not_ff":sum(b!=255 for b in page),"sha256":sha(page)})
+                                        break
                                     rsp(gs,f"z0,{pc:x},2")
                                     rsp(gs,"s")
                             except TimeoutError:
