@@ -64,7 +64,7 @@ p=base/"op_helper.c"
 s=p.read_text()
 a='#include "qemu/main-loop.h"'
 assert s.count(a)==1
-s=s.replace(a,a+'\n#include "qemu/log.h"')
+s=s.replace(a,a+'\n#include "qemu/log.h"\n#include "qemu/rcu.h"\n#include "system/address-spaces.h"')
 s+='''
 /* Region-only observation. No raw guest address or memory content is logged. */
 void HELPER(egold_region)(CPUC166State *env, uint32_t address,
@@ -85,8 +85,31 @@ void HELPER(egold_region)(CPUC166State *env, uint32_t address,
     } else {
         region = "8m-16m";
     }
-    qemu_log_mask(LOG_GUEST_ERROR, "egold-data-region pc=%06x region=%s rw=%c\\n",
-                  site, region, write ? 'W' : 'R');
+    /* Resolve real virtual hardware backing under the normal RCU guard.
+     * Do not read memory or publish region names, offsets, or actual addresses. */
+    RCU_READ_LOCK_GUARD();
+    hwaddr xlat, len = 1;
+    MemoryRegion *mr = address_space_translate(&address_space_memory,
+        address & C166_ADDR_MASK, &xlat, &len, write != 0, MEMTXATTRS_UNSPECIFIED);
+    const char *name = memory_region_name(mr);
+    const char *backing = "other-mmio";
+    if (name && (strstr(name, "PSRAM") || strstr(name, "psram"))) {
+        backing = "psram";
+    } else if (name && (strstr(name, "FLASH") || strstr(name, "flash"))) {
+        backing = "nor";
+    } else if (name && (strstr(name, "SRAM") || strstr(name, "sram") ||
+                       strstr(name, "IRAM") || strstr(name, "iram"))) {
+        backing = "onchip-ram";
+    } else if (name && strstr(name, "c166-ebu.window")) {
+        backing = "ebu-open-bus";
+    } else if (name && strstr(name, "unassigned")) {
+        backing = "unassigned";
+    } else if (memory_region_is_ram(mr)) {
+        backing = "other-ram";
+    }
+    qemu_log_mask(LOG_GUEST_ERROR, "egold-data-region pc=%06x region=%s rw=%c backing=%s\\n",
+                  site, region, write ? 'W' : 'R', backing);
+
 }
 '''
 p.write_text(s)
