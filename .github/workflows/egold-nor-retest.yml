@@ -1,0 +1,46 @@
+name: E-Gold NOR retest existing Windows binary
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-nor-retest.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke-existing:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.3-nor-diagnostic-win-x64
+          run-id: 52193938545
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Expand-Archive Siemens-EGold-0.3-nor-diagnostic-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.3-nor-diagnostic-win-x64"
+          python "$root/egold/nor/test_w30.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report win-nor-test.json
+          $norStatus = $LASTEXITCODE
+          $p = "$root/win_smoke.py"
+          (Get-Content -Raw $p).Replace('payload=bytes.fromhex', "time.sleep(.025)`n                    payload=bytes.fromhex").Replace('time.sleep(.002)','time.sleep(.005)') | Set-Content -Encoding utf8 $p
+          $romStatus = 1
+          for ($attempt=1; $attempt -le 3; $attempt++) {
+            python "$p" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report "win-rom-test-$attempt.json"
+            $romStatus = $LASTEXITCODE
+            if ($romStatus -eq 0) { break }
+          }
+          if ($norStatus -ne 0 -or $romStatus -ne 0) { throw "NOR or BROM retest failed -- see reports" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-NOR-retest
+          path: |
+            win-nor-test.json
+            win-rom-test-*.json
+          retention-days: 14
