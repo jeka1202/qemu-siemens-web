@@ -135,11 +135,12 @@ pins = {
                     assert report["normal_branch_selected_by_firmware"]
                     # Stop before the prior unaligned access. The logged trap PC
                     # points to the *following* instruction, not the faulty one.
-                    addresses=(0x84401c,0x84401e,0x844020,0x844022,0x844024,0x844026)
+                    addresses=(0x843b60,0x84401c,0x84401e,0x844020,0x844022,0x844024,0x844026)
                     for address in addresses:
                         assert rsp(gs,f"Z0,{address:x},2")=="OK"
                     gs.settimeout(8)
                     report["source_region_844000"]=candidate[0x844000:0x844030].hex()
+                    report["source_region_843b60"]=candidate[0x843b60:0x843b90].hex()
                     report["break_result"]=rsp(gs,"c")
                     stop_pc=pc()
                     report["stop_pc"]=hex(stop_pc)
@@ -167,7 +168,7 @@ pins = {
                 if debug.exists():
                     report["guest_log_bytes"]=debug.stat().st_size
                     from collections import deque
-                    first_traps=[];first_interrupts=[];first_missing=[];recent=[];flash_events=deque(maxlen=80);tb_recent=deque(maxlen=80)
+                    first_traps=[];first_interrupts=[];first_missing=[];recent=[];flash_events=deque(maxlen=40);tb_recent=deque(maxlen=40);commands=[]
                     recent=deque(maxlen=40)
                     with debug.open("r",encoding="utf-8",errors="replace") as f:
                         for line in f:
@@ -175,9 +176,12 @@ pins = {
                             if "c166: trap" in line and len(first_traps)<12: first_traps.append(line[:500])
                             if "c166: interrupt" in line and len(first_interrupts)<12: first_interrupts.append(line[:500])
                             if ("unimplemented" in line.lower() or "unknown" in line.lower()) and len(first_missing)<40: first_missing.append(line[:500])
-                            if "[FLASH0]" in line and not "[   0.000000000]" in line: flash_events.append(line[:500])
+                            if "[FLASH0]" in line and not "[   0.000000000]" in line:
+                                flash_events.append(line[:500])
+                                if len(commands)<150 and ("cmd " in line or "back to read array" in line or "command " in line):commands.append(line[:500])
                             if line.startswith("Trace "): tb_recent.append(line[:500])
                             recent.append(line[:500])
+                    report["flash_commands"]=commands
                     report["last_flash_events"]=list(flash_events)
                     report["last_tb"]=list(tb_recent)
                     report["first_traps"]=first_traps
