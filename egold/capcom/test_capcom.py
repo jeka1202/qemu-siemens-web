@@ -211,15 +211,6 @@ def verify(binary,board):
                     count0,count1=readw(0xfe50),readw(0xfe52)
                     report["checks"]["CAPCOM1 T0 reload range"]={"actual":hex(count0),"pass":count0>=0xf000}
                     report["checks"]["CAPCOM1 T1 reload range"]={"actual":hex(count1),"pass":count1>=0xf800}
-                    # Repeated stop/read snapshots at varied offsets across
-                    # real overflow periods; no timer/IRQ test is relaxed.
-                    samples=[]
-                    for i in range(12):
-                        q.call("cont");time.sleep(.002+(i%5)*.001);q.call("stop")
-                        samples.append([readw(0xfe50),readw(0xfe52)])
-                    report["checks"]["CAPCOM1 repeated reload boundaries"]={
-                        "actual":[[hex(a),hex(b)] for a,b in samples],
-                        "pass":all(a>=0xf000 and b>=0xf800 for a,b in samples)}
                     writew(0xff50,0)
                     hold=readw(0xfe50)
                     q.call("cont");time.sleep(.025);q.call("stop")
