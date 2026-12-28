@@ -79,7 +79,7 @@ pins = {
         qp,tp,gp=ports
         debug=root/"guest.log"
         cmd=[str(binary.resolve()),"-M","generic-board,board="+str(cfg)+",fullflash=flash",
-             "-drive","if=none,id=flash,format=raw,readonly=on,file="+str(flash),
+             "-blockdev","driver=raw,node-name=flash,read-only=on,file.driver=file,file.filename="+str(flash),
              "-display","none","-serial","none","-monitor","none","-S",
              "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
              "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off",
