@@ -1,4 +1,4 @@
-name: E-Gold 0.31 isolated MC60 port input-level experiment
+name: E-Gold 0.32 nonintrusive original MC60 status and bus observation
 on:
   push:
     branches: [egold-experimental]
@@ -55,19 +55,19 @@ jobs:
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/app" -w /app egold-win-cross bash -c '
             set -eux
-            mkdir -p qemu-src/build-win dist/Siemens-EGold-0.31-p6-pulls-win-x64/qemu dist/Siemens-EGold-0.31-p6-pulls-win-x64/lib/gstreamer-1.0
+            mkdir -p qemu-src/build-win dist/Siemens-EGold-0.32-bus-diag-win-x64/qemu dist/Siemens-EGold-0.32-bus-diag-win-x64/lib/gstreamer-1.0
             cd qemu-src/build-win
             ../configure --cross-prefix=x86_64-w64-mingw32- --disable-user --target-list=c166-softmmu --disable-werror --disable-docs --disable-install-blobs --disable-tests --without-default-features -Dbuildtype=release --disable-qom-cast-debug --enable-trace-backends=log --enable-hmp --enable-gtk --enable-pixman --enable-png --enable-gstreamer --enable-iconv --enable-opengl --enable-dsound --enable-sdl --enable-tcg --enable-slirp --enable-vvfat --enable-qcow1
             ninja -j"$(nproc)" qemu-system-c166.exe
             cd /app
-            cp qemu-src/build-win/qemu-system-c166.exe dist/Siemens-EGold-0.31-p6-pulls-win-x64/qemu/
-            cp /opt/msys2/clang64/bin/*.dll dist/Siemens-EGold-0.31-p6-pulls-win-x64/qemu/
-            cp /opt/msys2/clang64/lib/gstreamer-1.0/*.dll dist/Siemens-EGold-0.31-p6-pulls-win-x64/lib/gstreamer-1.0/
-            find /opt/llvm-mingw/x86_64-w64-mingw32/bin -maxdepth 1 -name "*.dll" -exec cp -n {} dist/Siemens-EGold-0.31-p6-pulls-win-x64/qemu/ \; || true
+            cp qemu-src/build-win/qemu-system-c166.exe dist/Siemens-EGold-0.32-bus-diag-win-x64/qemu/
+            cp /opt/msys2/clang64/bin/*.dll dist/Siemens-EGold-0.32-bus-diag-win-x64/qemu/
+            cp /opt/msys2/clang64/lib/gstreamer-1.0/*.dll dist/Siemens-EGold-0.32-bus-diag-win-x64/lib/gstreamer-1.0/
+            find /opt/llvm-mingw/x86_64-w64-mingw32/bin -maxdepth 1 -name "*.dll" -exec cp -n {} dist/Siemens-EGold-0.32-bus-diag-win-x64/qemu/ \; || true
           '
       - name: Package portable Windows build
         run: |
-          d=dist/Siemens-EGold-0.31-p6-pulls-win-x64
+          d=dist/Siemens-EGold-0.32-bus-diag-win-x64
           cp cross/siemens-c60.toml cross/siemens-c60-epson.toml "$d/"
           cp qemu-src/COPYING "$d/QEMU-COPYING"
           cp egold/windows/win_smoke.py "$d/"
@@ -114,14 +114,14 @@ jobs:
           printf '%s\n' 'Experimental C166 QEMU with PMB7850 ROMEN/ROMS1 SRAM banks and F200 core IRAM, C166SV1 AI00006648, W30, partial CC7, documented AMD and Intel variants. No menu claim.' 'Windows 10 x64 target; boot ROM verified by Windows CI, not a physical Win10 host.' 'QEMU commit: 2538e0da40df842a2009849614e9c7bcc2cc0851' 'Board hwdb commit: d8b71eca5df305e46f3f96cd2920fab945311d03' > "$d/WINDOWS.txt"
           file "$d/qemu/qemu-system-c166.exe"
           cd dist
-          zip -q -r Siemens-EGold-0.31-p6-pulls-win-x64.zip Siemens-EGold-0.31-p6-pulls-win-x64
-          sha256sum Siemens-EGold-0.31-p6-pulls-win-x64.zip > Siemens-EGold-0.31-p6-pulls-win-x64.zip.sha256
+          zip -q -r Siemens-EGold-0.32-bus-diag-win-x64.zip Siemens-EGold-0.32-bus-diag-win-x64
+          sha256sum Siemens-EGold-0.32-bus-diag-win-x64.zip > Siemens-EGold-0.32-bus-diag-win-x64.zip.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Siemens-EGold-0.31-p6-pulls-win-x64
+          name: Siemens-EGold-0.32-bus-diag-win-x64
           path: |
-            dist/Siemens-EGold-0.31-p6-pulls-win-x64.zip
-            dist/Siemens-EGold-0.31-p6-pulls-win-x64.zip.sha256
+            dist/Siemens-EGold-0.32-bus-diag-win-x64.zip
+            dist/Siemens-EGold-0.32-bus-diag-win-x64.zip.sha256
           retention-days: 14
   smoke-windows:
     needs: build-win-x64
@@ -131,7 +131,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.31-p6-pulls-win-x64
+          name: Siemens-EGold-0.32-bus-diag-win-x64
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -141,11 +141,11 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $expected = (Get-Content Siemens-EGold-0.31-p6-pulls-win-x64.zip.sha256).Split(' ')[0]
-          $actual = (Get-FileHash Siemens-EGold-0.31-p6-pulls-win-x64.zip -Algorithm SHA256).Hash.ToLower()
+          $expected = (Get-Content Siemens-EGold-0.32-bus-diag-win-x64.zip.sha256).Split(' ')[0]
+          $actual = (Get-FileHash Siemens-EGold-0.32-bus-diag-win-x64.zip -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $expected) { throw "Archive SHA mismatch" }
-          Expand-Archive Siemens-EGold-0.31-p6-pulls-win-x64.zip dist
-          $root = "dist/Siemens-EGold-0.31-p6-pulls-win-x64"
+          Expand-Archive Siemens-EGold-0.32-bus-diag-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.32-bus-diag-win-x64"
           & "$root/qemu/qemu-system-c166.exe" --version
           python "$root/egold/capcom/test_capcom.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report win-capcom-test.json
           $sramStatus = $LASTEXITCODE
@@ -176,21 +176,21 @@ jobs:
           npx --yes @sie-js/siemens-fw-tool@1.1.2 fw2bin "$($xbz.FullName)" vendor-fw27.bin
           if ($LASTEXITCODE -ne 0) { throw "Vendor conversion failed" }
           python egold/diagnostics/c60_otp_match_trial.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" c60-fw27.bin --service vendor-fw27.bin --report c60-alt-ssc-status.json --secsi-alias --trace-post-boot --icount-shift 7 --icount-sleep-off --ssc-clock-multiplier 2 --ssc-field2-divisor 2 --no-pause-capture
-          if ($LASTEXITCODE -ne 0 -or $pullStatus -ne 0 -or $boardStatus -ne 0 -or $sramStatus -ne 0 -or $amdStatus -ne 0 -or $intelStatus -ne 0 -or $lcdStatus -ne 0 -or $secsiStatus -ne 0 -or $tpuStatus -ne 0) { throw "Hardware regression or original boot test failed" }
+          $regressionFailure = ($LASTEXITCODE -ne 0 -or $pullStatus -ne 0 -or $boardStatus -ne 0 -or $sramStatus -ne 0 -or $amdStatus -ne 0 -or $intelStatus -ne 0 -or $lcdStatus -ne 0 -or $secsiStatus -ne 0 -or $tpuStatus -ne 0)
           python egold/diagnostics/c60_otp_match_trial.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" c60-fw27.bin --service vendor-fw27.bin --report c60-b102-mmio-status.json --secsi-alias --trace-post-boot --icount-shift 7 --icount-sleep-off --ssc-clock-multiplier 2 --ssc-field2-divisor 2 --trace-b102-flow
           Write-Host "Original B102 MMIO trace exit $LASTEXITCODE"
           curl.exe -fLsS --retry 2 --max-time 120 -o mc60-v10.rar 'https://firmware.center/firmware/Siemens/MC60%20%28Maguro%29/Flash%20Files/v.10.rar'
           if ($LASTEXITCODE -eq 0) {
             & "C:\Program Files\7-Zip\7z.exe" e -y -oextracted mc60-v10.rar '-ir!MC60lg91Sw10_00-100_FF.bin' | Out-Null
             if ($LASTEXITCODE -eq 0 -and (Test-Path "extracted/MC60lg91Sw10_00-100_FF.bin")) {
-              foreach ($mask in @(0,1,2,3)) {
-                python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "extracted/MC60lg91Sw10_00-100_FF.bin" --model "MC60 FW10" --chip amd --p6-pulls $mask --no-io-trace --report "mc60-pulls-$mask-status.json"
+              foreach ($mask in @(0,3)) {
+                python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "extracted/MC60lg91Sw10_00-100_FF.bin" --model "MC60 FW10" --chip amd --p6-pulls $mask --extended --report "mc60-pulls-$mask-status.json"
                 Write-Host "Original MC60 input-level mask $mask exit $LASTEXITCODE"
               }
-              python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "extracted/MC60lg91Sw10_00-100_FF.bin" --model "MC60 FW10" --chip amd --p6-pulls 3 --extended --report mc60-pulls-trace-status.json
             }
             Remove-Item mc60-v10.rar,extracted -Recurse -Force -ErrorAction SilentlyContinue
           }
+          if ($regressionFailure) { throw "Hardware regression or original boot test failed (MC60 diagnostics retained)" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
