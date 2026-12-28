@@ -59,6 +59,17 @@ def apply(qemu):
                           0x55 : CFI_AMD_UNLOCK1_ADDR;
     bool query_command = value == CFI_AMD_CMD_CFI_QUERY &&
         cfi_amd_unlock_addr_is(chip_state, offset, query_addr);""")
+    # C60 FW27 contains a dedicated LV128ML (2212) test. Its original
+    # RAM thunk reads word index 4 in autoselect and expects manufacturer 1.
+    # This is an empirical compatibility hypothesis; the datasheet lists
+    # index 0, not this mirror. Preserve all other chips/indexes.
+    anchor="    switch (index) {\n        case CFI_AMD_AUTOSELECT_MANUFACTURER:"
+    s=once(s,anchor,"""    if (flash->vid == 0x0001 && flash->pid[0] == 0x227E &&
+        flash->pid[1] == 0x2212 && flash->pid[2] == 0x2200 &&
+        flash->c166_byte_writes && index == 4) {
+        return flash->vid;
+    }
+"""+anchor)
     # Older LV128ML has a single 256-byte customer lockable SecSi area,
     # not the PRI 1.4 dual region or DYB indicator bits.
     anchor="    flash->chip_parts = g_new(CFIFlashChipPart, 1);"
