@@ -2,7 +2,7 @@
 
 Цель: загрузка оригинальной прошивки Siemens C60 до изображения на LCD 101×80, затем работа кнопок, fullflash/VKP и файловой системы в Siemens Universal Web. Windows x64 первая целевая платформа; Linux после аппаратной проверки. Основная ветка S-Gold не изменяется.
 
-**Статус на 2026-12-28 21:15 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.35 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
+**Статус на 2026-12-28 21:25 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.35 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
 
 ## Источники и воспроизводимость
 
@@ -76,3 +76,6 @@ The [initial 0.34 native build](https://github.com/jeka1202/qemu-siemens-web/act
 
 ### 0.35: MC60 FW10 flash routing verified
 [Native Windows build and hardware tests](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52384279962) passed. The unchanged, hash-pinned MC60 FW10 guest reaches E002; all five observed SecSi-mode hardware reads at offsets 0x800004 and 0x800010–0x800016 reach the ordinary array in the current virtual address map. The result confirms the same functional routing discrepancy found earlier on C60; physical wiring and the complete cause of E002 remain unverified. A control/candidate comparison of the existing optional read-only hardware alias is underway, using the unchanged FW10 image and synthetic test patterns only. No flash/OTP contents or identifiers are reported. Neither a recognizable MC60 frame nor a working menu has been verified.
+
+
+[Native control and candidate](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52387184482) both executed successfully. The synthetic alias regression passed. With the optional read-only alias enabled, all five actual FW10 SecSi reads now use SecSi backing rather than ordinary array; without it all five use the array. Both unchanged-image tests still reach E002 and the subsequent early watchdog. The archive contains one 16 MiB fullflash, a separate patched-bootcore image and two service/update executables, but no separately identified matching SecSi dump. The optional route fixes the observed hardware mapping discrepancy only; a valid matching complete test image is still needed to determine whether missing chip data is the remaining cause. No identifiers, data values, firmware checks, or watchdog changes were used. No working menu yet.
