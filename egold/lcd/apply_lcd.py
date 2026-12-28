@@ -53,12 +53,32 @@ static const int pmb7850_ssc_irqs[] = { 45, 46, 47 };
     m.write_text(s+"\nsystem_ss.add(when: 'CONFIG_S1D15G14', if_true: files('s1d15g14/s1d15g14.c'))\n")
     dst=root/"hw/lcd/s1d15g14/s1d15g14.c";dst.parent.mkdir(parents=True,exist_ok=True)
     dst.write_text((here/"s1d15g14.c").read_text())
+    # Preserve exact serial frame widths on the emulator's internal SSI bus.
+    # Ordinary upstream 8-bit transfers remain unchanged; only panels opting
+    # into the callback consume a framed non-byte word.
+    h=root/"include/hw/ssi/ssi.h";s=h.read_text()
+    a="uint32_t ssi_transfer(SSIBus *bus, uint32_t val);"
+    h.write_text(once(s,a,"""#define SSI_FRAMED_WORD(bits, value) (0x80000000u | ((uint32_t)(bits) << 16) | ((value) & 0xffffu))
+#define SSI_IS_FRAMED_WORD(value) ((value) & 0x80000000u)
+#define SSI_FRAMED_WIDTH(value) (((value) >> 16) & 0x1fu)
+#define SSI_FRAMED_DATA(value) ((value) & 0xffffu)
+"""+a))
     h=root/"include/hw/lcd/lcd.h";s=h.read_text()
     s=once(s,"    bool invalidate;","    bool invalidate;\n    bool output_blank;")
+    s=once(s,"    uint32_t (*on_read)(LCDState *, uint32_t);","    uint32_t (*on_read)(LCDState *, uint32_t);\n    void (*on_framed_ram_word)(LCDState *, uint32_t, unsigned);")
     a="void lcd_set_pixel_format(LCDState *lcd, LCDPixelFormat format);"
     s=once(s,a,a+"\nvoid lcd_set_output_blank(LCDState *lcd, bool blank);")
     h.write_text(s)
     c=root/"hw/lcd/lcd.c";s=c.read_text()
+    a="    return lcd->selected ? lcd_transfer_byte(lcd, data) : 0;"
+    s=once(s,a,"""    if (SSI_IS_FRAMED_WORD(data)) {
+        if (lcd->selected && lcd_is_writing_ram(lcd) && lcd->k->on_framed_ram_word) {
+            lcd_drain_ram_queue(lcd);
+            lcd->k->on_framed_ram_word(lcd, SSI_FRAMED_DATA(data), SSI_FRAMED_WIDTH(data));
+        }
+        return 0;
+    }
+"""+a)
     a="static void lcd_update_source_surface(LCDState *lcd) {"
     s=once(s,a,"""void lcd_set_output_blank(LCDState *lcd, bool blank) {
     if (lcd->output_blank != blank) {
