@@ -49,6 +49,14 @@ s=s.replace(a,a+'''
             qemu_log_mask(LOG_GUEST_ERROR, "egold-io-address pc=%" PRIx64 " addr=%" PRIx64 " rw=%c\\n",
                           pc, physical, is_write ? 'W' : 'R');
         }
+        /* MC60 FW10 observed error-report sites only. The value is the
+         * public CC7 diagnostic/status code, not arbitrary guest data. */
+        if (physical == 0xfe8e && is_write &&
+            (pc == 0x9d95d4 || pc == 0x9b5582)) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                "egold-mc60-status pc=%" PRIx64 " code=%04x\\n",
+                pc, (unsigned)(value & 0xffff));
+        }
         /* Fixed public control-register allowlist, no mailbox or RAM payloads. */
         switch (physical) {
         case 0xffcc: case 0xffce:
