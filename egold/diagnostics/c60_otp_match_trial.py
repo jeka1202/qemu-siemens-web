@@ -4,7 +4,7 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False):
+def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False, trace_final_status=False):
     result={"validation_reached":False,"frames":[],"effective_icount_shift":icount_shift,"effective_icount_sleep_off":icount_sleep_off}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
@@ -56,7 +56,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     assert rsp(gs,f"z0,{addr:x},2")=="OK"
                 watched=(0xe806,) if trace_dsp_writes else (0xff42,0xff62,0xffc8,0xfe42)
                 if trace_tpu_writes:watched=(0xe000,0xf186,0xf18e)
-                if trace_prevalidation:watched=(0xfe8e,)
+                if trace_prevalidation or trace_final_status:watched=(0xfe8e,)
                 def width(a):return 0x100 if a==0xe000 else 2
                 def snap():
                     values={hex(a):t(f"readw 0x{a:x}") for a in watched if a!=0xe000}
@@ -90,6 +90,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                             if m:row["watched_address"]=hex(int(m.group(1),16))
                             rows.append(row)
                             for a in watched:assert rsp(gs,f"Z2,{a:x},{width(a):x}")=="OK"
+                            if trace_final_status and target is None and int(after["0xfe8e"].split()[1],16)==0xd2c0:
+                                result["d2c0_reached"]=True;return True
                     except Exception as e:result["watch_error_type"]=type(e).__name__
                     finally:
                         try:
@@ -315,6 +317,7 @@ def main():
     p.add_argument("--trace-tpu-handler",action="store_true")
     p.add_argument("--icount-shift",type=int,choices=(5,6,7,8))
     p.add_argument("--icount-sleep-off",action="store_true")
+    p.add_argument("--trace-final-status",action="store_true")
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -330,7 +333,7 @@ def main():
         result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias,trace_prevalidation=a.trace_prevalidation,trace_post_boot=a.trace_post_boot,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off)
         report["original"]=result
         if otp is not None:
-            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off)
+            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,trace_final_status=a.trace_final_status)
         del otp
     s=json.dumps(report,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
