@@ -1,0 +1,41 @@
+# Siemens E-Gold (PMB7850) — журнал экспериментальной разработки
+
+Цель: загрузка оригинальной прошивки Siemens C60 до изображения на LCD 101×80, затем работа кнопок, fullflash/VKP и файловой системы в Siemens Universal Web. Windows x64 первая целевая платформа; Linux после аппаратной проверки. Основная ветка S-Gold не изменяется.
+
+**Статус на 2026-12-28 02:51 UTC:** оригинальная C60 FW27 исполняет основную прошивку, но рабочий экран пока **не получен**. Сборки выполняются через GitHub Actions и проверяются в Windows Server, не на физическом Windows 10. Не использовать эту ветку как готовый эмулятор.
+
+## Источники и воспроизводимость
+
+- QEMU: [siemens-mobile-hacks/qemu-pmb887x](https://github.com/siemens-mobile-hacks/qemu-pmb887x/tree/2538e0da40df842a2009849614e9c7bcc2cc0851) (GPL-2.0-or-later, точный коммит).
+- [hwdb PMB7850 board/register database](https://github.com/siemens-mobile-hacks/hwdb/tree/d8b71eca5df305e46f3f96cd2920fab945311d03).
+- [egold-dev](https://github.com/siemens-mobile-hacks/egold-dev/tree/36b50f198be6b5c96657ab8e8f015e04610c241f), физические тесты C60.
+- [Siemens C60 service documentation](https://firmware.center/firmware/Siemens/MC60%20%28Maguro%29/Service%20Docs/Manual_L25e_A60_C60_C61_MC60_V2.pdf): LCD, RTC oscillator, D0950 watchdog timings.
+- [Infineon C166SV1 errata AI00006648](https://www.infineon.com/assets/row/public/documents/10/52/c166subs-2004-06-erratas-v1.4.pdf) — значение SP после SCXT.
+- [Infineon C165UTAH](https://icdrex.com/wp-content/uploads/documentation/microcontrollers/C165UTAH.pdf), RTC chapter 13; [XC164 peripheral manual](https://www.keil.com/dd/docs/datashts/infineon/xc164_periph_um.pdf), RTC clock prescaler.
+- C60 FW27 image and matching Siemens service updater from firmware.center are fetched temporarily by CI; no proprietary firmware is committed or bundled. Original dump is 14 MiB, logical offset 2 MiB, matched to 7,290,208 programmed bytes in the official vendor image. Recovered original low flash sector only. Cold boot vector is still missing, so diagnostic handoff through the vendor startup vector does **not** qualify as normal cold boot.
+
+## Verified native Windows builds
+
+| Version | Result | CI |
+|---|---|---|
+| 0.2 | BROM, SCU ID 6101, UART TX/RX, real C166 instructions from RAM | [52192901639](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52192901639) |
+| 0.3–0.4 | Intel W30 NOR ID/CFI/PRI, 8/16 MiB | [52194910474](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52194910474) |
+| 0.5 | CAPCOM1 CC7 register and original normal startup path after diagnostic reentry | [52199984605](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52199984605) |
+| 0.6–0.7 | SRAM/IRAM overlays matching physical tests; CP register bank aliases; 22 checks | [52201159522](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52201159522) |
+| 0.8 | C166SV1 documented SCXT/SP erratum fixed; 27 checks | [52202563515](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52202563515) |
+| 0.9 | AMD LV128ML identification, MOVB bus writes, CFI/PRI, F0 read-array; firmware error 7322 resolved | [52207009343](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52207009343) |
+| 0.10 | Board strap inputs, firmware errors 0361/0362 resolved; 34 hardware checks | [52208669868](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52208669868) |
+| 0.11 | XBUS startup signature 1203 and SSC/CAPCOM IDs; 39 checks, AMD/Intel regression; 471E resolved | [52210025204](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52210025204) |
+| 0.12 | Experimental RTC access, 32.768 kHz real counter and segmented reload chain, in CI | [52212293858](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52212293858) |
+
+The 0.11 image reaches a genuine firmware shutdown routine at PC 84B476. It rapidly toggles P4.1 and intentionally trips the D0950; the original firmware emits E202 because the RTC hardware access handshake at F0C8/F1CC is not implemented. The PMIC timing itself is correct and is not bypassed. Version 0.12 adds an RTC hardware model, not a firmware patch.
+
+## Explicit experimental assumptions and limits
+
+- Linear virtual A22/A23 wiring and legacy AMD autoselect index-4 mirror inferred from firmware, not hardware-probed.
+- Board GPIO strap states inferred from original firmware checks.
+- XBUS E800 ID 1203 inferred from original descriptor table. This is not real DSP emulation.
+- PMB7850 RTC CLC.4 access gating inferred from firmware; oscillator/counter model documented, IRQ wiring not proven.
+- LCD controller, handset keypad and many other modules still need work. No synthetic menu or static screenshot is presented as genuine execution.
+
+Run results are under GitHub Actions on this branch. Firmware downloaded by CI is not included in artifacts. Source applications are kept in `egold/` and pinned QEMU source remains upstream.
