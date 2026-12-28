@@ -1,4 +1,4 @@
-name: E-Gold M55 cold-reset diagnostic Windows
+name: E-Gold M55 archived image cold comparison on 0.37
 on:
   push:
     branches: [egold-experimental]
@@ -15,8 +15,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.4-c60-boot-diagnostic-win-x64
-          run-id: 52194932436
+          name: Siemens-EGold-0.37-ien-pipeline-win-x64
+          run-id: 52403481404
           github-token: ${{ github.token }}
       - uses: actions/setup-python@v5
         with:
@@ -24,15 +24,24 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          Expand-Archive Siemens-EGold-0.4-c60-boot-diagnostic-win-x64.zip dist
-          $root = "dist/Siemens-EGold-0.4-c60-boot-diagnostic-win-x64"
-          curl.exe -fLsS --retry 2 --max-time 120 -o m55-fw91.bin 'https://firmware.center/firmware/Siemens/M55%20%28Barracuda%29/Flash%20Files/v.91/ff/Joker_BCoreBug_noTP.bin'
-          if ($LASTEXITCODE -ne 0) { throw "Could not fetch M55 source flash" }
-          python egold/diagnostics/m55_cold_probe.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" m55-fw91.bin --report m55-cold.json
-          if ($LASTEXITCODE -ne 0) { throw "M55 cold-reset trace failed" }
+          Expand-Archive Siemens-EGold-0.37-ien-pipeline-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.37-ien-pipeline-win-x64"
+          try {
+            curl.exe -fLsS --retry 2 --max-time 120 -o m55-test.bin 'https://firmware.center/firmware/Siemens/M55%20%28Barracuda%29/Flash%20Files/v.91/ff/Joker_BCoreBug_noTP.bin'
+            if ($LASTEXITCODE -ne 0) { throw "Archive download failed" }
+            if ((Get-Item m55-test.bin).Length -ne 16777216 -or (Get-FileHash m55-test.bin -Algorithm SHA256).Hash.ToLower() -ne "d274a6cb85651e5ad846a157bc6c18373f0f2db784c88a0b11e59f563975b26d") { throw "Unexpected archived test image" }
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" m55-test.bin --model "M55 FW91 archived candidate" --chip amd --no-io-trace --poll-status-live --report m55-original-cold-status.json
+            if ($LASTEXITCODE -ne 0) { throw "Cold diagnostic failed" }
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" m55-test.bin --model "M55 FW91 archived candidate" --chip amd --no-io-trace --report m55-original-display-status.json
+            if ($LASTEXITCODE -ne 0) { throw "LCD status diagnostic failed" }
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" m55-test.bin --model "M55 FW91 archived candidate" --chip amd --p6-pulls 3 --gpio-i2c --no-io-trace --poll-status-live --report m55-gpio-cold-status.json
+            if ($LASTEXITCODE -ne 0) { throw "GPIO comparison failed" }
+          } finally {
+            Remove-Item m55-test.bin -Force -ErrorAction SilentlyContinue
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EGold-M55-cold-report
-          path: m55-cold.json
+          name: EGold-M55-037-status-only
+          path: m55-*-status.json
           retention-days: 14
