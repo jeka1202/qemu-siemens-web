@@ -5,11 +5,11 @@ Board/LCD and flash-chip variants remain hypotheses for other phone models.
 """
 import argparse,hashlib,json,pathlib,re,subprocess,tempfile,time
 from c60_identity_boot import QMP,qtest,connect_tcp,port,rsp,keypad_path
-def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False,gpio_i2c=False,p8_14_high=False,poll_status_live=False,secsi_alias=False):
+def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False,gpio_i2c=False,p8_14_high=False,poll_status_live=False,secsi_alias=False,p7_10_low=False,p7_12_high=False):
     original=flash.read_bytes()
     report={"model":model,"offline_only":True,"unchanged_image":True,"bytes":len(original),
             "sha256":hashlib.sha256(original).hexdigest(),"chip_hypothesis":chip,
-            "board_hypothesis":"C60 PMB7850 Epson profile; not verified for this model","psram_mib":psram_mib,"io_trace":io_trace,"p6_pull_mask":p6_pulls,"gpio_i2c":gpio_i2c,"p8_14_high_hypothesis":p8_14_high,"secsi_alias_hypothesis":secsi_alias,"frames":[]}
+            "board_hypothesis":"C60 PMB7850 Epson profile; not verified for this model","psram_mib":psram_mib,"io_trace":io_trace,"p6_pull_mask":p6_pulls,"gpio_i2c":gpio_i2c,"p8_14_high_hypothesis":p8_14_high,"secsi_alias_hypothesis":secsi_alias,"p7_10_low_hypothesis":p7_10_low,"p7_12_high_hypothesis":p7_12_high,"frames":[]}
     if len(original)!=0x1000000:
         report["reason"]="not_complete_16MiB_for_tested_profiles";return report
     report["reset_vector_far_jump"]=original[0x7fffc]==0xfa
@@ -26,6 +26,13 @@ def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True
             assert config.count("size = 0x200000")==1
             assert config.count('"A[0..19]" = "A[1..20]"')==1
             config=config.replace("size = 0x200000","size = 0x100000").replace('"A[0..19]" = "A[1..20]"','"A[0..18]" = "A[1..19]"')
+        # Independent M55 board-input hypotheses. Default C60 profile remains unchanged.
+        if p7_10_low:
+            assert config.count("P7_10 = 1")==1
+            config=config.replace("P7_10 = 1","P7_10 = 0",1)
+        if p7_12_high:
+            assert config.count("P7_12 = 0")==1
+            config=config.replace("P7_12 = 0","P7_12 = 1",1)
         if p8_14_high:
             # Experimental MC60 board-identification input only; C60 default
             # remains low. Native 0362 follows original P8 read at 9DA120.
@@ -198,6 +205,6 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
     return report
 if __name__=="__main__":
     a=argparse.ArgumentParser();a.add_argument("qemu",type=pathlib.Path);a.add_argument("board",type=pathlib.Path);a.add_argument("image",type=pathlib.Path)
-    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","both"),default="both");a.add_argument("--extended",action="store_true");a.add_argument("--psram-mib",type=int,choices=(1,2),default=2);a.add_argument("--no-io-trace",action="store_true");a.add_argument("--p6-pulls",type=int,choices=(0,1,2,3),default=0);a.add_argument("--status-break",action="store_true");a.add_argument("--gpio-i2c",action="store_true");a.add_argument("--p8-14-high",action="store_true");a.add_argument("--poll-status-live",action="store_true");a.add_argument("--secsi-alias",action="store_true");x=a.parse_args()
-    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended,x.psram_mib,not x.no_io_trace,x.p6_pulls,x.status_break,x.gpio_i2c,x.p8_14_high,x.poll_status_live,x.secsi_alias) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
+    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","both"),default="both");a.add_argument("--extended",action="store_true");a.add_argument("--psram-mib",type=int,choices=(1,2),default=2);a.add_argument("--no-io-trace",action="store_true");a.add_argument("--p6-pulls",type=int,choices=(0,1,2,3),default=0);a.add_argument("--status-break",action="store_true");a.add_argument("--gpio-i2c",action="store_true");a.add_argument("--p8-14-high",action="store_true");a.add_argument("--poll-status-live",action="store_true");a.add_argument("--secsi-alias",action="store_true");a.add_argument("--p7-10-low",action="store_true");a.add_argument("--p7-12-high",action="store_true");x=a.parse_args()
+    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended,x.psram_mib,not x.no_io_trace,x.p6_pulls,x.status_break,x.gpio_i2c,x.p8_14_high,x.poll_status_live,x.secsi_alias,x.p7_10_low,x.p7_12_high) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
     s=json.dumps(results,indent=2);x.report.write_text(s+"\n",encoding="utf-8");print(s)
