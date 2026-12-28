@@ -2,7 +2,7 @@
 
 Цель: загрузка оригинальной прошивки Siemens C60 до изображения на LCD 101×80, затем работа кнопок, fullflash/VKP и файловой системы в Siemens Universal Web. Windows x64 первая целевая платформа; Linux после аппаратной проверки. Основная ветка S-Gold не изменяется.
 
-**Статус на 2026-12-28 23:35 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.37 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
+**Статус на 2026-12-28 23:56 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. M55 FW91 с экспериментальным входом P7.13=1 проходит 0362 и достигает E002, но без меню. Windows x64 0.39 собран и отдельно проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
 
 ## Источники и воспроизводимость
 
@@ -109,3 +109,7 @@ The [0.35 baseline](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52
 
 ### 0.38: observed M55 board input
 P8.14, P7.10 and P7.12 individualized input hypotheses did not change error 0362. [0.38 native build](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52408304231) and all hardware regressions passed. At the actual M55 P7 read immediately before the reported 0362, the narrow hardware diagnostic records **P7.13 = 0** (one actual observation; full hardware input word 0x04B8 in the extended trace). Only public GPIO bit/level and known hardware access are reported; no vendor code bytes or branch targets. This pin was not exposed by the current pad model. 0.39 adds the actual P7.13 pad with an optional high input on the M55 experimental board only, with output override/release tests; physical high wiring still a hypothesis. Native cold comparison underway. No new firmware screen or menu claimed.
+
+
+### 0.39: M55 board-input progress
+The [native build](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52409671739) compiled successfully. With the optional P7.13 high input, the unchanged archived M55 FW91 candidate passes 0362 and reaches actual status sequence 0→1→FF80→BF54→E002; control with P7.13 low remains at 0362. The high wiring is a functional hypothesis, not physical confirmation. LCD remains uniform. The initial smoke job failed solely because its floating-pad release assertion assumed an externally undriven pin would restore zero. The focused [native regression](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52410881979) passed all three configurations: floating (observation only), explicitly held low, and explicitly held high; driven input restoration and guest output override are strictly checked for both defined levels. No matching identity recovery or firmware modification. C60's last verified original firmware LCD result remains nonuniform pixels, not a recognizable menu.
