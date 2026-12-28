@@ -196,6 +196,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         if at in sites:
                             result["d2c0_break"]["error_status"]=hex(reg("R13"))
                             result["d2c0_break"]["reason_zero"]=reg("R4")==0
+                            result["d2c0_break"]["serial_timer_status"]={hex(a):t(f"readw 0x{a:x}") for a in (0xffb2,0xf0b2,0xff72,0xff74,0xff76,0xf180,0xf0ca,0xf0c8,0xf0b0,0xe034,0xe048,0xff42,0xff62)}
                             sp=reg("SP")
                             ret=read_mem(t,sp,4)
                             address=int.from_bytes(ret[:2],"little")+(int.from_bytes(ret[2:],"little")<<16)
@@ -264,7 +265,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 from collections import Counter,deque
                 events=Counter();traps=Counter();interrupts=Counter();mailbox=Counter();last=deque(maxlen=40)
                 lcd_commands=[];ram_active=False;ram_tb_count=0;last_cmd=None;param_left=0;params=[]
-                ram_stats=[];ram_bytes=Counter();tb_values=Counter()
+                ram_stats=[];ram_bytes=Counter();tb_values=Counter();decoded_aggregate=None
                 def flush_ram():
                     ram_stats.append({'lcd_data_bytes':sum(ram_bytes.values()),'lcd_distinct_bytes':len(ram_bytes),'lcd_nonzero_bytes':sum(v for k,v in ram_bytes.items() if k), 'ssc_distinct_words':len(tb_values),'ssc_nonzero_words':sum(v for k,v in tb_values.items() if k)})
                     ram_bytes.clear();tb_values.clear()
@@ -284,6 +285,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         if "[FLASH0]" in line:
                             for label in ("SecSi sector mode","read array mode","autoselect mode","program","erase","write buffer"):
                                 if label in line:events["FLASH "+label]+=1;break
+                        m=re.search(r"egold-lcd-aggregate bytes=(\d+) nonzero_bytes=(\d+) pixels=(\d+) nonzero_pixels=(\d+)",line)
+                        if m:decoded_aggregate=dict(zip(("bytes","nonzero_bytes","pixels","nonzero_pixels"),map(int,m.groups())))
                         if "[LCD0]" in line:
                             m=re.search(r"\bWR ([0-9a-fA-F]{2}) cd=1\b",line)
                             if m:
@@ -323,6 +326,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     events["SSC TB writes during RAM command"]+=ram_tb_count
                     flush_ram()
                 result["lcd_ram_aggregate"]=ram_stats
+                result["decoded_gram_aggregate"]=decoded_aggregate
                 result["lcd_control_commands"]=lcd_commands[:150]
                 result["event_counts"]=dict(events)
                 result["unsupported_dsp_command_ids"]=dict(mailbox)
