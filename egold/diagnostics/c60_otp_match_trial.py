@@ -454,7 +454,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 irq_totals=Counter();serial_irqs=deque(maxlen=32);b102_pcs=deque(maxlen=90);unknown_mmio=deque(maxlen=40);b102_mmio=Counter();last_cpu_mmio=deque(maxlen=70);pre_b102_mmio=[]
                 lcd_commands=[];ram_active=False;ram_tb_count=0;last_cmd=None;param_left=0;params=[]
                 ram_stats=[];ram_bytes=Counter();tb_values=Counter();decoded_aggregate=None
-                ssc_controls=Counter();ssc_lengths=Counter();ssc_con=0;ssc_baud=0;ram_times=[];ssc_clocks=[];ssc_ends=[];pmic_gpio=[];last_pmic_gpio={}
+                mailbox_pulses=Counter();recent_pulses=deque(maxlen=30);ssc_controls=Counter();ssc_lengths=Counter();ssc_con=0;ssc_baud=0;ram_times=[];ssc_clocks=[];ssc_ends=[];pmic_gpio=[];last_pmic_gpio={}
                 def flush_ram():
                     ram_stats.append({'lcd_data_bytes':sum(ram_bytes.values()),'lcd_distinct_bytes':len(ram_bytes),'lcd_nonzero_bytes':sum(v for k,v in ram_bytes.items() if k), 'ssc_distinct_words':len(tb_values),'ssc_nonzero_words':sum(v for k,v in tb_values.items() if k),'ssc_elapsed_virtual_s':round(ram_times[-1]-ram_times[0],9) if len(ram_times)>1 else None})
                     ram_bytes.clear();tb_values.clear();ram_times.clear()
@@ -549,6 +549,12 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                                     if stamp:ram_times.append(float(stamp.group(1)))
                                     ssc_lengths[((ssc_con&15)+1,ssc_baud)]+=1
                                     if tb.group(1):tb_values[int(tb.group(1),16)]+=1
+                        if "egold-mailbox-pulse" in line:
+                            pulse=re.search(r"egold-mailbox-pulse old=(\d+) new=(\d+) select0=(\d+) busy0=(\d+) done=(\d+)",line)
+                            if pulse:
+                                state=tuple(map(int,pulse.groups()));mailbox_pulses[state]+=1
+                                stamp=re.search(r"\[\s*([0-9]+\.[0-9]+)\]",line)
+                                recent_pulses.append({"state":list(state),"virtual_s":float(stamp.group(1)) if stamp else None})
                         if "mailbox" in line:
                             m=re.search(r"unimplemented DSP command ([0-9a-fA-F]{4})\b",line)
                             if m:mailbox[m.group(1)]+=1
@@ -565,6 +571,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 result["ssc_ram_transfer_width_baud"]=[[a,b,n] for (a,b),n in ssc_lengths.most_common(12)]
                 result["lcd_control_commands"]=lcd_commands[:150]
                 result["event_counts"]=dict(events)
+                result["mailbox_pulse_state_counts"]=[[list(k),v] for k,v in mailbox_pulses.most_common(30)]
+                result["mailbox_recent_pulses"]=list(recent_pulses)
                 result["unsupported_dsp_command_ids"]=dict(mailbox)
                 result["trap_sites"]=[[k[0],k[1],v] for k,v in traps.most_common(30)]
                 result["interrupt_sites"]=[[k[0],k[1],v] for k,v in interrupts.most_common(30)]
