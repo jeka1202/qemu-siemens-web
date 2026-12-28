@@ -4,8 +4,8 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False, trace_final_status=False, trace_serial_irq=False, trace_serial_branch=False):
-    result={"validation_reached":False,"frames":[],"effective_icount_shift":icount_shift,"effective_icount_sleep_off":icount_sleep_off}
+def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False, trace_tpu_handler=False, icount_shift=None, icount_sleep_off=False, trace_final_status=False, trace_serial_irq=False, trace_serial_branch=False, ssc_clock_multiplier=1):
+    result={"validation_reached":False,"frames":[],"effective_icount_shift":icount_shift,"effective_icount_sleep_off":icount_sleep_off,"effective_ssc_clock_multiplier":ssc_clock_multiplier}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
         root=pathlib.Path(d)
@@ -32,6 +32,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
              "-qtest-log","NUL"]
         if icount_shift is not None:
             cmd+=["-accel","tcg,thread=single","-icount",f"shift={icount_shift},align=off,sleep={'off' if icount_sleep_off else 'on'}"]
+        if ssc_clock_multiplier!=1:cmd+=["-global",f"pmb7850-cgu.ssc-clock-multiplier={ssc_clock_multiplier}"]
         debug=root/"guest-private.log"
         if trace_post_boot or trace_prevalidation or trace_tpu_handler:
             cmd+=["-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=cfi-flash,d0950,s1d15g14,pmb7850-mailbox,io=pmb7850-ssc,time=on"]
@@ -189,7 +190,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     if trace_serial_branch:
                         # Existing verified firmware branch locations; stop once at each.
                         # Observe the genuine JBC and signal-return status, never the object contents.
-                        sites=set((0x83bfcc,0x83bfd0,0x83bfd2,0x83a0ec,0x83a0fe,0x83bfd6,0x83c204,0x83c20c,0x83c220,0x83c230))
+                        sites=set((0x83bfcc,0x83bfd0,0x83bfd2,0x83a0ec,0x83a0fe,0x83bfd6,0x83c860,0x83c864,0x83c86c,0x83c876,0x83c87a,0x83c8a8,0x83c204,0x83c20c,0x83c220,0x83c230))
                         rows=result.setdefault("serial_branch_entries",[])
                         regs=(0xf180,0xffa8,0xff72,0xfec4,0xfef2,0xffb2,0xe034)
                         for ip in sites:assert rsp(gs,f"Z0,{ip:x},2")=="OK"
@@ -306,7 +307,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 irq_totals=Counter();serial_irqs=deque(maxlen=32)
                 lcd_commands=[];ram_active=False;ram_tb_count=0;last_cmd=None;param_left=0;params=[]
                 ram_stats=[];ram_bytes=Counter();tb_values=Counter();decoded_aggregate=None
-                ssc_controls=Counter();ssc_lengths=Counter();ssc_con=0;ssc_baud=0;ram_times=[]
+                ssc_controls=Counter();ssc_lengths=Counter();ssc_con=0;ssc_baud=0;ram_times=[];ssc_clocks=[];ssc_ends=[]
                 def flush_ram():
                     ram_stats.append({'lcd_data_bytes':sum(ram_bytes.values()),'lcd_distinct_bytes':len(ram_bytes),'lcd_nonzero_bytes':sum(v for k,v in ram_bytes.items() if k), 'ssc_distinct_words':len(tb_values),'ssc_nonzero_words':sum(v for k,v in tb_values.items() if k),'ssc_elapsed_virtual_s':round(ram_times[-1]-ram_times[0],9) if len(ram_times)>1 else None})
                     ram_bytes.clear();tb_values.clear();ram_times.clear()
@@ -331,6 +332,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                                 if label in line:events["FLASH "+label]+=1;break
                         m=re.search(r"egold-lcd-aggregate bytes=(\d+) nonzero_bytes=(\d+) pixels=(\d+) nonzero_pixels=(\d+)(?: words12=(\d+))?",line)
                         if m:decoded_aggregate=dict(zip(("bytes","nonzero_bytes","pixels","nonzero_pixels","words12"),(int(x) if x else 0 for x in m.groups())))
+                        m=re.search(r"egold-ssc12-clock hz=(\d+) word_ns=(\d+)",line)
+                        if m:ssc_clocks.append(dict(zip(("hz","word_ns"),map(int,m.groups()))))
+                        m=re.search(r"egold-ssc12-end started=(\d+) completed=(\d+) span_ns=(-?\d+) busy=(\d+) queued=(\d+)",line)
+                        if m:ssc_ends.append(dict(zip(("started","completed","span_ns","busy","queued"),map(int,m.groups()))))
                         if "[LCD0]" in line:
                             m=re.search(r"\bWR ([0-9a-fA-F]{2}) cd=1\b",line)
                             if m:
@@ -381,6 +386,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     flush_ram()
                 result["lcd_ram_aggregate"]=ram_stats
                 result["decoded_gram_aggregate"]=decoded_aggregate
+                result["ssc_actual_12bit_clocks"]=ssc_clocks[:32];result["ssc_actual_12bit_ends"]=ssc_ends[:32]
                 result["ssc_control_counts"]=[[a,b,n] for (a,b),n in ssc_controls.most_common(24)]
                 result["ssc_ram_transfer_width_baud"]=[[a,b,n] for (a,b),n in ssc_lengths.most_common(12)]
                 result["lcd_control_commands"]=lcd_commands[:150]
@@ -412,6 +418,7 @@ def main():
     p.add_argument("--trace-final-status",action="store_true")
     p.add_argument("--trace-serial-irq",action="store_true")
     p.add_argument("--trace-serial-branch",action="store_true")
+    p.add_argument("--ssc-clock-multiplier",type=int,choices=(1,2),default=1)
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -421,13 +428,13 @@ def main():
     candidate[0x70000:0x80000]=vendor[0x70000:0x80000]
     assert candidate[0x7fffc:0x80000]==b"\xff"*4
     candidate[0x7fffc:0x80000]=bytes.fromhex("fa07f0ff")
-    report={"model":"C60 FW27","offline_only":True,"diagnostic_reconstructed_vector":True,"experimental_secsi_alias":a.secsi_alias,"key_hold_after_validation_wall_s":a.hold_key_after_validation,"icount_shift":a.icount_shift,"icount_sleep_off":a.icount_sleep_off}
+    report={"model":"C60 FW27","offline_only":True,"diagnostic_reconstructed_vector":True,"experimental_secsi_alias":a.secsi_alias,"key_hold_after_validation_wall_s":a.hold_key_after_validation,"icount_shift":a.icount_shift,"icount_sleep_off":a.icount_sleep_off,"ssc_clock_multiplier":a.ssc_clock_multiplier}
     with tempfile.TemporaryDirectory() as d:
         flash=pathlib.Path(d)/"candidate.bin";flash.write_bytes(candidate)
-        result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias,trace_prevalidation=a.trace_prevalidation,trace_post_boot=a.trace_post_boot,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off)
+        result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias,trace_prevalidation=a.trace_prevalidation,trace_post_boot=a.trace_post_boot,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,ssc_clock_multiplier=a.ssc_clock_multiplier)
         report["original"]=result
         if otp is not None:
-            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,trace_final_status=a.trace_final_status,trace_serial_irq=a.trace_serial_irq,trace_serial_branch=a.trace_serial_branch)
+            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation,trace_tpu_handler=a.trace_tpu_handler,icount_shift=a.icount_shift,icount_sleep_off=a.icount_sleep_off,trace_final_status=a.trace_final_status,trace_serial_irq=a.trace_serial_irq,trace_serial_branch=a.trace_serial_branch,ssc_clock_multiplier=a.ssc_clock_multiplier)
         del otp
     s=json.dumps(report,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
