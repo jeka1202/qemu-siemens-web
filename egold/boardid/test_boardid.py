@@ -117,6 +117,12 @@ def verify(binary,board):
                     check("P6 output changes",readw(0xffcc)&0x1f,0x0a)
                     writew(0xffce,0)
                     check("P6 direction cleared",readw(0xffce)&0x1f,0)
+                    if "P6_12 = 1" in board.read_text() and "P6_13 = 1" in board.read_text():
+                        check("P6 high input levels when released",readw(0xffcc)&0x3000,0x3000)
+                        writew(0xffcc,0);writew(0xffce,0x3000)
+                        check("P6 driven low overrides board input levels",readw(0xffcc)&0x3000,0)
+                        writew(0xffce,0)
+                        check("P6 released inputs recover high levels",readw(0xffcc)&0x3000,0x3000)
                     # SCU edge inputs in an isolated synthetic test, no guest firmware.
                     todo=["/machine"];scu=None
                     while todo and not scu:
