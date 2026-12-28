@@ -12,6 +12,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 8
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: Siemens-EGold-0.3-nor-diagnostic-win-x64
@@ -25,7 +26,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           Expand-Archive Siemens-EGold-0.3-nor-diagnostic-win-x64.zip dist
           $root = "dist/Siemens-EGold-0.3-nor-diagnostic-win-x64"
-          python "$root/egold/nor/test_w30.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report win-nor-test.json
+          python "egold/nor/test_w30.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report win-nor-test.json
           $norStatus = $LASTEXITCODE
           $p = "$root/win_smoke.py"
           (Get-Content -Raw $p).Replace('payload=bytes.fromhex', "time.sleep(.025)`n                    payload=bytes.fromhex").Replace('time.sleep(.002)','time.sleep(.005)') | Set-Content -Encoding utf8 $p
