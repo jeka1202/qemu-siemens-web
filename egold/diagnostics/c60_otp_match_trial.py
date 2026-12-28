@@ -4,7 +4,7 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False):
+def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False, hold_key_after_validation=0.0, trace_tpu_writes=False, trace_prevalidation=False):
     result={"validation_reached":False,"frames":[]}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
@@ -31,7 +31,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
              "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off","-gdb",f"tcp:127.0.0.1:{gp}",
              "-qtest-log","NUL"]
         debug=root/"guest-private.log"
-        if trace_post_boot and otp is not None:
+        if trace_post_boot or trace_prevalidation:
             cmd+=["-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=cfi-flash,d0950,s1d15g14,pmb7850-mailbox,time=on"]
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
@@ -46,10 +46,15 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 def stop_at(addr):
                     assert rsp(gs,f"Z0,{addr:x},2")=="OK"
                     stop=rsp(gs,"c")
+                    result["break_stop_kind"]=stop[:1]
+                    if stop.startswith("T"):
+                        result["break_stop_pc"]=hex(pc())
+                        result["break_cc7_status"]=t("readw 0xfe8e")
                     assert stop.startswith("T") and pc()==addr
                     assert rsp(gs,f"z0,{addr:x},2")=="OK"
                 watched=(0xe806,) if trace_dsp_writes else (0xff42,0xff62,0xffc8,0xfe42)
                 if trace_tpu_writes:watched=(0xe000,0xf186,0xf18e)
+                if trace_prevalidation:watched=(0xfe8e,)
                 def width(a):return 0x100 if a==0xe000 else 2
                 def snap():
                     values={hex(a):t(f"readw 0x{a:x}") for a in watched if a!=0xe000}
@@ -123,7 +128,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         except Exception:pass
                     return False
                 if otp is None:
-                    stop_at(0xce84c6)
+                    if trace_prevalidation:
+                        assert watch_until(0xce84c6)
+                    else:stop_at(0xce84c6)
                     result["validation_reached"]=True
                     result["decode_status"]=reg("R4")
                     assert result["decode_status"]==0
@@ -268,6 +275,7 @@ def main():
     p.add_argument("--trace-radio-branch",action="store_true")
     p.add_argument("--hold-key-after-validation",type=float,choices=(0.0,0.5,1.0,1.5),default=0.0)
     p.add_argument("--trace-tpu-writes",action="store_true")
+    p.add_argument("--trace-prevalidation",action="store_true")
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -280,10 +288,10 @@ def main():
     report={"model":"C60 FW27","offline_only":True,"diagnostic_reconstructed_vector":True,"experimental_secsi_alias":a.secsi_alias,"key_hold_after_validation_wall_s":a.hold_key_after_validation}
     with tempfile.TemporaryDirectory() as d:
         flash=pathlib.Path(d)/"candidate.bin";flash.write_bytes(candidate)
-        result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias)
+        result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias,trace_prevalidation=a.trace_prevalidation,trace_post_boot=a.trace_post_boot)
         report["original"]=result
         if otp is not None:
-            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes)
+            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch,hold_key_after_validation=a.hold_key_after_validation,trace_tpu_writes=a.trace_tpu_writes,trace_prevalidation=a.trace_prevalidation)
         del otp
     s=json.dumps(report,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
