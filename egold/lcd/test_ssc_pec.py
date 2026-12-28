@@ -17,7 +17,7 @@ def trial(binary,board,count,clock_multiplier):
          "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
          "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off",
          "-gdb",f"tcp:127.0.0.1:{gp}","-qtest-log","NUL",
-         "-accel","tcg,thread=single","-icount","shift=7,align=off,sleep=off"]
+         "-accel","tcg,thread=single"]
     if clock_multiplier!=1:cmd+=["-global",f"pmb7850-cgu.ssc-clock-multiplier={clock_multiplier}"]
     with tempfile.TemporaryDirectory() as d:
         with (pathlib.Path(d)/"qemu.log").open("w+b") as log:
@@ -57,9 +57,10 @@ def trial(binary,board,count,clock_multiplier):
                     rsp(gs,"z0,b4,2");ww(0xff72,0)
                     assert rsp(gs,"P11=0008")=="OK"
                     assert rsp(gs,"P10=00f30000")=="OK"
-                    rsp(gs,"D");q.call("cont");time.sleep(.03);q.call("stop")
+                    rsp(gs,"D");q.call("cont");time.sleep(.015);q.call("stop")
                     report["after_serial_idle"]=snapshot()
                     check("SSC busy clears when final word clocks end",rw(0xffb2)&0x1000,0)
+                    check("SSC still enabled after fixture run",rw(0xffb2)&0x8000,0x8000)
                     check("EOP subnode remains until software clears",rw(0xffa8)&0x30,0x30)
                     ww(0xffa8,0x10)
                     check("software clears EOP subnode",rw(0xffa8)&0x20,0)
