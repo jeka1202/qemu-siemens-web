@@ -1,4 +1,4 @@
-name: C60 original EOP subnode clear and task signal status
+name: C60 actual successive BUSY checks and realtime-aligned instruction clock
 on:
   push:
     branches: [egold-experimental]
@@ -15,8 +15,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.22-ssc12-win-x64
-          run-id: 52279027548
+          name: Siemens-EGold-0.23-ssc-clock-win-x64
+          run-id: 52287423834
           github-token: ${{ github.token }}
       - uses: actions/setup-python@v5
         with:
@@ -27,8 +27,8 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          Expand-Archive Siemens-EGold-0.22-ssc12-win-x64.zip dist
-          $root = "dist/Siemens-EGold-0.22-ssc12-win-x64"
+          Expand-Archive Siemens-EGold-0.23-ssc-clock-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.23-ssc-clock-win-x64"
           curl.exe -fLsS --retry 2 --max-time 120 -o c60-fw27.bin 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/ff/C60%20fullflash.bin'
           if ($LASTEXITCODE -ne 0) { throw "Could not fetch source flash" }
           curl.exe -fLsS --retry 1 --max-time 100 -o c60_279100_service.exe 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/c60_279100_service.exe'
@@ -38,13 +38,15 @@ jobs:
           $xbz = Get-ChildItem unpacked -Recurse -Filter '*.xbz' | Select-Object -First 1
           npx --yes @sie-js/siemens-fw-tool@1.1.2 fw2bin "$($xbz.FullName)" vendor-fw27.bin
           if ($LASTEXITCODE -ne 0) { throw "Vendor conversion failed" }
-          foreach ($shift in @(7)) {
-            python egold/diagnostics/c60_otp_match_trial.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" c60-fw27.bin --service vendor-fw27.bin --report "c60-icount-$shift-d2c0-status.json" --secsi-alias --trace-post-boot --icount-shift $shift --icount-sleep-off --trace-serial-branch
+          foreach ($mult in @(1,2)) {
+            python egold/diagnostics/c60_otp_match_trial.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" c60-fw27.bin --service vendor-fw27.bin --report "c60-icount-$mult-clock-status.json" --secsi-alias --trace-post-boot --icount-shift 7 --ssc-clock-multiplier $mult
+            Write-Host "SSC multiplier $mult aligned run exit $LASTEXITCODE"
+            python egold/diagnostics/c60_otp_match_trial.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" c60-fw27.bin --service vendor-fw27.bin --report "c60-icount-$mult-busy-status.json" --secsi-alias --trace-post-boot --icount-shift 7 --ssc-clock-multiplier $mult --trace-busy-checks
             Write-Host "D2C0 diagnostic exit $LASTEXITCODE"
           }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: C60-eop-branch-status
+          name: C60-ssc-busy-realtime-status
           path: c60-icount-*-status.json
           retention-days: 14
