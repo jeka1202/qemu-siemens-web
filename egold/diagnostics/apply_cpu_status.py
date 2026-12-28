@@ -52,3 +52,61 @@ s=s.replace(a,a+'''
     }
 ''')
 p.write_text(s)
+
+# Optional diagnostic emits a region class, never the effective guest address
+# or value. Restrict to the already observed B102 execution interval only.
+base=pathlib.Path(sys.argv[1])/"target/c166"
+p=base/"helper.h"
+s=p.read_text()
+s+='\nDEF_HELPER_4(egold_region, void, env, i32, i32, i32)\n'
+p.write_text(s)
+p=base/"op_helper.c"
+s=p.read_text()
+a='#include "qemu/main-loop.h"'
+assert s.count(a)==1
+s=s.replace(a,a+'\n#include "qemu/log.h"')
+s+='''
+/* Region-only observation. No raw guest address or memory content is logged. */
+void HELPER(egold_region)(CPUC166State *env, uint32_t address,
+                         uint32_t site, uint32_t write) {
+    const char *region;
+    if (address >= 0xe000 && address <= 0xffff) {
+        region = "onchip-io-iram";
+    } else if (address < 0x10000) {
+        region = "low-64k";
+    } else if (address < 0x100000) {
+        region = "low-1m";
+    } else if (address < 0x200000) {
+        region = "1m-2m";
+    } else if (address < 0x300000) {
+        region = "2m-3m";
+    } else if (address < 0x800000) {
+        region = "3m-8m";
+    } else {
+        region = "8m-16m";
+    }
+    qemu_log_mask(LOG_GUEST_ERROR, "egold-data-region pc=%06x region=%s rw=%c\\n",
+                  site, region, write ? 'W' : 'R');
+}
+'''
+p.write_text(s)
+p=base/"translate.c"
+s=p.read_text()
+a='/* An operand of an instruction, its address can be odd. */'
+assert s.count(a)==1
+s=s.replace(a,'''static void egold_diag_region(DisasContext *ctx, TCGv_i32 address, bool write) {
+    if (ctx->pc >= 0xb52000 && ctx->pc <= 0xb53400) {
+        gen_helper_egold_region(tcg_env, address, tcg_constant_i32(ctx->pc),
+                                tcg_constant_i32(write));
+    }
+}
+
+'''+a)
+for signature,write in (
+    ("static TCGv_i32 load_operand(DisasContext *ctx, TCGv_i32 addr, bool is_byte) {","false"),
+    ("static TCGv_i32 load_direct_operand(DisasContext *ctx, TCGv_i32 addr, bool is_byte) {","false"),
+    ("static void store_operand(DisasContext *ctx, TCGv_i32 addr, TCGv_i32 value, bool is_byte) {","true"),
+):
+    assert s.count(signature)==1
+    s=s.replace(signature,signature+"\n    egold_diag_region(ctx, addr, "+write+");")
+p.write_text(s)
