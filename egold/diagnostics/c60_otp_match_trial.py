@@ -265,6 +265,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 # Intentionally retain only tightly matched status/address fields.
                 from collections import Counter,deque
                 events=Counter();traps=Counter();interrupts=Counter();mailbox=Counter();last=deque(maxlen=40)
+                irq_totals=Counter();serial_irqs=deque(maxlen=32)
                 lcd_commands=[];ram_active=False;ram_tb_count=0;last_cmd=None;param_left=0;params=[]
                 ram_stats=[];ram_bytes=Counter();tb_values=Counter();decoded_aggregate=None
                 ssc_controls=Counter();ssc_lengths=Counter();ssc_con=0;ssc_baud=0;ram_times=[]
@@ -278,6 +279,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                             key=(m.group(2),m.group(3))
                             (traps if m.group(1)=="trap" else interrupts)[key]+=1
                             if m.group(1)=="trap":last.append(["trap",*key])
+                            else:
+                                irq_totals[key[0]]+=1
+                                if key[0] in ("45","46","47","76"):serial_irqs.append([key[0],key[1]])
                         if "[PMIC]" in line:
                             for label in ("power-off, watchdog edge is early","power-off, watchdog timeout","power-off","watchdog edge"):
                                 if label in line:
@@ -346,6 +350,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 result["unsupported_dsp_command_ids"]=dict(mailbox)
                 result["trap_sites"]=[[k[0],k[1],v] for k,v in traps.most_common(30)]
                 result["interrupt_sites"]=[[k[0],k[1],v] for k,v in interrupts.most_common(30)]
+                result["irq_totals"]=dict(irq_totals)
+                result["serial_irq_sequence"]=list(serial_irqs)
                 result["last_safe_events"]=list(last)
     return result,recovered
 
