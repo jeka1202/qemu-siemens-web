@@ -42,7 +42,7 @@ jobs:
           for a in range(0,0x200000,0x10000):
               print("vendor sector",hex(a),"programmed",sum(x!=255 for x in vendor[a:a+0x10000]))
 
-          for target in (0x86ff72,0x86ffaa,0x876956,0x876a46,0x876b1a):
+          for target in (0x8402a4,0x840260,0x8402a0,0x83bfa6,0x83c2b6):
               needle=bytes([0xda,target>>16,target&255,(target>>8)&255])
               pos=0;hits=[]
               while len(hits)<30:
@@ -50,7 +50,7 @@ jobs:
                   if pos<0:break
                   hits.append(hex(pos));pos+=1
               print('CALLS references',hex(target),hits)
-          for a,n in ((0x8e4e10,80),(0x8e4e62,55),(0x8e4416,55),(0x8e453e,60),(0x8e4eba,75),(0x8e50f0,65),(0x8e4daa,35)):
+          for a,n in ((0x840260,100),(0x8402a4,45),(0x83bfa6,65),(0x83c2b6,50),(0x83c1c0,65),(0x83d0f4,45)):
               print("FOCUS",hex(a))
               # Only vendor program bytes or explicitly identified executing code.
               buf=vendor[a:a+n*4] if a<0x200000 else data[a:a+n*4]
