@@ -196,7 +196,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         if at in sites:
                             result["d2c0_break"]["error_status"]=hex(reg("R13"))
                             result["d2c0_break"]["reason_zero"]=reg("R4")==0
-                            result["d2c0_break"]["serial_timer_status"]={hex(a):t(f"readw 0x{a:x}") for a in (0xffb2,0xf0b2,0xff72,0xff74,0xff76,0xf180,0xf0ca,0xf0c8,0xf0b0,0xe034,0xe048,0xff42,0xff62,0xfec4,0xfef2,0xfed4,0xffa8,0xffba,0xf0b4)}
+                            result["d2c0_break"]["serial_timer_status"]={hex(a):t(f"readw 0x{a:x}") for a in (0xffb2,0xf0b2,0xff72,0xff74,0xff76,0xf180,0xf0ca,0xf0c8,0xf0b0,0xe034,0xe048,0xff42,0xff62,0xfec4,0xfef2,0xfed4,0xffa8,0xffba,0xf0b4,0xefd0,0xefda)}
                             sp=reg("SP")
                             ret=read_mem(t,sp,4)
                             address=int.from_bytes(ret[:2],"little")+(int.from_bytes(ret[2:],"little")<<16)
@@ -232,7 +232,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                             if colors==1:row["uniform_rgb"]=list(hdr[3][:3])
                             if trace_post_boot:
                                 row["cpu_status"]={"psw":hex(reg("PSW")),"sp":hex(reg("SP"))}
-                                row["hardware_status"]={hex(a):t(f"readw 0x{a:x}") for a in (0xffae,0xffac,0xff12,0xff0c,0xff14,0xffc8,0xfe50,0xfe52,0xff50,0xff9c,0xe806,0xef3e,0xfe40,0xfe42,0xfe44,0xfe46,0xfe48,0xfe4a,0xff40,0xff42,0xff44,0xff46,0xff48,0xf0c8,0xf0cc,0xf0ce,0xf0d0,0xf0d2,0xf0d4,0xf0d6,0xf1c8,0xf1cc,0xefd6,0xed10,0xf130,0xf038,0xf03a,0xefd4,0xff94,0xff96,0xff98,0xff9a,0xffa0,0xffa2,0xffa4,0xffa6,0xffa8,0xe020,0xe022,0xe024,0xe026,0xe030,0xe034,0xe046,0xe048,0xe060,0xf186,0xf18e,0xfec4,0xfef2,0xfed4,0xff72,0xff74,0xff76,0xf180,0xffb2,0xf0b4,0xffba)}
+                                row["hardware_status"]={hex(a):t(f"readw 0x{a:x}") for a in (0xffae,0xffac,0xff12,0xff0c,0xff14,0xffc8,0xfe50,0xfe52,0xff50,0xff9c,0xe806,0xef3e,0xfe40,0xfe42,0xfe44,0xfe46,0xfe48,0xfe4a,0xff40,0xff42,0xff44,0xff46,0xff48,0xf0c8,0xf0cc,0xf0ce,0xf0d0,0xf0d2,0xf0d4,0xf0d6,0xf1c8,0xf1cc,0xefd6,0xed10,0xf130,0xf038,0xf03a,0xefd4,0xff94,0xff96,0xff98,0xff9a,0xffa0,0xffa2,0xffa4,0xffa6,0xffa8,0xe020,0xe022,0xe024,0xe026,0xe030,0xe034,0xe046,0xe048,0xe060,0xf186,0xf18e,0xfec4,0xfef2,0xfed4,0xff72,0xff74,0xff76,0xf180,0xffb2,0xf0b4,0xffba,0xefd0,0xefda)}
                                 if at not in code_checked:
                                     code_checked.add(at)
                                     # Return only offsets of matching executed code in the known input, never bytes.
@@ -266,10 +266,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 events=Counter();traps=Counter();interrupts=Counter();mailbox=Counter();last=deque(maxlen=40)
                 lcd_commands=[];ram_active=False;ram_tb_count=0;last_cmd=None;param_left=0;params=[]
                 ram_stats=[];ram_bytes=Counter();tb_values=Counter();decoded_aggregate=None
-                ssc_controls=Counter();ssc_lengths=Counter();ssc_con=0;ssc_baud=0
+                ssc_controls=Counter();ssc_lengths=Counter();ssc_con=0;ssc_baud=0;ram_times=[]
                 def flush_ram():
-                    ram_stats.append({'lcd_data_bytes':sum(ram_bytes.values()),'lcd_distinct_bytes':len(ram_bytes),'lcd_nonzero_bytes':sum(v for k,v in ram_bytes.items() if k), 'ssc_distinct_words':len(tb_values),'ssc_nonzero_words':sum(v for k,v in tb_values.items() if k)})
-                    ram_bytes.clear();tb_values.clear()
+                    ram_stats.append({'lcd_data_bytes':sum(ram_bytes.values()),'lcd_distinct_bytes':len(ram_bytes),'lcd_nonzero_bytes':sum(v for k,v in ram_bytes.items() if k), 'ssc_distinct_words':len(tb_values),'ssc_nonzero_words':sum(v for k,v in tb_values.items() if k),'ssc_elapsed_virtual_s':round(ram_times[-1]-ram_times[0],9) if len(ram_times)>1 else None})
+                    ram_bytes.clear();tb_values.clear();ram_times.clear()
                 with debug.open("r",encoding="utf-8",errors="replace") as stream:
                     for line in stream:
                         m=re.search(r"c166: (trap|interrupt) ([0-9a-f]+) at ([0-9a-f]+)",line,re.I)
@@ -324,6 +324,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                                 events["SSC TB writes total"]+=1
                                 if ram_active:
                                     ram_tb_count+=1
+                                    stamp=re.search(r"\[\s*([0-9]+\.[0-9]+)\]",line)
+                                    if stamp:ram_times.append(float(stamp.group(1)))
                                     ssc_lengths[((ssc_con&15)+1,ssc_baud)]+=1
                                     if tb.group(1):tb_values[int(tb.group(1),16)]+=1
                         if "mailbox" in line:
