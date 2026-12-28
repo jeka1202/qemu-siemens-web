@@ -137,12 +137,19 @@ pins = {
                         return {"pc":hex(int.from_bytes(raw[32:36],"little")),
                                 "sp":hex(word(9)), "csp":hex(word(5)),
                                 "tfr":hex(word(13)), "psw":hex(word(0)),
+                                "r0":hex(int.from_bytes(raw[0:2],"little")),
+                                "r4":hex(int.from_bytes(raw[8:10],"little")),
+                                "dpp3":hex(word(4)),
                                 "r12":hex(int.from_bytes(raw[24:26],"little")),
                                 "r15":hex(int.from_bytes(raw[30:32],"little"))}
                     report['native_clear_loops']=[]
                     for n in range(8192):
                         before=state(); before["step"]=n
                         history.append(before)
+                        pair=(before["r0"],before["dpp3"])
+                        if pair != last_pair and len(report["stack_address_changes"])<100:
+                            report["stack_address_changes"].append(before)
+                        last_pair=pair
                         if n<16: first.append(before)
                         pc=int(before["pc"],16)
                         if pc < 0x800 and n>0:
@@ -178,6 +185,8 @@ pins = {
                     report["after_low_200_matches"]=read_mem(t,0x200,16)==candidate[0x800200:0x800210]
                     report["after_code_200_matches"]=read_mem(t,0x1000200,16)==candidate[0x800200:0x800210]
                     report["after_syscon"]=t("readw 0xff12")
+                    report["tfr_mmio"]=t("readw 0xffac")
+                    report["ram_at_200200_matches_bootcore"]=read_mem(t,0x200200,16)==candidate[0x800200:0x800210]
                     report["mem_window"]={"buscon0": t("readw 0xff0c"),"addrsel1":t("readw 0xfe18"),"buscon1":t("readw 0xff14")}
                     q.call("quit")
             except Exception as e:
