@@ -115,7 +115,9 @@ pins = {
                              "r3":hex(int.from_bytes(raw[6:8],"little"))}
                         history.append(row)
                         if n<24:initial.append(row)
-                        if (word(13) or pc < 0x800) and n>0:
+                        if pc==0x130 and "low_flash_call" not in report:
+                            report["low_flash_call"]={"pc":hex(pc),"syscon":t("readw 0xff12"),"matches_flash":read_mem(t,0x1000130,8)==candidate[0x130:0x138]}
+                        if word(13) and n>0:
                             report["first_exception"]=row
                             break
                         if n>0 and pc==0x8a6:
@@ -137,6 +139,8 @@ pins = {
                     report["initial_steps"]=initial
                     report["samples"]=list(history)
                     report["last_regs"]=q.hmp("info registers")
+                    report["syscon"]=t("readw 0xff12")
+                    report["last_ebu"]={hex(a):t(f"readw 0x{a:x}") for a in (0xfe18,0xfe1a,0xfe1c,0xfe1e,0xff0c,0xff14,0xff16,0xff18,0xff1a)}
                     report["steps"]=n
                     q.call("quit")
             except Exception as e:
