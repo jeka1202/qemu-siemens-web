@@ -131,7 +131,7 @@ pins = {
                         reg=q.hmp("info registers")
                         sp=int(re.search(r"\bSP=([0-9a-f]+)",reg,re.I).group(1),16)
                         report["samples"].append({"stop":stop,"pc":hex(at),"registers":reg,
-                            "stack":read_mem(t,sp,24).hex(),"userstack":read_mem(t,0x4c000+(int(re.search(r"\\bR0\\s*=([0-9a-f]+)",reg,re.I).group(1),16)&0x3fff),24).hex(),"code":read_mem(t,0x1000000+at,8).hex(),
+                            "stack":read_mem(t,sp,24).hex(),"userstack":read_mem(t,0x4c000+(int(re.search(r"\bR0\s*=([0-9a-f]+)",reg,re.I).group(1),16)&0x3fff),24).hex(),"code":read_mem(t,0x1000000+at,8).hex(),
                             "p4":t("readw 0xffc8"),"cc7":t("readw 0xfe8e"),
                             "e806":t("readw 0xe806"),"ef3e":t("readw 0xef3e"),"ec12":t("readw 0xec12"),"ec14":t("readw 0xec14"),"ec16":t("readw 0xec16")})
                         if not stop.startswith("T"):break
