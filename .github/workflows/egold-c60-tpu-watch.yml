@@ -1,4 +1,4 @@
-name: C60 native TPU and IRQ64/65 address trace
+name: C60 native TPU timing register input trace
 on:
   push:
     branches: [egold-experimental]
