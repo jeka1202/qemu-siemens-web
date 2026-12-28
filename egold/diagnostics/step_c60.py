@@ -116,11 +116,17 @@ pins = {
                         word=lambda n:int.from_bytes(raw[36+n*2:38+n*2],"little")
                         return {"pc":hex(int.from_bytes(raw[32:36],"little")),
                                 "sp":hex(word(9)), "csp":hex(word(5)),
-                                "tfr":hex(word(13)), "psw":hex(word(0))}
+                                "tfr":hex(word(13)), "psw":hex(word(0)),
+                                "r12":hex(int.from_bytes(raw[24:26],"little")),
+                                "r15":hex(int.from_bytes(raw[30:32],"little"))}
                     for n in range(8192):
                         before=state(); before["step"]=n
                         history.append(before)
                         if n<16: first.append(before)
+                        pc=int(before["pc"],16)
+                        if pc < 0x800:
+                            report["entered_brom"]=before
+                            break
                         if int(before["tfr"],16):
                             report["first_trap"]=before
                             break
@@ -132,6 +138,10 @@ pins = {
                             raise RuntimeError("unexpected step stop "+stop)
                     report["first_states"]=first
                     report["samples"]=list(history)
+                    for row in report["samples"][-12:]:
+                        pc=int(row["pc"],16)
+                        if 0x400000<=pc<0x1000000:
+                            row["opword"]=candidate[pc:pc+2].hex()
                     report["steps"]=n
                     report["last_registers"]=q.hmp("info registers")
                     report["mem_window"]={"buscon0": t("readw 0xff0c"),"addrsel1":t("readw 0xfe18"),"buscon1":t("readw 0xff14")}
