@@ -426,7 +426,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 # Intentionally retain only tightly matched status/address fields.
                 from collections import Counter,deque
                 events=Counter();traps=Counter();interrupts=Counter();mailbox=Counter();last=deque(maxlen=40)
-                irq_totals=Counter();serial_irqs=deque(maxlen=32);b102_pcs=deque(maxlen=90);unknown_mmio=deque(maxlen=40);b102_mmio=Counter();last_cpu_mmio=deque(maxlen=70)
+                irq_totals=Counter();serial_irqs=deque(maxlen=32);b102_pcs=deque(maxlen=90);unknown_mmio=deque(maxlen=40);b102_mmio=Counter();last_cpu_mmio=deque(maxlen=70);pre_b102_mmio=[]
                 lcd_commands=[];ram_active=False;ram_tb_count=0;last_cmd=None;param_left=0;params=[]
                 ram_stats=[];ram_bytes=Counter();tb_values=Counter();decoded_aggregate=None
                 ssc_controls=Counter();ssc_lengths=Counter();ssc_con=0;ssc_baud=0;ram_times=[];ssc_clocks=[];ssc_ends=[];pmic_gpio=[];last_pmic_gpio={}
@@ -443,6 +443,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                                 if 0xe000<=addr<=0xffff:
                                     if not last_cpu_mmio or last_cpu_mmio[-1]!=key:last_cpu_mmio.append(key)
                                     if 0xb52000<=site<=0xb53400:b102_mmio[key]+=1
+                                    if site==0xb53322 and addr==0xfe8e and kind=='W':pre_b102_mmio=list(last_cpu_mmio)
                             m=re.search(r"Trace \d+:.*\[[0-9a-fA-F]+/([0-9a-fA-F]+)/",line)
                             if m:
                                 address=int(m.group(1),16)
@@ -549,6 +550,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     result["last_unknown_mmio_addresses"]=list(unknown_mmio)
                     result["b102_cpu_mmio_counts"]=[[list(k),v] for k,v in b102_mmio.most_common(30)]
                     result["last_cpu_mmio_addresses"]=list(last_cpu_mmio)
+                    result["pre_b102_hardware_accesses"]=pre_b102_mmio
                 result["last_safe_events"]=list(last)
     return result,recovered
 
