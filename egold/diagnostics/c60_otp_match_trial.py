@@ -280,11 +280,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                                     if not param_left:lcd_commands[-1]["control_params"]=params
                             if "write mode: ram" in line:events["LCD RAM mode enters"]+=1
                             if "write mode: cmd" in line:events["LCD RAM mode exits"]+=1
+                            if "reset: released" in line:events["LCD reset released"]+=1
                         if "pmb7850-ssc" in line:
                             if re.search(r"WRITE\[\d+\].*\b(?:F0B0|0004):",line,re.I):
                                 events["SSC TB writes total"]+=1
                                 if ram_active:ram_tb_count+=1
-                            if "reset: released" in line:events["LCD reset released"]+=1
                         if "mailbox" in line:
                             m=re.search(r"unimplemented DSP command ([0-9a-fA-F]{4})\b",line)
                             if m:mailbox[m.group(1)]+=1
