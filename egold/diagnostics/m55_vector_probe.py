@@ -10,7 +10,7 @@ sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent.parent/"nor"))
 from test_w30 import qtest
 
 EXPECTED = "d274a6cb85651e5ad846a157bc6c18373f0f2db784c88a0b11e59f563975b26d"
-ENTRY = 0x7fffc
+ENTRY = 0x800
 OFFSET = 0
 
 def sha(data):
@@ -90,7 +90,7 @@ pins = {
                     # Let actual BROM configure the external bus before manual handoff to the original vector.
                     report["initial_registers"]=q.hmp("info registers")
                     expected=candidate[ENTRY:ENTRY+4]
-                    report["reset_vector_target"]=hex((expected[1]<<16)|int.from_bytes(expected[2:],"little"))
+                    report["reset_vector_target"]=hex((candidate[1]<<16)|int.from_bytes(candidate[2:4],"little"))
                     q.call("cont")
                     time.sleep(.025)
                     q.call("stop")
