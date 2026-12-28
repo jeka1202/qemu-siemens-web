@@ -1,4 +1,4 @@
-name: C60 post-E002 native boot status trace
+name: C60 post-E002 native idle and timer trace
 on:
   push:
     branches: [egold-experimental]
