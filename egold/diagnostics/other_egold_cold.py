@@ -5,17 +5,20 @@ Board/LCD and flash-chip variants remain hypotheses for other phone models.
 """
 import argparse,hashlib,json,pathlib,re,subprocess,tempfile,time
 from c60_identity_boot import QMP,qtest,connect_tcp,port,rsp,keypad_path
-def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False,gpio_i2c=False,p8_14_high=False,poll_status_live=False):
+def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False,gpio_i2c=False,p8_14_high=False,poll_status_live=False,secsi_alias=False):
     original=flash.read_bytes()
     report={"model":model,"offline_only":True,"unchanged_image":True,"bytes":len(original),
             "sha256":hashlib.sha256(original).hexdigest(),"chip_hypothesis":chip,
-            "board_hypothesis":"C60 PMB7850 Epson profile; not verified for this model","psram_mib":psram_mib,"io_trace":io_trace,"p6_pull_mask":p6_pulls,"gpio_i2c":gpio_i2c,"p8_14_high_hypothesis":p8_14_high,"frames":[]}
+            "board_hypothesis":"C60 PMB7850 Epson profile; not verified for this model","psram_mib":psram_mib,"io_trace":io_trace,"p6_pull_mask":p6_pulls,"gpio_i2c":gpio_i2c,"p8_14_high_hypothesis":p8_14_high,"secsi_alias_hypothesis":secsi_alias,"frames":[]}
     if len(original)!=0x1000000:
         report["reason"]="not_complete_16MiB_for_tested_profiles";return report
     report["reset_vector_far_jump"]=original[0x7fffc]==0xfa
     if not report["reset_vector_far_jump"]:
         report["reason"]="original_reset_vector_missing_or_other_layout";return report
     props="vid = 0x0001, pid = 0x227e, pid2 = 0x2212, pid3 = 0x2200, c166-byte-writes = true" if chip=="amd" else "vid = 0x0089, pid = 0x8856"
+    if secsi_alias:
+        if chip!="amd":raise ValueError("SecSi read alias is AMD-only")
+        props+=", c166-secsi-read-alias = true"
     with tempfile.TemporaryDirectory() as d:
         root=pathlib.Path(d);cfg=root/"board.toml";debug=root/"private.log"
         config=board.read_text(encoding="utf-8")
@@ -195,6 +198,6 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
     return report
 if __name__=="__main__":
     a=argparse.ArgumentParser();a.add_argument("qemu",type=pathlib.Path);a.add_argument("board",type=pathlib.Path);a.add_argument("image",type=pathlib.Path)
-    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","both"),default="both");a.add_argument("--extended",action="store_true");a.add_argument("--psram-mib",type=int,choices=(1,2),default=2);a.add_argument("--no-io-trace",action="store_true");a.add_argument("--p6-pulls",type=int,choices=(0,1,2,3),default=0);a.add_argument("--status-break",action="store_true");a.add_argument("--gpio-i2c",action="store_true");a.add_argument("--p8-14-high",action="store_true");a.add_argument("--poll-status-live",action="store_true");x=a.parse_args()
-    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended,x.psram_mib,not x.no_io_trace,x.p6_pulls,x.status_break,x.gpio_i2c,x.p8_14_high,x.poll_status_live) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
+    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","both"),default="both");a.add_argument("--extended",action="store_true");a.add_argument("--psram-mib",type=int,choices=(1,2),default=2);a.add_argument("--no-io-trace",action="store_true");a.add_argument("--p6-pulls",type=int,choices=(0,1,2,3),default=0);a.add_argument("--status-break",action="store_true");a.add_argument("--gpio-i2c",action="store_true");a.add_argument("--p8-14-high",action="store_true");a.add_argument("--poll-status-live",action="store_true");a.add_argument("--secsi-alias",action="store_true");x=a.parse_args()
+    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended,x.psram_mib,not x.no_io_trace,x.p6_pulls,x.status_break,x.gpio_i2c,x.p8_14_high,x.poll_status_live,x.secsi_alias) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
     s=json.dumps(results,indent=2);x.report.write_text(s+"\n",encoding="utf-8");print(s)
