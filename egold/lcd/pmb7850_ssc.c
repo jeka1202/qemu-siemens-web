@@ -29,7 +29,7 @@ struct Pmb7850SSC {
     uint16_t con,br,tb,rb,shift;
     bool busy,full;
     uint64_t framed_started,framed_completed;
-    int64_t framed_first_ns,framed_last_ns;
+    int64_t framed_first_ns,framed_last_ns,deadline_ns;
 };
 static const DebugReg ssc_reg[]={
     {"CON",SSC_CON,NULL,0},{"BR",SSC_BR,NULL,0},
@@ -38,21 +38,24 @@ static const DebugReg ssc_reg[]={
 static const DebugRegs ssc_regs={
     .regs=ssc_reg,.count=ARRAY_SIZE(ssc_reg),.reg_size=2,.addr_digits=4,
 };
-static void ssc_start(Pmb7850SSC *s) {
+static void ssc_start_at(Pmb7850SSC *s,int64_t now) {
     if(s->busy || !s->full || (s->con&(SSC_EN|SSC_MS))!=(SSC_EN|SSC_MS))return;
     unsigned bits=(s->con&15)+1;
     if(bits!=8 && bits!=12 && bits!=16)qemu_log_mask(LOG_UNIMP,"pmb7850-ssc: transfer width %u\n",bits);
     s->shift=s->tb;s->full=false;s->busy=true;
     uint64_t ticks=2ULL*(s->br+1)*bits;
     uint64_t ns=MAX(clock_ticks_to_ns(s->clock,ticks),1);
-    int64_t now=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     if(bits==12 && !s->framed_started++) {
         s->framed_first_ns=now;
         qemu_log_mask(LOG_GUEST_ERROR,"egold-ssc12-clock hz=%" PRIu64 " word_ns=%" PRIu64 "\n",(uint64_t)clock_get_hz(s->clock),ns);
     }
-    timer_mod(s->timer,now+ns);
+    s->deadline_ns=now+ns;
+    timer_mod(s->timer,s->deadline_ns);
     /* TX request when the transmit buffer is available for the next word. */
     qemu_irq_pulse(s->irq[0]);
+}
+static void ssc_start(Pmb7850SSC *s) {
+    ssc_start_at(s,qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
 }
 static void ssc_complete(void *opaque) {
     Pmb7850SSC *s=opaque;
@@ -79,11 +82,13 @@ static void ssc_complete(void *opaque) {
     }
     if(bits==12) {
         s->framed_completed++;
-        s->framed_last_ns=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        s->framed_last_ns=s->deadline_ns;
     }
     s->rb=rx;s->busy=false;
     qemu_irq_pulse(s->irq[1]);
-    ssc_start(s);
+    /* A queued word shifts immediately at the previous physical deadline,
+     * not at a delayed host callback timestamp. */
+    ssc_start_at(s,s->deadline_ns);
 }
 static uint32_t ssc_read(Ifx16Module *module,uint32_t offset) {
     Pmb7850SSC *s=PMB7850_SSC(module);
@@ -139,7 +144,7 @@ static void ssc_reset(Object *obj,ResetType type) {
     timer_del(s->timer);s->con=s->br=s->tb=s->rb=s->shift=0;
     s->busy=s->full=false;
     s->framed_started=s->framed_completed=0;
-    s->framed_first_ns=s->framed_last_ns=0;
+    s->framed_first_ns=s->framed_last_ns=s->deadline_ns=0;
 }
 static void ssc_finalize(Object *obj) {
     timer_free(PMB7850_SSC(obj)->timer);
