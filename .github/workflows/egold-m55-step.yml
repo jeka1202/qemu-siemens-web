@@ -1,0 +1,38 @@
+name: E-Gold M55 first exception Windows
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-m55-step.yml','egold/diagnostics/m55_first_exception.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  cold-probe:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.4-c60-boot-diagnostic-win-x64
+          run-id: 52194932436
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Expand-Archive Siemens-EGold-0.4-c60-boot-diagnostic-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.4-c60-boot-diagnostic-win-x64"
+          curl.exe -fLsS --retry 2 --max-time 120 -o m55-fw91.bin 'https://firmware.center/firmware/Siemens/M55%20%28Barracuda%29/Flash%20Files/v.91/ff/Joker_BCoreBug_noTP.bin'
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch M55 source flash" }
+          python egold/diagnostics/m55_first_exception.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" m55-fw91.bin --report m55-step.json
+          if ($LASTEXITCODE -ne 0) { throw "M55 cold-reset trace failed" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-M55-step-report
+          path: m55-step.json
+          retention-days: 14
