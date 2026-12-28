@@ -143,6 +143,8 @@ pins = {
                                 "r12":hex(int.from_bytes(raw[24:26],"little")),
                                 "r15":hex(int.from_bytes(raw[30:32],"little"))}
                     report['native_clear_loops']=[]
+                    report['stack_address_changes']=[]
+                    last_pair=None
                     for n in range(8192):
                         before=state(); before["step"]=n
                         history.append(before)
