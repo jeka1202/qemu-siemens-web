@@ -1,4 +1,4 @@
-name: E-Gold unchanged A65 extended cold boot comparison
+name: E-Gold unchanged A65 extended 88s cold boot comparison
 on:
   push:
     branches: [egold-experimental]
