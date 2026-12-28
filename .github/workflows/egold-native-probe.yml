@@ -1,0 +1,58 @@
+name: E-Gold native firmware diagnostic
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-native-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-native-C166
+          run-id: 52191541399
+          github-token: ${{ github.token }}
+          path: native-build
+      - name: Runtime packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libglib2.0-dev libpixman-1-dev libpng-dev libslirp-dev libcapstone-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+          tar -xzf native-build/dist/Siemens-EGold-native-linux-x64.tar.gz -C native-build
+          ldd native-build/Siemens-EGold-native/qemu-system-c166
+      - name: Check actual C60 board mask ROM
+        run: |
+          mkdir -p reports
+          curl -fLsS --max-time 30 -o "$RUNNER_TEMP/pmb7850.bin" https://raw.githubusercontent.com/siemens-mobile-hacks/egold-dev/36b50f198be6b5c96657ab8e8f015e04610c241f/rom/brom/pmb7850.bin
+          PYTHONPATH=egold/qemu python - <<'PY'
+          import os,json,pathlib
+          from smoke import test_machine
+          root=pathlib.Path("native-build/Siemens-EGold-native").resolve()
+          rom=pathlib.Path(os.environ["RUNNER_TEMP"])/"pmb7850.bin"
+          r=test_machine(root/"qemu-system-c166","generic-board,board="+str(root/"siemens-c60.toml"),None,rom.read_bytes(),True)
+          pathlib.Path("reports/c60-native-maskrom.json").write_text(json.dumps(r,indent=2))
+          print(json.dumps(r,indent=2))
+          assert r.get("qmp_ok") and r.get("scu_id_is_6101") and r.get("brom_prefix_matches_reference")
+          PY
+          rm -f "$RUNNER_TEMP/pmb7850.bin"
+      - name: Execute bounded trace of real firmware images on test RAM map
+        shell: bash
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          qemu="$PWD/native-build/Siemens-EGold-native/qemu-system-c166"
+          curl -fLsS --max-time 45 -o "$tmp/c60.bin" 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/ff/C60%20fullflash.bin'
+          curl -fLsS --max-time 45 -o "$tmp/m55.bin" 'https://firmware.center/firmware/Siemens/M55%20%28Barracuda%29/Flash%20Files/v.91/ff/Joker_BCoreBug_noTP.bin'
+          python egold/native_boot/probe_qemu.py "$qemu" "$tmp/c60.bin" --model C60 --report reports/c60-native-trace.json
+          python egold/native_boot/probe_qemu.py "$qemu" "$tmp/m55.bin" --model M55 --report reports/m55-native-trace.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-native-diagnostic-reports
+          path: reports/
+          retention-days: 14
