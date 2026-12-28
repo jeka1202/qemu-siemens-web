@@ -50,22 +50,7 @@ jobs:
                   if pos<0:break
                   hits.append(hex(pos));pos+=1
               print('CALLS references',hex(target),hits)
-          # Search the matched vendor service code, not private EEPROM sectors.
-          for target in (0xe01c,0xe020,0xe024,0xe026,0xe028,0xe02c,0xe030,0xe034,0xe044,0xe046,0xe048):
-              needle=target.to_bytes(2,"little")
-              pos=0;hits=[]
-              while len(hits)<100:
-                  pos=vendor.find(needle,pos)
-                  if pos<0:break
-                  if pos%2==0 and pos>=2:
-                      for off in (2,4):
-                          at=pos-off
-                          ins=list(sim.disassemble(vendor[at:at+8],at,count=1,names=False))
-                          if ins and ins[0].text.split()[0] in ("MOV","MOVB","OR","AND","BFLDL","BFLDH") and ins[0].text.split(None,1)[-1].startswith("0"+f"{target:04X}"+"H,"):
-                              hits.append((hex(at),ins[0].text))
-                  pos+=2
-              print("TPU write refs",hex(target),hits)
-          for a,n in ((0x8206a0,45),(0x8207b0,55),(0x8e4410,45),(0x8e4f80,90),(0xb45320,70),(0xcee440,65)):
+          for a,n in ((0x8e4e10,80),(0x8e4e62,55),(0x8e4416,55),(0x8e453e,60),(0x8e4eba,75),(0x8e50f0,65),(0x8e4daa,35)):
               print("FOCUS",hex(a))
               # Only vendor program bytes or explicitly identified executing code.
               buf=vendor[a:a+n*4] if a<0x200000 else data[a:a+n*4]
