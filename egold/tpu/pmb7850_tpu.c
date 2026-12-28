@@ -17,6 +17,7 @@
 #include "hw/core/irq.h"
 #include "hw/ifx16/mod.h"
 #include "qemu/timer.h"
+#include "qemu/bitops.h"
 #include "qemu/log.h"
 
 #define TYPE_PMB7850_TPU "pmb7850-tpu"
