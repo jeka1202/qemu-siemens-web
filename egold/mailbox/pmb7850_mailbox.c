@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Experimental PMB7850 boot mailbox protocol, inferred from actual
  * C60 FW27 instructions and native QEMU trace 52213440542:
- * E806 command 4/8, EF3A select bit 0, F1B2 pulse, EF3E busy bit 0
+ * E806 startup commands 1/3/4/8/A/B, EF3A select bit 0, F1B2 pulse, EF3E busy bit 0
  * and E806 completion bit 15. This is NOT an OakDSP implementation.
- * Other commands are retained and logged, never falsely completed.
+ * Only these commands are acknowledged. Native 0.14 CC7 watchpoint
+ * confirms 1/3/A/B raise the very same 4744 completion error. Other
+ * commands are retained and logged, never falsely completed.
  * 20 us is an experimental reply latency below the firmware's
  * measured timer deadline, not a silicon measurement. */
 #include "qemu/osdep.h"
@@ -56,7 +58,8 @@ static void mbox_write(Ifx16Module *module,uint32_t offset,uint32_t value) {
     case MBOX_BUSY:s->busy=(value & ~1)|(s->busy & 1);break;
     case MBOX_PULSE:
         if(!(s->pulse&1) && (value&1) && (s->select&1)) {
-            if(s->command==4 || s->command==8) {
+            if(s->command==1 || s->command==3 || s->command==4 ||
+               s->command==8 || s->command==0xa || s->command==0xb) {
                 s->busy|=1;
                 s->ready_ns=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)+20000;
                 DEBUG_LOG(&s->parent_obj.dbg,"startup mailbox command %04x\n",s->command);
