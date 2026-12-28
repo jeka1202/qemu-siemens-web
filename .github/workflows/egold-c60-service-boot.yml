@@ -38,7 +38,7 @@ jobs:
           $xbz = Get-ChildItem unpacked -Recurse -Filter '*.xbz' | Select-Object -First 1
           npx --yes @sie-js/siemens-fw-tool@1.1.2 fw2bin "$($xbz.FullName)" vendor-fw27.bin
           if ($LASTEXITCODE -ne 0) { throw "Vendor conversion failed" }
-          python egold/diagnostics/c60_service_boot.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" c60-fw27.bin --service vendor-fw27.bin --report c60-service-boot.json
+          python egold/diagnostics/c60_service_boot.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" c60-fw27.bin --service vendor-fw27.bin --main-vector-trial --report c60-service-boot.json
           if ($LASTEXITCODE -ne 0) { throw "Service boot test failed" }
       - uses: actions/upload-artifact@v4
         if: always()
