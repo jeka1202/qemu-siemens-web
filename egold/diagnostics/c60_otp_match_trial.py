@@ -62,6 +62,27 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         tmp=bytearray([255]*256);tmp[0x10:0x17]=data[:7]
                         recovered=bytes(tmp)
                 else:
+                    stop_at(0xce84c6)
+                    result["decode_status"]=reg("R4")
+                    page=int(t("readw 0xfe02").split()[1],16)
+                    dest=page*0x4000+(reg("R0")&0x3fff)
+                    source=reg("R9")*0x4000+(reg("R8")&0x3fff)
+                    a=read_mem(t,dest,8)
+                    b=read_mem(t,source,8)
+                    result["eeprom_matches_supplied"]=a[:7]==otp[0x10:0x17]
+                    result["guest_flash_buffer_matches_supplied"]=b[:7]==otp[0x10:0x17]
+                    result["guest_flash_buffer_erased"]=b[:7]==b"\xff"*7
+                    result["guest_checksum_matches"]=a[7]==b[7]
+                    # Compare emulated bus readback privately, only in the paused isolated guest.
+                    def wb(addr,val):t(f"writeb 0x{addr:x} 0x{val:x}")
+                    def rw(addr):return int(t(f"readw 0x{addr:x}").split()[1],16)
+                    result["otp_property_loaded"]=q.call("qom-get",{"path":"/machine/peripheral/FLASH0","property":"otp1-data"})==otp.hex()
+                    for base in (0x800000,0x400000,0):
+                        wb(base+0xaaa,0xaa);wb(base+0x555,0x55);wb(base+0xaaa,0x88)
+                        raw=b"".join(rw(base+0x10+j).to_bytes(2,"little") for j in (0,2,4,6))
+                        wb(base+0xaaa,0xaa);wb(base+0x555,0x55);wb(base+0xaaa,0x90);wb(base,0)
+                        result[f"secsi_bus_{base:x}_matches"]=raw[:7]==otp[0x10:0x17]
+                        result[f"secsi_bus_{base:x}_erased"]=raw[:7]==b"\xff"*7
                     stop_at(0xce84ea)
                     result["validation_reached"]=True
                     result["comparison_status"]=reg("R4")
