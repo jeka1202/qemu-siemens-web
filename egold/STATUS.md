@@ -2,7 +2,7 @@
 
 Цель: загрузка оригинальной прошивки Siemens C60 до изображения на LCD 101×80, затем работа кнопок, fullflash/VKP и файловой системы в Siemens Universal Web. Windows x64 первая целевая платформа; Linux после аппаратной проверки. Основная ветка S-Gold не изменяется.
 
-**Статус на 2026-12-28 21:25 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.35 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
+**Статус на 2026-12-28 21:55 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.35 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
 
 ## Источники и воспроизводимость
 
@@ -79,3 +79,7 @@ The [initial 0.34 native build](https://github.com/jeka1202/qemu-siemens-web/act
 
 
 [Native control and candidate](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52387184482) both executed successfully. The synthetic alias regression passed. With the optional read-only alias enabled, all five actual FW10 SecSi reads now use SecSi backing rather than ordinary array; without it all five use the array. Both unchanged-image tests still reach E002 and the subsequent early watchdog. The archive contains one 16 MiB fullflash, a separate patched-bootcore image and two service/update executables, but no separately identified matching SecSi dump. The optional route fixes the observed hardware mapping discrepancy only; a valid matching complete test image is still needed to determine whether missing chip data is the remaining cause. No identifiers, data values, firmware checks, or watchdog changes were used. No working menu yet.
+
+
+### Independent physical C60 instruction goldens (no firmware)
+The upstream [egold-dev](https://github.com/siemens-mobile-hacks/egold-dev/tree/36b50f198be6b5c96657ab8e8f015e04610c241f) ISA corpus records reference results from an actual C60, captured twice. The first [native diagnostic](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52391464520) executed all 1176 selected word/byte arithmetic and logic register-register cases without mismatches; the overall job failed on a connection reset during cleanup. The expanded [native comparison](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52392322787) passed both jobs and all **2320/2320** selected cases, now including immediate, direct-memory, indirect and postincrement addressing. All 16 GPRs, five PSW condition flags and the external memory window are compared to hardware goldens with hash bc50ff27. These are CPU regression tests, not an original firmware boot. They have not identified the cause of B102. Further shifts, multiply/divide and compare-increment tests are underway. The user cannot provide additional matching image data; no reconstruction or bypass of firmware validation is attempted.
