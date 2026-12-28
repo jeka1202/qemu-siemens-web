@@ -36,7 +36,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
         if ssc_field2_divisor!=4:cmd+=["-global",f"pmb7850-cgu.ssc-field2-divisor={ssc_field2_divisor}"]
         debug=root/"guest-private.log"
         if trace_post_boot or trace_prevalidation or trace_tpu_handler:
-            cmd+=["-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=cfi-flash,d0950,s1d15g14,pmb7850-mailbox,io=pmb7850-ssc,time=on"]
+            cmd+=["-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=cfi-flash,d0950,s1d15g14,pmb7850-mailbox,io=pmb7850-ssc,pmb7850-port,time=on"]
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             with connect_tcp(qp,p) as qs,connect_tcp(tp,p) as ts,connect_tcp(gp,p) as gs:
@@ -364,7 +364,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 irq_totals=Counter();serial_irqs=deque(maxlen=32)
                 lcd_commands=[];ram_active=False;ram_tb_count=0;last_cmd=None;param_left=0;params=[]
                 ram_stats=[];ram_bytes=Counter();tb_values=Counter();decoded_aggregate=None
-                ssc_controls=Counter();ssc_lengths=Counter();ssc_con=0;ssc_baud=0;ram_times=[];ssc_clocks=[];ssc_ends=[]
+                ssc_controls=Counter();ssc_lengths=Counter();ssc_con=0;ssc_baud=0;ram_times=[];ssc_clocks=[];ssc_ends=[];pmic_gpio=[];last_pmic_gpio={}
                 def flush_ram():
                     ram_stats.append({'lcd_data_bytes':sum(ram_bytes.values()),'lcd_distinct_bytes':len(ram_bytes),'lcd_nonzero_bytes':sum(v for k,v in ram_bytes.items() if k), 'ssc_distinct_words':len(tb_values),'ssc_nonzero_words':sum(v for k,v in tb_values.items() if k),'ssc_elapsed_virtual_s':round(ram_times[-1]-ram_times[0],9) if len(ram_times)>1 else None})
                     ram_bytes.clear();tb_values.clear();ram_times.clear()
@@ -416,6 +416,15 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                             if "write mode: ram" in line:events["LCD RAM mode enters"]+=1
                             if "write mode: cmd" in line:events["LCD RAM mode exits"]+=1
                             if "reset: released" in line:events["LCD reset released"]+=1
+                        if "pmb7850-port" in line:
+                            m=re.search(r"WRITE\[\d+\].*\b(FFC8|0EC8|FFCA|0ECA):\s*(?:0x)?([0-9a-fA-F]{1,4})",line,re.I)
+                            if m:
+                                key="data" if m.group(1).upper() in ("FFC8","0EC8") else "direction"
+                                bit=bool(int(m.group(2),16)&2)
+                                if last_pmic_gpio.get(key)!=bit:
+                                    stamp=re.search(r"\[\s*([0-9]+\.[0-9]+)\]",line)
+                                    pmic_gpio.append({"reg":key,"bit1":bit,"virtual_s":float(stamp.group(1)) if stamp else None})
+                                    last_pmic_gpio[key]=bit
                         if "pmb7850-ssc" in line:
                             # Known control registers only; no serial data values leave this parser.
                             control=re.search(r"WRITE\[\d+\].*\b(FFB2|0000|F0B4|0002):\s*(?:0x)?([0-9a-fA-F]{1,4})",line,re.I)
@@ -444,6 +453,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 result["lcd_ram_aggregate"]=ram_stats
                 result["decoded_gram_aggregate"]=decoded_aggregate
                 result["ssc_actual_12bit_clocks"]=ssc_clocks[:32];result["ssc_actual_12bit_ends"]=ssc_ends[:32]
+                result["pmic_gpio_edges_from_io"]=pmic_gpio[:80]
                 result["ssc_control_counts"]=[[a,b,n] for (a,b),n in ssc_controls.most_common(24)]
                 result["ssc_ram_transfer_width_baud"]=[[a,b,n] for (a,b),n in ssc_lengths.most_common(12)]
                 result["lcd_control_commands"]=lcd_commands[:150]
