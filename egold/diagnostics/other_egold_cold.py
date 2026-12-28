@@ -84,7 +84,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     if marker:
                         row=tuple(marker.groups())
                         if not last_io or last_io[-1]!=row:last_io.append(row)
-                        if row[1].lower()=="fe8e" and row[2]=="W":fault_accesses.append({"status_write_pc":row[0],"preceding_hardware_access":list(last_io)})
+                        if row[1].lower()=="fe8e" and row[2]=="W":fault_accesses.append({"status_write_pc":row[0],"preceding_hardware_access":list(last_io),"preceding_exi_controls":list(exi_controls)})
                     trap=re.search(r"c166: trap ([0-9a-fA-F]+) at ([0-9a-fA-F]+)",line)
                     if trap:sites[tuple(trap.groups())]+=1
                     for label in ("power-off, watchdog edge is early","power-off, watchdog edge is late","LCD reset released"):
