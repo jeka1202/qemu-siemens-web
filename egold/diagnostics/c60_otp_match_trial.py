@@ -50,7 +50,12 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     assert rsp(gs,f"z0,{addr:x},2")=="OK"
                 watched=(0xe806,) if trace_dsp_writes else (0xff42,0xff62,0xffc8,0xfe42)
                 def snap():
-                    return {hex(a):t(f"readw 0x{a:x}") for a in watched}
+                    values={hex(a):t(f"readw 0x{a:x}") for a in watched}
+                    if trace_dsp_writes:
+                        v=int(values["0xe806"].split()[1],16)
+                        known={0,1,3,4,8,10,11,0x1203,0x4180,0x41c0,0x5e7a,0x5e01,0x2a23,0x5e00}
+                        values["0xe806"]=hex(v) if (v&0x7fff) in known else "other command"
+                    return values
                 def watch_until(target=None):
                     # Known public MMIO status only: never print GDB memory/register packet contents.
                     if target is not None:assert rsp(gs,f"Z0,{target:x},2")=="OK"
