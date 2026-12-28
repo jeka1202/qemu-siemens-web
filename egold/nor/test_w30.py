@@ -50,7 +50,7 @@ pins = {{
             tp = port()
         cmd = [str(binary.resolve()), "-M",
                "generic-board,board=" + str(config) + ",fullflash=nor-disk",
-               "-drive", "if=none,id=nor-disk,format=raw,readonly=on,file=" + str(flash),
+               "-blockdev", "driver=raw,node-name=nor-disk,read-only=on,file.driver=file,file.filename=" + str(flash),
                "-display", "none", "-monitor", "none", "-serial", "none", "-S",
                "-qmp", f"tcp:127.0.0.1:{qp},server=on,wait=off",
                "-qtest", f"tcp:127.0.0.1:{tp},server=on,wait=off"]
