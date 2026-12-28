@@ -2,7 +2,7 @@
 
 Цель: загрузка оригинальной прошивки Siemens C60 до изображения на LCD 101×80, затем работа кнопок, fullflash/VKP и файловой системы в Siemens Universal Web. Windows x64 первая целевая платформа; Linux после аппаратной проверки. Основная ветка S-Gold не изменяется.
 
-**Статус на 2026-12-28 16:15 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.34 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
+**Статус на 2026-12-28 21:15 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. Windows x64 0.35 проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
 
 ## Источники и воспроизводимость
 
@@ -72,3 +72,7 @@ Unmodified 16-MiB public MC60 FW13 and A65 FW15 cold-boot comparisons on the spe
 
 ### 0.34: CAPCOM timer boundary regression validated
 The [initial 0.34 native build](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52331183593) compiled; a long cumulative synthetic fixture reached a stopped-timer failure after its added samples. A separate fresh-machine [control/candidate comparison](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52333009351) reproduced an invalid below-reload value on 0.33. The corrected 0.34 candidate passed the short original hardware suite and three fresh tests of 24 variable-offset samples, both pending IRQs, stopped counter retention and reload latches. This validates the CAPCOM correction, not a menu. Original C60 remains B102; MC60 FW10 and FW13 with the experimental GPIO TWI and P8.14 board input reach E002 in [live status-only tests](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52329430236), with two actual SecSi entries and 15 write/5 read I2C address ACKs. The MC60 input configuration is a functional hypothesis, not confirmed physical wiring. No matching identity recovery for these alternative firmware images has been performed. No recognizable LCD result on MC60; C60 only nonuniform real firmware pixels. Further matching test-image investigation needs explicit permission and authorized test data. Stable S-Gold remains untouched.
+
+
+### 0.35: MC60 FW10 flash routing verified
+[Native Windows build and hardware tests](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52384279962) passed. The unchanged, hash-pinned MC60 FW10 guest reaches E002; all five observed SecSi-mode hardware reads at offsets 0x800004 and 0x800010–0x800016 reach the ordinary array in the current virtual address map. The result confirms the same functional routing discrepancy found earlier on C60; physical wiring and the complete cause of E002 remain unverified. A control/candidate comparison of the existing optional read-only hardware alias is underway, using the unchanged FW10 image and synthetic test patterns only. No flash/OTP contents or identifiers are reported. Neither a recognizable MC60 frame nor a working menu has been verified.
