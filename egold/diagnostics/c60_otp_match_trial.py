@@ -4,13 +4,14 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None):
+def stage(binary, board, flash, otp=None, secsi_alias=False):
     result={"validation_reached":False,"frames":[]}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
         root=pathlib.Path(d)
         cfg=root/"board.toml"
         props="vid = 0x0001, pid = 0x227e, pid2 = 0x2212, pid3 = 0x2200, c166-byte-writes = true"
+        if secsi_alias:props+=', c166-secsi-read-alias = true'
         if otp is not None:
             assert len(otp)==256
             props+=', otp1-data = "'+otp.hex()+'"'
@@ -73,16 +74,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     result["guest_flash_buffer_matches_supplied"]=b[:7]==otp[0x10:0x17]
                     result["guest_flash_buffer_erased"]=b[:7]==b"\xff"*7
                     result["guest_checksum_matches"]=a[7]==b[7]
-                    # Compare emulated bus readback privately, only in the paused isolated guest.
-                    def wb(addr,val):t(f"writeb 0x{addr:x} 0x{val:x}")
-                    def rw(addr):return int(t(f"readw 0x{addr:x}").split()[1],16)
                     result["otp_property_loaded"]=q.call("qom-get",{"path":"/machine/peripheral/FLASH0","property":"otp1-data"})==otp.hex()
-                    for base in (0x800000,0x400000,0):
-                        wb(base+0xaaa,0xaa);wb(base+0x555,0x55);wb(base+0xaaa,0x88)
-                        raw=b"".join(rw(base+0x10+j).to_bytes(2,"little") for j in (0,2,4,6))
-                        wb(base+0xaaa,0xaa);wb(base+0x555,0x55);wb(base+0xaaa,0x90);wb(base,0)
-                        result[f"secsi_bus_{base:x}_matches"]=raw[:7]==otp[0x10:0x17]
-                        result[f"secsi_bus_{base:x}_erased"]=raw[:7]==b"\xff"*7
+                    # Compare the genuine firmware buffers; don't perturb bus command state.
                     stop_at(0xce84ea)
                     result["validation_reached"]=True
                     result["comparison_status"]=reg("R4")
@@ -119,6 +112,7 @@ def main():
     for name in ("qemu","board","fullflash"):p.add_argument(name,type=pathlib.Path)
     p.add_argument("--service",type=pathlib.Path,required=True)
     p.add_argument("--report",type=pathlib.Path,required=True)
+    p.add_argument("--secsi-alias",action="store_true")
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -128,13 +122,13 @@ def main():
     candidate[0x70000:0x80000]=vendor[0x70000:0x80000]
     assert candidate[0x7fffc:0x80000]==b"\xff"*4
     candidate[0x7fffc:0x80000]=bytes.fromhex("fa07f0ff")
-    report={"model":"C60 FW27","offline_only":True,"diagnostic_reconstructed_vector":True}
+    report={"model":"C60 FW27","offline_only":True,"diagnostic_reconstructed_vector":True,"experimental_secsi_alias":a.secsi_alias}
     with tempfile.TemporaryDirectory() as d:
         flash=pathlib.Path(d)/"candidate.bin";flash.write_bytes(candidate)
-        result,otp=stage(a.qemu,a.board,flash)
+        result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias)
         report["original"]=result
         if otp is not None:
-            report["matched"],_=stage(a.qemu,a.board,flash,otp)
+            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias)
         del otp
     s=json.dumps(report,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
