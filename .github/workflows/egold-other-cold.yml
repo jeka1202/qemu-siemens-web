@@ -1,4 +1,4 @@
-name: E-Gold unchanged MC60 and A65 comparison
+name: E-Gold unchanged A65 extended cold boot comparison
 on:
   push:
     branches: [egold-experimental]
@@ -26,21 +26,15 @@ jobs:
           $ErrorActionPreference = "Stop"
           Expand-Archive Siemens-EGold-0.25-mmio-diag-win-x64.zip dist
           $root = "dist/Siemens-EGold-0.25-mmio-diag-win-x64"
-          curl.exe -fLsS --retry 2 --max-time 120 -o mc60.bin 'https://firmware.center/firmware/Siemens/MC60%20%28Maguro%29/Flash%20Files/v.13/ff/Joker_Normal_TP.bin'
-          if ($LASTEXITCODE -eq 0) {
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" mc60.bin --model "MC60 FW13" --report mc60-cold-status.json
-            Remove-Item mc60.bin
-          }
           curl.exe -fLsS --retry 2 --max-time 120 -o a65.bin 'https://firmware.center/firmware/Siemens/A65%20%28Puma%29/Flash%20Files/v.15/ff/A65lg91Sw15_00-100_FF-%D0%B0%D0%BC%D0%B4.bin'
           if ($LASTEXITCODE -eq 0) {
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" a65.bin --model "A65 FW15" --report a65-cold-status.json
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" a65.bin --model "A65 FW15" --chip intel --extended --report a65-cold-status.json
             Remove-Item a65.bin
           }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EGold-other-cold-status-only
+          name: EGold-a65-extended-status-only
           path: |
-            mc60-cold-status.json
             a65-cold-status.json
           retention-days: 14
