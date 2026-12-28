@@ -1,4 +1,4 @@
-name: E-Gold MC60 FW10 pre-error SCU control snapshots
+name: E-Gold 0.31 repeat CAPCOM and isolated MC60 input levels
 on:
   push:
     branches: [egold-experimental]
@@ -15,8 +15,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.30-scu-exi-win-x64
-          run-id: 52317187746
+          name: Siemens-EGold-0.31-p6-pulls-win-x64
+          run-id: 52320639679
           github-token: ${{ github.token }}
       - uses: actions/setup-python@v5
         with:
@@ -24,23 +24,29 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          Expand-Archive Siemens-EGold-0.30-scu-exi-win-x64.zip dist
-          $root = "dist/Siemens-EGold-0.30-scu-exi-win-x64"
+          Expand-Archive Siemens-EGold-0.31-p6-pulls-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.31-p6-pulls-win-x64"
           curl.exe -fLsS --retry 2 --max-time 120 -o mc60-v10.rar 'https://firmware.center/firmware/Siemens/MC60%20%28Maguro%29/Flash%20Files/v.10.rar'
           if ($LASTEXITCODE -ne 0) { throw "Could not fetch archive" }
           & "C:\Program Files\7-Zip\7z.exe" e -y -oextracted mc60-v10.rar '-ir!MC60lg91Sw10_00-100_FF.bin' | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "Could not extract selected fullflash" }
           $img = "extracted/MC60lg91Sw10_00-100_FF.bin"
           if (!(Test-Path $img) -or (Get-Item $img).Length -ne 16777216) { throw "Unexpected raw image size" }
-          foreach ($ram in @(2)) {
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip amd --psram-mib $ram --extended --report "mc60-fw10-ram$ram-status.json"
+          foreach ($repeat in @(1,2,3)) {
+            python "$root/egold/capcom/test_capcom.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report "capcom-repeat-$repeat.json"
+            Write-Host "CAPCOM repeat $repeat exit $LASTEXITCODE"
+          }
+          foreach ($mask in @(0,1,2,3)) {
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip amd --p6-pulls $mask --no-io-trace --report "mc60-fw10-mask$mask-status.json"
             if ($LASTEXITCODE -ne 0) { throw "Diagnostic failure" }
           }
-          python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip amd --psram-mib 2 --no-io-trace --report "mc60-fw10-ramquiet-status.json"
+          python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip amd --p6-pulls 3 --extended --report "mc60-fw10-masktrace-status.json"
           Remove-Item mc60-v10.rar,extracted -Recurse -Force
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: EGold-mc60-fw10-scu-control-status
-          path: mc60-fw10-ram*-status.json
+          path: |
+            mc60-fw10-mask*-status.json
+            capcom-repeat-*.json
           retention-days: 14
