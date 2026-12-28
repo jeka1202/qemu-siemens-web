@@ -100,11 +100,42 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
             if debug.exists():
                 from collections import Counter,deque
                 counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64)
+                # Hypothetical P6.12 clock / P6.13 data. Decode only standard
+                # I2C device addresses and ACK flags; never emit data payloads.
+                latch=direction=0;pull=(p6_pulls&3)<<12;prev_bits=(pull>>12)&3
+                active=False;bits=[];byte_count=0;address=None;transactions=[];ack_counts=Counter()
+                def finish_bus():
+                    if byte_count:
+                        transactions.append({"device_address":address,"byte_count":byte_count,
+                                             "acks":dict(ack_counts)})
+                    ack_counts.clear()
                 for line in debug.open("r",encoding="utf-8",errors="replace"):
                     control=re.search(r"egold-exi-control pc=([0-9a-fA-F]+) reg=(ffcc|ffce|ffd6|f134|f136|f1c0|f1da|ff94) rw=([RW]) flags=([0-9a-fA-F]{4})",line)
                     if control:
                         row=tuple(control.groups())
                         if not exi_controls or exi_controls[-1]!=row:exi_controls.append(row)
+                        if row[2]=="W" and row[1] in ("ffcc","ffce"):
+                            value=int(row[3],16)
+                            if row[1]=="ffcc":latch=value
+                            else:direction=value
+                            now_bits=((latch&direction)|(pull&~direction))>>12&3
+                            old_clock,old_data=bool(prev_bits&1),bool(prev_bits&2)
+                            clock,data=bool(now_bits&1),bool(now_bits&2)
+                            if old_clock and clock and old_data and not data:
+                                if active:finish_bus()
+                                active=True;bits=[];byte_count=0;address=None
+                            elif old_clock and clock and not old_data and data:
+                                if active:finish_bus()
+                                active=False;bits=[];byte_count=0;address=None
+                            elif active and not old_clock and clock:
+                                bits.append(int(data))
+                                if len(bits)==9:
+                                    if byte_count==0:
+                                        addr_byte=sum(bit<<(7-i) for i,bit in enumerate(bits[:8]))
+                                        address={"address7":addr_byte>>1,"read":bool(addr_byte&1)}
+                                    ack_counts["nack" if bits[8] else "ack"]+=1
+                                    byte_count+=1;bits=[]
+                            prev_bits=now_bits
                     marker=re.search(r"egold-io-address pc=([0-9a-fA-F]+) addr=([0-9a-fA-F]+) rw=([RW])",line)
                     if marker:
                         row=tuple(marker.groups())
@@ -122,6 +153,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 report["last_hardware_io"]=list(last_io)
                 report["status_write_io"] = fault_accesses[-3:]
                 report["external_irq_controls"]=list(exi_controls)
+                if active:finish_bus()
+                report["hypothetical_p6_i2c_transactions"]=transactions[:32]
     return report
 if __name__=="__main__":
     a=argparse.ArgumentParser();a.add_argument("qemu",type=pathlib.Path);a.add_argument("board",type=pathlib.Path);a.add_argument("image",type=pathlib.Path)
