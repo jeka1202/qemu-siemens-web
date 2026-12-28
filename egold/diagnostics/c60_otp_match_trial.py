@@ -37,7 +37,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
         if trace_b102_flow:cmd+=["-dfilter","0xb52000..0xb53400"]
         debug=root/"guest-private.log"
         if trace_post_boot or trace_prevalidation or trace_tpu_handler:
-            cmd+=["-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=cfi-flash,d0950,s1d15g14,pmb7850-mailbox,io=pmb7850-ssc,pmb7850-port"+(",c166-unknown" if trace_b102_flow else "")+",time=on"]
+            cmd+=["-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=cfi-flash,d0950,s1d15g14,pmb7850-mailbox,io=pmb7850-ssc,pmb7850-port"+(",c166-unknown,ifx16-module" if trace_b102_flow else "")+",time=on"]
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             with connect_tcp(qp,p) as qs,connect_tcp(tp,p) as ts,connect_tcp(gp,p) as gs:
@@ -426,7 +426,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 # Intentionally retain only tightly matched status/address fields.
                 from collections import Counter,deque
                 events=Counter();traps=Counter();interrupts=Counter();mailbox=Counter();last=deque(maxlen=40)
-                irq_totals=Counter();serial_irqs=deque(maxlen=32);b102_pcs=deque(maxlen=90);unknown_mmio=deque(maxlen=40)
+                irq_totals=Counter();serial_irqs=deque(maxlen=32);b102_pcs=deque(maxlen=90);unknown_mmio=deque(maxlen=40);b102_mmio=Counter();last_cpu_mmio=deque(maxlen=70)
                 lcd_commands=[];ram_active=False;ram_tb_count=0;last_cmd=None;param_left=0;params=[]
                 ram_stats=[];ram_bytes=Counter();tb_values=Counter();decoded_aggregate=None
                 ssc_controls=Counter();ssc_lengths=Counter();ssc_con=0;ssc_baud=0;ram_times=[];ssc_clocks=[];ssc_ends=[];pmic_gpio=[];last_pmic_gpio={}
@@ -436,6 +436,13 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 with debug.open("r",encoding="utf-8",errors="replace") as stream:
                     for line in stream:
                         if trace_b102_flow:
+                            io=re.search(r"egold-io-address pc=([0-9a-fA-F]+) addr=([0-9a-fA-F]+) rw=([RW])",line)
+                            if io:
+                                site=int(io.group(1),16);addr=int(io.group(2),16);kind=io.group(3)
+                                key=(hex(site),hex(addr),kind)
+                                if 0xe000<=addr<=0xffff:
+                                    if not last_cpu_mmio or last_cpu_mmio[-1]!=key:last_cpu_mmio.append(key)
+                                    if 0xb52000<=site<=0xb53400:b102_mmio[key]+=1
                             m=re.search(r"Trace \d+:.*\[[0-9a-fA-F]+/([0-9a-fA-F]+)/",line)
                             if m:
                                 address=int(m.group(1),16)
@@ -540,6 +547,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 if trace_b102_flow:
                     result["b102_executed_pc_sequence"]=list(b102_pcs)
                     result["last_unknown_mmio_addresses"]=list(unknown_mmio)
+                    result["b102_cpu_mmio_counts"]=[[list(k),v] for k,v in b102_mmio.most_common(30)]
+                    result["last_cpu_mmio_addresses"]=list(last_cpu_mmio)
                 result["last_safe_events"]=list(last)
     return result,recovered
 
