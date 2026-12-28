@@ -1,4 +1,4 @@
-name: E-Gold original MC60 FW10 cold boot comparison
+name: E-Gold MC60 FW10 hardware access at startup error
 on:
   push:
     branches: [egold-experimental]
@@ -32,7 +32,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not extract selected fullflash" }
           $img = "extracted/MC60lg91Sw10_00-100_FF.bin"
           if (!(Test-Path $img) -or (Get-Item $img).Length -ne 16777216) { throw "Unexpected raw image size" }
-          foreach ($ram in @(2,1)) {
+          foreach ($ram in @(2)) {
             python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip both --psram-mib $ram --report "mc60-fw10-ram$ram-status.json"
             if ($LASTEXITCODE -ne 0) { throw "Diagnostic failure" }
           }
@@ -40,6 +40,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EGold-mc60-fw10-status-only
+          name: EGold-mc60-fw10-hardware-status
           path: mc60-fw10-ram*-status.json
           retention-days: 14
