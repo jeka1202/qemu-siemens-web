@@ -138,7 +138,7 @@ pins = {
                     # Watch actual writes to WDOG/port P4, not firmware changes.
                     report["watchpoint"]=rsp(gs,"Z2,ffc8,2")
                     if report["watchpoint"]!="OK": raise RuntimeError("C166 write watchpoint not supported")
-                    for index in range(20):
+                    for index in range(50):
                         stop=rsp(gs,"c")
                         at=pc()
                         reg=q.hmp("info registers")
@@ -152,6 +152,10 @@ pins = {
                             lines=debug.read_text(errors="replace").splitlines()
                             report["samples"][-1]["recent_pmic"]=[x for x in lines if "[PMIC]" in x][-8:]
                         if not stop.startswith("T"):break
+                        assert rsp(gs,"z2,ffc8,2")=="OK"
+                        rsp(gs,"s")
+                        report["samples"][-1]["p4_after"]=t("readw 0xffc8")
+                        assert rsp(gs,"Z2,ffc8,2")=="OK"
                     rsp(gs,"z2,ffc8,2")
                     q.call("quit")
             except Exception as e:
