@@ -65,9 +65,15 @@ def run(binary,board,kind,second_level):
                     for i in range(3):ww(ic(i),control(5,i,True))
                 elif kind=="nesting":
                     ww(ic(0),control(5,0,True));ww(ic(1),control(second_level,3,False))
+                elif kind in ("single_before","single_after","cancel"):
+                    ww(ic(0),control(5,0,kind=="single_before"))
                 else:raise ValueError(kind)
                 out["pending_before"]=[rw(ic(i)) for i in range(3)]
                 main=mov_imm(4,0)+bitop(0xff10,11,True)+add_imm(4,1)*32+bitop(0xff10,11,False)+N*3
+                if kind in ("single_after","cancel"):
+                    main=mov_imm(4,0)+bitop(0xff10,11,True)+N*8+bitop(ic(0),7,True)
+                    if kind=="cancel":main+=bitop(0xff10,11,False)+add_imm(4,1)*32+N*3
+                    else:main+=add_imm(4,1)*32+bitop(0xff10,11,False)+N*3
                 start=0xf300;end=start+2*len(main)
                 program(start,main+N)
                 reg(0x10,start,4)
@@ -83,10 +89,16 @@ def run(binary,board,kind,second_level):
                 check("main R4 finished",get(4),32)
                 check("system stack restored",out["sp"],0xfd60)
                 check("core level restored",out["psw"]>>12,0)
-                check("pending requests acknowledged", [x&0x80 for x in out["pending_after"]],[0,0,0])
+                check("pending request status", [x&0x80 for x in out["pending_after"]],[0x80,0,0] if kind=="cancel" else [0,0,0])
                 if kind=="latency":
                     check("physical entry counts high group first",out["entry_counts"],[8,6,4])
                     check("physical IRQ entry keeps IEN and raises priority",[(x&0xf800) for x in out["handler_psw"]],[0x5800]*3)
+                elif kind=="single_before":
+                    check("single pending before IEN (derived four-instruction expectation)",out["entry_counts"][0],4)
+                elif kind=="single_after":
+                    check("late single request actually handled",out["entry_counts"][0]!=0xbeef,True)
+                elif kind=="cancel":
+                    check("physical immediate BCLR IEN cancels delivery",out["entry_counts"][0],0xbeef)
                 else:
                     check("higher priority interrupts handler; equal or lower waits",out["entry_counts"][1],1 if second_level>5 else 2)
                     check("nested stack depth",out["handler_sp"][1]<out["handler_sp"][0],second_level>5)
@@ -106,6 +118,6 @@ def run(binary,board,kind,second_level):
 
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path);p.add_argument("--report",required=True,type=pathlib.Path);a=p.parse_args()
-    result=[run(a.qemu,a.board,"latency",0)]+[run(a.qemu,a.board,"nesting",x) for x in (6,5,4)]
+    result=[run(a.qemu,a.board,k,0) for k in ("single_before","single_after","cancel","latency")]+[run(a.qemu,a.board,"nesting",x) for x in (6,5,4)]
     s=json.dumps(result,indent=2);a.report.write_text(s+"\n",encoding="utf-8");print(s)
     assert all(x["pass"] for x in result),"Interrupt controller physical expectations failed"
