@@ -1,0 +1,59 @@
+name: E-Gold physical C60 golden shifts multiply divide and compare
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-isa-arith.yml', 'egold/diagnostics/test_isa_golden_arith.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  corpus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/egold-dev
+          ref: 36b50f198be6b5c96657ab8e8f015e04610c241f
+          persist-credentials: false
+      - shell: bash
+        run: |
+          mkdir fixture
+          perl unit/isa/gen_corpus.pl arith fixture/arith-corpus.inc
+          cp unit/isa/golden/arith.inc fixture/arith-golden.inc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: physical-c60-arith-corpus
+          path: fixture/*.inc
+          retention-days: 7
+  compare:
+    needs: corpus
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.35-flash-routing-win-x64
+          run-id: 52384279962
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: physical-c60-arith-corpus
+          path: fixture
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          Expand-Archive Siemens-EGold-0.35-flash-routing-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.35-flash-routing-win-x64"
+          python egold/diagnostics/test_isa_golden_arith.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" fixture/arith-corpus.inc fixture/arith-golden.inc --report golden-arith-status.json
+          if ($LASTEXITCODE -ne 0) { throw "Golden comparison failed" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-golden-arith-status
+          path: golden-arith-status.json
+          retention-days: 14
