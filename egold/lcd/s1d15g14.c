@@ -16,6 +16,7 @@ struct S1D15G14State {
     LCDState parent;
     uint8_t format, madctl, palette[20];
     bool sleeping, display;
+    uint64_t ram_bytes, ram_nonzero, pixels_written, pixels_nonzero;
 };
 static uint32_t rgb444(uint16_t v) {
     return (((v>>8)&15)*17<<16)|(((v>>4)&15)*17<<8)|((v&15)*17);
@@ -27,9 +28,12 @@ static void eps_dirty(LCDState *lcd,int x,int y) {
     lcd->dirty.y1=MIN(lcd->dirty.y1,y);lcd->dirty.y2=MAX(lcd->dirty.y2,y);
 }
 static void eps_pixel(LCDState *lcd,uint32_t pixel) {
+    S1D15G14State *s=S1D15G14(lcd);
     int x=lcd->buffer_x,y=lcd->buffer_y;
     if(x>=0&&x<lcd->gram_width&&y>=0&&y<lcd->gram_height) {
         lcd->gram[y*lcd->gram_width+x]=pixel;eps_dirty(lcd,x,y);
+        s->pixels_written++;
+        s->pixels_nonzero+=pixel!=0;
     }
     if(lcd->am==LCD_AM_VERTICAL) {
         if(++y>lcd->window.y2) {
@@ -47,6 +51,8 @@ static void eps_write_bytes(LCDState *lcd,uint32_t tail,uint32_t head) {
     uint32_t packed=lcd->tmp_pixel,bits=lcd->tmp_index;
     while(tail!=head) {
         uint8_t b=lcd->ram_queue[tail++%(64*1024)];
+        s->ram_bytes++;
+        s->ram_nonzero+=b!=0;
         if(s->format==2) {
             unsigned r=s->palette[b>>5]&15,g=s->palette[8+((b>>2)&7)]&15,bl=s->palette[16+(b&3)]&15;
             eps_pixel(lcd,rgb444((r<<8)|(g<<4)|bl));
@@ -59,6 +65,9 @@ static void eps_write_bytes(LCDState *lcd,uint32_t tail,uint32_t head) {
         }
     }
     lcd->tmp_pixel=packed;lcd->tmp_index=bits;
+    /* Counts only, never raw framebuffer bytes or individual pixels. */
+    qemu_log_mask(LOG_GUEST_ERROR, "egold-lcd-aggregate bytes=%" PRIu64 " nonzero_bytes=%" PRIu64 " pixels=%" PRIu64 " nonzero_pixels=%" PRIu64 "\n",
+                  s->ram_bytes,s->ram_nonzero,s->pixels_written,s->pixels_nonzero);
 }
 static void eps_update(LCDState *lcd) {
     S1D15G14State *s=S1D15G14(lcd);
@@ -70,6 +79,7 @@ static void eps_update(LCDState *lcd) {
 static void eps_reset(LCDState *lcd) {
     S1D15G14State *s=S1D15G14(lcd);
     s->format=3;s->madctl=0;s->sleeping=true;s->display=false;
+    s->ram_bytes=s->ram_nonzero=s->pixels_written=s->pixels_nonzero=0;
     memset(s->palette,0,sizeof(s->palette));
     lcd_set_pixel_format(lcd,LCD_PIXEL_FORMAT_RGB888); /* serial RAM read unsupported; writes use custom decoder */
     eps_update(lcd);
