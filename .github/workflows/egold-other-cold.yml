@@ -1,4 +1,4 @@
-name: E-Gold MC60 FW10 extended SCU and GPIO control trace
+name: E-Gold MC60 FW10 pre-error SCU control snapshots
 on:
   push:
     branches: [egold-experimental]
@@ -36,6 +36,7 @@ jobs:
             python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip amd --psram-mib $ram --extended --report "mc60-fw10-ram$ram-status.json"
             if ($LASTEXITCODE -ne 0) { throw "Diagnostic failure" }
           }
+          python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" "$img" --model "MC60 FW10" --chip amd --psram-mib 2 --no-io-trace --report "mc60-fw10-ramquiet-status.json"
           Remove-Item mc60-v10.rar,extracted -Recurse -Force
       - uses: actions/upload-artifact@v4
         if: always()
