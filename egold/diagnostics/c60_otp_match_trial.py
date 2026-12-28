@@ -464,9 +464,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     ram_bytes.clear();tb_values.clear();ram_times.clear()
                 with debug.open("r",encoding="utf-8",errors="replace") as stream:
                     for line in stream:
-                        region=re.search(r"egold-data-region pc=([0-9a-fA-F]{6}) region=(onchip-io-iram|low-64k|low-1m|1m-2m|2m-3m|3m-8m|8m-16m) rw=([RW])",line)
+                        region=re.search(r"egold-data-region pc=([0-9a-fA-F]{6}) region=(onchip-io-iram|low-64k|low-1m|1m-2m|2m-3m|3m-8m|8m-16m) rw=([RW])(?: backing=(psram|nor|onchip-ram|ebu-open-bus|unassigned|other-ram|other-mmio))?",line)
                         if region:
-                            row=(region.group(1),region.group(2),region.group(3));data_regions[row]+=1
+                            row=(region.group(1),region.group(2),region.group(3),region.group(4) or "not-resolved");data_regions[row]+=1
                             if not recent_data_regions or recent_data_regions[-1]!=row:recent_data_regions.append(row)
                         if trace_b102_flow:
                             io=re.search(r"egold-io-address pc=([0-9a-fA-F]+) addr=([0-9a-fA-F]+) rw=([RW])",line)
