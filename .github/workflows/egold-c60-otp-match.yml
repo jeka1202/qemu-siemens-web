@@ -1,8 +1,5 @@
 name: C60 FW27 isolated OTP compatibility test
 on:
-  push:
-    branches: [egold-experimental]
-    paths: ['.github/workflows/egold-c60-otp-match.yml','egold/diagnostics/c60_otp_match_trial.py']
   workflow_dispatch:
 permissions:
   contents: read
