@@ -4,7 +4,7 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None, secsi_alias=False):
+def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False):
     result={"validation_reached":False,"frames":[]}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
@@ -30,6 +30,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
              "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
              "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off","-gdb",f"tcp:127.0.0.1:{gp}",
              "-qtest-log","NUL"]
+        debug=root/"guest-private.log"
+        if trace_post_boot and otp is not None:
+            cmd+=["-d","int,guest_errors,unimp","-D",str(debug),"-debug-channels","log=cfi-flash,d0950,s1d15g14,pmb7850-mailbox,time=on"]
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             with connect_tcp(qp,p) as qs,connect_tcp(tp,p) as ts,connect_tcp(gp,p) as gs:
@@ -84,15 +87,36 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     q.call("qom-set",{"path":path,"property":"power-key","value":False})
                     rsp(gs,"D")
                     q.call("cont")
-                    for delay in (.05,.1,.1,.1,.2,.3,.5,1,2,4,8):
-                        time.sleep(delay);q.call("stop")
+                    source_image=flash.read_bytes() if trace_post_boot else b""
+                    code_checked=set()
+                    elapsed=0.0
+                    for delay in (.02,.03,.05,.05,.05,.05,.1,.1,.1,.15,.2,.3,.4,.5,.5,.5,1,2,4,8):
+                        time.sleep(delay);elapsed+=delay;q.call("stop")
                         frame=root/"frame.ppm"
                         try:
                             q.call("screendump",{"filename":str(frame),"format":"ppm"})
                             hdr=frame.read_bytes().split(b"\n",3)
                             w,h=map(int,hdr[1].split())
                             colors=len(set(hdr[3][i:i+3] for i in range(0,len(hdr[3]),3)))
-                            result["frames"].append({"size":[w,h],"colors":colors,"pc":hex(reg("PC")),"cc7":t("readw 0xfe8e")})
+                            at=reg("PC")
+                            row={"delay_s":round(elapsed,3),"size":[w,h],"colors":colors,"pc":hex(at),"cc7":t("readw 0xfe8e")}
+                            if trace_post_boot:
+                                row["hardware_status"]={hex(a):t(f"readw 0x{a:x}") for a in (0xffae,0xffac,0xff12,0xff0c,0xff14,0xffc8,0xfe50,0xfe52,0xff50,0xff9c,0xe806,0xef3e)}
+                                if at not in code_checked:
+                                    code_checked.add(at)
+                                    # Return only offsets of matching executed code in the known input, never bytes.
+                                    try:
+                                        code=read_mem(t,0x1000000+at,32)
+                                        if len(set(code))>=10:
+                                            hits=[];start=0
+                                            while len(hits)<4:
+                                                match=source_image.find(code,start)
+                                                if match<0:break
+                                                hits.append(hex(match));start=match+1
+                                            row["code_origin_candidates"]=hits
+                                        else:row["code_origin_low_entropy"]=True
+                                    except Exception:row["code_origin_unavailable"]=True
+                            result["frames"].append(row)
                         except Exception:result["frames"].append({"capture_failed":True})
                         finally:frame.unlink(missing_ok=True)
                         if q.call("query-status").get("status")=="shutdown":break
@@ -105,6 +129,37 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                 p.terminate()
                 try:p.wait(3)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
+            if debug.exists():
+                # Intentionally retain only tightly matched status/address fields.
+                from collections import Counter,deque
+                events=Counter();traps=Counter();interrupts=Counter();last=deque(maxlen=30)
+                with debug.open("r",encoding="utf-8",errors="replace") as stream:
+                    for line in stream:
+                        m=re.search(r"c166: (trap|interrupt) ([0-9a-f]+) at ([0-9a-f]+)",line,re.I)
+                        if m:
+                            key=(m.group(2),m.group(3))
+                            (traps if m.group(1)=="trap" else interrupts)[key]+=1
+                            if m.group(1)=="trap":last.append(["trap",*key])
+                        if "[PMIC]" in line:
+                            for label in ("power-off, watchdog edge is early","power-off, watchdog timeout","power-off","watchdog edge"):
+                                if label in line:
+                                    events["PMIC "+label]+=1
+                                    stamp=re.search(r"\[\s*([0-9]+\.[0-9]+)\]",line)
+                                    last.append(["PMIC",label,stamp.group(1) if stamp else None]);break
+                        if "[FLASH0]" in line:
+                            for label in ("SecSi sector mode","read array mode","autoselect mode","program","erase","write buffer"):
+                                if label in line:events["FLASH "+label]+=1;break
+                        if "[LCD0]" in line:
+                            m=re.search(r"\b(?:cmd|command)\s*[:=]?\s*(?:0x)?([0-9a-fA-F]{2})\b",line)
+                            if m:events["LCD command "+m.group(1).upper()]+=1
+                            if "reset: released" in line:events["LCD reset released"]+=1
+                        if "mailbox" in line:
+                            for label in ("completion","unimplemented","startup mailbox"):
+                                if label in line:events["MAILBOX "+label]+=1;break
+                result["event_counts"]=dict(events)
+                result["trap_sites"]=[[k[0],k[1],v] for k,v in traps.most_common(30)]
+                result["interrupt_sites"]=[[k[0],k[1],v] for k,v in interrupts.most_common(30)]
+                result["last_safe_events"]=list(last)
     return result,recovered
 
 def main():
@@ -113,6 +168,7 @@ def main():
     p.add_argument("--service",type=pathlib.Path,required=True)
     p.add_argument("--report",type=pathlib.Path,required=True)
     p.add_argument("--secsi-alias",action="store_true")
+    p.add_argument("--trace-post-boot",action="store_true")
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -128,7 +184,7 @@ def main():
         result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias)
         report["original"]=result
         if otp is not None:
-            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias)
+            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot)
         del otp
     s=json.dumps(report,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
