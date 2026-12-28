@@ -4,7 +4,7 @@ import argparse, json, pathlib, re, subprocess, sys, tempfile, time
 from c60_identity_boot import (sha, EXPECTED, SERVICE, OFFSET, QMP, qtest,
                                port, connect_tcp, rsp, read_mem, keypad_path)
 
-def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False):
+def stage(binary, board, flash, otp=None, secsi_alias=False, trace_post_boot=False, trace_timer_writes=False, trace_dsp_writes=False, trace_radio_branch=False):
     result={"validation_reached":False,"frames":[]}
     recovered=None
     with tempfile.TemporaryDirectory() as d:
@@ -80,6 +80,38 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                             if target is not None:rsp(gs,f"z0,{target:x},2")
                         except Exception:pass
                     return False
+                radio_sites=(0x811690,0x81169c,0x8116ac,0x8116c4,0x8113a0,0x8113b8,0x8113bc,0x8111d0)
+                def branch_until(target=None):
+                    sites=set(radio_sites)
+                    if target is not None:sites.add(target)
+                    for a in sites:assert rsp(gs,f"Z0,{a:x},2")=="OK"
+                    rows=result.setdefault("radio_branch_status",[])
+                    try:
+                        for _ in range(120):
+                            stop=rsp(gs,"c")
+                            at=pc()
+                            if target is not None and at==target:return True
+                            if not stop.startswith("T") or at not in sites:break
+                            row={"pc":hex(at)}
+                            if at==0x811690:row["classification_status"]=reg("R4")
+                            if at==0x81169c:row["classification_status"]=reg("R8")
+                            if at==0x8113a0:row["disable_mode"]=reg("R12")
+                            if at==0x8113b8:row["disable_mode"]=reg("R8")
+                            if at==0x8113a0:
+                                # A near CALL return IP in the known executable segment, no stack dump.
+                                sp=reg("SP")
+                                ip=int.from_bytes(read_mem(t,sp,2),"little")
+                                row["near_return_pc"]=hex((at&0xff0000)|ip)
+                            rows.append(row)
+                            for a in sites:assert rsp(gs,f"z0,{a:x},2")=="OK"
+                            rsp(gs,"s")
+                            for a in sites:assert rsp(gs,f"Z0,{a:x},2")=="OK"
+                    except Exception as e:result["branch_error_type"]=type(e).__name__
+                    finally:
+                        try:
+                            for a in sites:rsp(gs,f"z0,{a:x},2")
+                        except Exception:pass
+                    return False
                 if otp is None:
                     stop_at(0xce84c6)
                     result["validation_reached"]=True
@@ -98,7 +130,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                         tmp=bytearray([255]*256);tmp[0x10:0x17]=data[:7]
                         recovered=bytes(tmp)
                 else:
-                    if trace_timer_writes or trace_dsp_writes:
+                    if trace_radio_branch:
+                        assert branch_until(0xce84c6)
+                    elif trace_timer_writes or trace_dsp_writes:
                         assert watch_until(0xce84c6)
                     else:stop_at(0xce84c6)
                     result["decode_status"]=reg("R4")
@@ -119,6 +153,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..22]" = "A[1..23]", "DQ[0
                     stop_at(0xac4840)
                     result["caller_status"]=reg("R4")
                     q.call("qom-set",{"path":path,"property":"power-key","value":False})
+                    if trace_radio_branch:
+                        branch_until()
+                        q.call("quit")
+                        return result,recovered
                     if trace_timer_writes or trace_dsp_writes:
                         watch_until()
                         q.call("quit")
@@ -213,6 +251,7 @@ def main():
     p.add_argument("--trace-post-boot",action="store_true")
     p.add_argument("--trace-timer-writes",action="store_true")
     p.add_argument("--trace-dsp-writes",action="store_true")
+    p.add_argument("--trace-radio-branch",action="store_true")
     a=p.parse_args()
     original=a.fullflash.read_bytes();vendor=a.service.read_bytes()
     assert len(original)==0xe00000 and sha(original)==EXPECTED
@@ -228,7 +267,7 @@ def main():
         result,otp=stage(a.qemu,a.board,flash,secsi_alias=a.secsi_alias)
         report["original"]=result
         if otp is not None:
-            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes)
+            report["matched"],_=stage(a.qemu,a.board,flash,otp,secsi_alias=a.secsi_alias,trace_post_boot=a.trace_post_boot,trace_timer_writes=a.trace_timer_writes,trace_dsp_writes=a.trace_dsp_writes,trace_radio_branch=a.trace_radio_branch)
         del otp
     s=json.dumps(report,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
