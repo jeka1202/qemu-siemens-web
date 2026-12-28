@@ -1,0 +1,47 @@
+name: C60 original mailbox command and response callsites
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c60-mailbox-callsites.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          curl.exe -fLsS --retry 1 --max-time 100 -o c60-fw27.bin 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/ff/C60%20fullflash.bin'
+          if ($LASTEXITCODE -ne 0) { throw "C60 FW27 unavailable" }
+          'openc166==0.7.122 --hash=sha256:705327d27e0fbdeecb9336aa5f60eb6c949d8d84dc1e85601f115eab5f0172c3' | Set-Content openc166-lock.txt
+          python -m pip install --only-binary=:all: --require-hashes -r openc166-lock.txt
+          @'
+          import pathlib, hashlib
+          from openc166 import sim
+          raw=pathlib.Path('c60-fw27.bin').read_bytes()
+          assert len(raw)==0xe00000 and hashlib.sha256(raw).hexdigest()=="1419d68dbaea4eed68ede4f29a51d12667696a1187a96bb0efd1c5bbf9695c59"
+          data=bytes([255])*0x200000+raw
+          pat=bytes.fromhex("06e8")
+          cursor=0x860000
+          while True:
+              here=data.find(pat,cursor,0x875000)
+              if here<0:break
+              cursor=here+1
+              if here%2:continue
+              a=here-2
+              ins=list(sim.disassemble(data[a:a+4],a,count=1,names=False))
+              if not ins or 'E806H' not in ins[0].text:continue
+              print("MAILBOX REFERENCE",hex(a),ins[0].text)
+              # Both possible alignment starts for preceding immediate command.
+              for start in (a-8,a-6):
+                  print("CONTEXT",hex(start))
+                  for op in sim.disassemble(data[start:start+56],start,count=18,names=False):
+                      print(hex(op.address),op.text)
+          '@ | Set-Content -Encoding utf8 wait_inspect.py
+          python wait_inspect.py
