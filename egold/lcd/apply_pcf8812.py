@@ -65,6 +65,17 @@ static uint32_t lcd_transfer(SSITarget *target, uint32_t data) {
     source=board.with_name("siemens-c60-epson.toml").read_text()
     anchor='type = "s1d15g14"'
     if source.count(anchor)!=1:raise RuntimeError("Synthetic LCD fixture anchor missing")
-    board.with_name("pcf8812-synthetic.toml").write_text(source.replace(anchor,'type = "pcf8812"',1))
+    base=source.replace(anchor,'type = "pcf8812"',1)
+    board.with_name("pcf8812-synthetic.toml").write_text(base)
+    # P7.6 is an observed driven output correlated with actual SSC
+    # completions on C55. This separate wiring candidate is not a
+    # confirmed physical pin map, and never overrides the default board.
+    p=root/"hw/ifx16/soc/chips.c";text=p.read_text()
+    once('    { "P3_11" }, { "P4_2" }, { "P7_5" }, { "P7_7" }, { "P8_13" },',
+         '    { "P3_11" }, { "P4_2" }, { "P7_5" }, { "P7_6" }, { "P7_7" }, { "P8_13" },')
+    p.write_text(text)
+    rs='P8_13 = "LCD_RS"'
+    if base.count(rs)!=1 or 'P7_6 = ' in base:raise RuntimeError("RS candidate board anchor missing")
+    board.with_name("pcf8812-p76-synthetic.toml").write_text(base.replace(rs,'P7_6 = "LCD_RS"',1))
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("qemu",type=Path);p.add_argument("board",type=Path);a=p.parse_args();apply(a.qemu,a.board)
