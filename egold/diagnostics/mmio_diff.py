@@ -582,6 +582,21 @@ def associate_caller_edges(record, decoders, conditions, flag_writers):
     # resumed PC, can establish a concrete call site; no full stack inferred.
     return {"complete":complete,"edges":selected}
 
+def compare_linked_operand(probe, records, earlier, final):
+    """Only export equality and exact observed store metadata for matched TBs."""
+    if len(records)!=1:return None
+    width,equal,os,om,op,ot,ows,ns,nm,np,nt,nws=records[0]
+    if not any(pc==probe and serial==os and repeat==1 for _,pc,repeat,serial in earlier):return None
+    if not any(pc==probe and serial==ns and repeat==1 for _,pc,repeat,serial in final):return None
+    def src(mask,pc,tb,ws,serial):
+        matched=mask==(1<<width)-1 and pc and tb and 0<ws<=serial
+        return {"observed_store_bytes":mask.bit_count(),"single_observed_writer":bool(matched),
+                "writer_pc":hex(pc) if matched else None,"writer_tb":hex(tb) if matched else None,
+                "writer_distance":serial-ws if matched else None}
+    return {"pc":hex(probe),"width":width,"serial_linked":True,"equal":bool(equal),
+            "earlier_source":src(om,op,ot,ows,os),"final_source":src(nm,np,nt,nws,ns),
+            "note":"Actual compared GPR backing equality only; no guest values."}
+
 def compare_paired_first_call(earlier, final, earlier_edges, final_edges):
     """Compare unique, serial-linked first-call windows before the decisions."""
     def extract(rows):
@@ -701,7 +716,7 @@ ORIGIN_CHAIN_PATTERN=re.compile(r"egold-origin-(chain|memory-parent) snapshot=(\
 ORIGIN_EARLY_PATTERN=re.compile(r"egold-origin-early-entry snapshot=(\d+) root_serial=(\d+) index=(\d+) pc=([0-9a-f]+) repeat=(\d+) serial=(\d+)$")
 ORIGIN_EARLY_SUMMARY_PATTERN=re.compile(r"egold-origin-early-summary snapshot=(\d+) root_serial=(\d+) entries=(\d+) edges=(\d+) truncated=([01])$")
 ORIGIN_EARLY_EDGE_PATTERN=re.compile(r"egold-origin-early-edge snapshot=(\d+) root_serial=(\d+) index=(\d+) serial=(\d+) tb=([0-9a-f]+) pc=([0-9a-f]+) slot=([0-5]) target=([0-9a-f]+) zpc=([0-9a-f]+) cpc=([0-9a-f]+) cmp_pc=([0-9a-f]+) cmp_left=([0-2]) cmp_right=([0-5])$")
-DECISION_COMPARE_PATTERN=re.compile(r"egold-decision-compare snapshot=(\d+) root_serial=(\d+) width=([12]) equal=([01]) old_serial=(\d+) old_mask=([0-3]) old_writer_pc=([0-9a-f]+) old_writer_tb=([0-9a-f]+) old_writer_serial=(\d+) new_serial=(\d+) new_mask=([0-3]) new_writer_pc=([0-9a-f]+) new_writer_tb=([0-9a-f]+) new_writer_serial=(\d+)$")
+DECISION_COMPARE_PATTERN=re.compile(r"egold-decision-compare snapshot=(\d+) root_serial=(\d+)(?: pc=([0-9a-f]+))? width=([12]) equal=([01]) old_serial=(\d+) old_mask=([0-3]) old_writer_pc=([0-9a-f]+) old_writer_tb=([0-9a-f]+) old_writer_serial=(\d+) new_serial=(\d+) new_mask=([0-3]) new_writer_pc=([0-9a-f]+) new_writer_tb=([0-9a-f]+) new_writer_serial=(\d+)$")
 FIRST_INPUT_PATTERN=re.compile(r"egold-first-input snapshot=(\d+) pc=([0-9a-f]+) serial=(\d+) width=([12]) region=([1-5]) public_addr=([0-9a-f]+)")
 GPR_SOURCE_PATTERN=re.compile(r"egold-gpr-source snapshot=(\d+) pc=([0-9a-f]+) serial=(\d+) phase=(\d+) width=([12]) mask=([0-3]) writer_pc=([0-9a-f]+) writer_phase=(\d+)")
 
@@ -928,10 +943,11 @@ def summarize_provenance(lines, events):
                 gpr_windows[ordinal]=(start,phase,writes,bool(loss))
         dc=DECISION_COMPARE_PATTERN.search(line.strip())
         if dc:
-            ordinal,root,width,equal,os,om,op,ot,ows,ns,nm,np,nt,nws=dc.groups()
+            ordinal,root,probe,width,equal,os,om,op,ot,ows,ns,nm,np,nt,nws=dc.groups()
+            probe=int(probe,16) if probe else 0xdc9e62
             ordinal,root,width,equal,os,om,op,ot,ows,ns,nm,np,nt,nws=int(ordinal),int(root),int(width),int(equal),int(os),int(om),int(op,16),int(ot,16),int(ows),int(ns),int(nm),int(np,16),int(nt,16),int(nws)
-            if 1<=ordinal<=8 and 0<os<=root<ns and max(op,ot,np,nt)<=0xffffff:
-                rows=decision_comparisons.setdefault(ordinal,{}).setdefault(root,[])
+            if 1<=ordinal<=8 and probe in (0xdc9e62,0x86b0dc) and 0<os<=root<ns and max(op,ot,np,nt)<=0xffffff:
+                rows=decision_comparisons.setdefault(ordinal,{}).setdefault(root,{}).setdefault(probe,[])
                 if len(rows)<2:rows.append((width,equal,os,om,op,ot,ows,ns,nm,np,nt,nws))
         em=ORIGIN_EARLY_SUMMARY_PATTERN.search(line.strip())
         if em:
@@ -1023,7 +1039,7 @@ def summarize_provenance(lines, events):
                 record["edge_records"].append((int(index),int(serial),tb,pc,slot,target))
                 if zpc is not None and int(zpc,16)<=0xffffff and int(cpc,16)<=0xffffff:
                     record["edge_flags"][int(index)]=(int(zpc,16),int(cpc,16))
-                if cmppc is not None and int(cmppc,16) in (0x91ef8e,0x91ef96,0x91ef9e,0x91efb4,0xdc91d4,0xdc9382,0xdc9e62,0xdc9e66):
+                if cmppc is not None and int(cmppc,16) in (0x91ef8e,0x91ef96,0x91ef9e,0x91efb4,0xdc91d4,0xdc9382,0xdc9e62,0xdc9e66,0x86b0dc):
                     record["edge_cmp"][int(index)]=(int(cmppc,16),int(cmpleft),int(cmpright))
         fw=B102_FLAG_WRITER.search(line)
         if fw:
@@ -1137,24 +1153,16 @@ def summarize_provenance(lines, events):
                    "edge_cmp":{r[0]:(r[8],r[9],r[10]) for r in edges}}
             ec,assoc=associate_runtime_edges(local,branch_decoders,branch_conditions,flag_writers,local["entries"])
             earlier_associations[root]={"runtime_edges_complete":ec,"selected_edges":[r for r in assoc if int(r["from_tb"],16) in B102_SELECTED]}
-            decision=decision_comparisons.get(ordinal,{}).get(root,[])
-            if len(decision)==1:
-                width,equal,os,om,op,ot,ows,ns,nm,np,nt,nws=decision[0]
-                old_link=any(pc==0xdc9e62 and serial==os and repeat==1 for idx,pc,repeat,serial in early)
-                new_link=any(pc==0xdc9e62 and repeat==1 and record["entry_serials"].get(idx)==ns for idx,pc,repeat in entries)
-                if old_link and new_link:
-                    def src(mask,pc,tb,ws,serial):
-                        matched=mask==(1<<width)-1 and pc and tb and 0<ws<=serial
-                        return {"observed_store_bytes":mask.bit_count(),"single_observed_writer":bool(matched),
-                                "writer_pc":hex(pc) if matched else None,"writer_tb":hex(tb) if matched else None,
-                                "writer_distance":serial-ws if matched else None}
-                    final_rows=[(idx,pc,repeat,record["entry_serials"].get(idx)) for idx,pc,repeat in entries]
-                    _,final_caller=associate_runtime_edges(record,branch_decoders,branch_conditions,flag_writers,entries)
-                    earlier_associations[root]["paired_first_call"]=compare_paired_first_call(
-                        early,final_rows,assoc,final_caller)
-                    earlier_associations[root]["decision_operand_comparison"]={"pc":"0xdc9e62","width":width,
-                        "serial_linked":True,"equal":bool(equal),"earlier_source":src(om,op,ot,ows,os),
-                        "final_source":src(nm,np,nt,nws,ns),"note":"Actual compared GPR backing equality only; no guest values."}
+            decisions=decision_comparisons.get(ordinal,{}).get(root,{})
+            final_rows=[(idx,pc,repeat,record["entry_serials"].get(idx)) for idx,pc,repeat in entries]
+            _,final_caller=associate_runtime_edges(record,branch_decoders,branch_conditions,flag_writers,entries)
+            earlier_associations[root]["paired_first_call"]=compare_paired_first_call(
+                early,final_rows,assoc,final_caller)
+            for probe,records in decisions.items():
+                summary=compare_linked_operand(probe,records,early,final_rows)
+                if summary is not None:
+                    key="decision_operand_comparison" if probe==0xdc9e62 else "first_divergent_operand"
+                    earlier_associations[root][key]=summary
 
         linked.append({"snapshot":ordinal,"before_cc7_ns":marker-record["ns"],"relative_to_cc7_ns":record["ns"]-marker,
             "complete":complete,"entries":len(entries),"distinct_pcs":len({pc for _,pc,_ in entries}),
