@@ -154,6 +154,21 @@ static bool egold_b102_selected_tb(DisasContext *ctx) {
         return false;
     }
     switch (ctx->base.pc_first) {
+    case 0x86b0be:
+    case 0x86b0c4:
+    case 0x86b0ca:
+    case 0x86b0d0:
+    case 0x86b0d6:
+    case 0x86b0dc:
+    case 0x86b0e2:
+    case 0x86b0e8:
+    case 0x86b0ee:
+    case 0x86b0f6:
+    case 0x86b0fe:
+    case 0x86b106:
+    case 0x86b10e:
+    case 0x86b116:
+    case 0x86b11e:
     case 0xdc9152:
     case 0xdc915e:
     case 0x86b202:
@@ -291,12 +306,42 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
     a="static bool trans_ALU_rd(DisasContext *ctx, arg_ALU_rd *a) {"
     s=once(s,a,a+r'''
     if (g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0 &&
-        a->op == ALU_CMP && (ctx->pc == 0xdc9168 || ctx->pc == 0xdc91d4)) {
+        a->op == ALU_CMP && (ctx->pc == 0xdc9168 || ctx->pc == 0xdc91d4 ||
+                            ctx->base.pc_first == 0x86b0be)) {
         gen_helper_egold_gpr_compare(ctx->write_bank,
             tcg_constant_i32(a->byte ? a->n : a->n * 2),
             tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc));
     }
 ''')
+    # Record the source of the actual MOV_rr after the first far return.
+    # The read-bank may differ from write-bank in a delayed CP window.
+    a="static bool trans_MOV_rr(DisasContext *ctx, arg_MOV_rr *a) {"
+    s=once(s,a,a+r'''
+    if (ctx->pc == 0xdc9166 && g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
+        gen_helper_egold_gpr_compare(ctx->read_bank,
+            tcg_constant_i32(a->byte ? a->m : a->m * 2),
+            tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc));
+    }
+''')
+    a="static bool trans_ALU_ri(DisasContext *ctx, arg_ALU_ri *a) {"
+    s=once(s,a,a+r'''
+    if (ctx->base.pc_first == 0x86b0be && a->op == ALU_CMP &&
+        g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
+        ShortOperand op = decode_reg(ctx, a->r);
+        if (op.is_gpr) {
+            gen_helper_egold_gpr_compare(ctx->read_bank,
+                tcg_constant_i32(a->byte ? op.index : op.index * 2),
+                tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc));
+        }
+    }
+''')
+    a="    TCGv_i32 value = load_operand(ctx, displaced_address(ctx, a->m, a->imm), a->byte);"
+    s=once(s,a,r'''    TCGv_i32 addr = displaced_address(ctx, a->m, a->imm);
+    TCGv_i32 value = load_operand(ctx, addr, a->byte);
+    if (ctx->pc == 0xdc915e && g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
+        gen_helper_egold_first_input(tcg_env, addr, tcg_constant_i32(a->byte ? 1 : 2),
+            tcg_constant_i32(ctx->pc));
+    }''')
     # Runtime source class for eight already confirmed CMPs, not operand
     # addresses, values or register indices. No second data access.
     a="static bool trans_ALU_rd(DisasContext *ctx, arg_ALU_rd *a) {"
