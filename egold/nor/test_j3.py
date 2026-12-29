@@ -32,7 +32,7 @@ def verify(binary, board, mib, pid, wide_commands=False,pcl_gate=False):
             assert board_text.count("[gpio.aliases]")==1
             board_text=board_text.replace("[gpio.aliases]","[gpio.aliases]\nPCL_CS0_WRITE_ALLOWED = \"FLASH_WRITE_ALLOWED\"")
         gate_prop=", pcl-write-gate = true" if pcl_gate else ""
-        gate_pin=\'    PCL_WRITE_ALLOWED = "FLASH_WRITE_ALLOWED",\\n\' if pcl_gate else ""
+        gate_pin='    PCL_WRITE_ALLOWED = "FLASH_WRITE_ALLOWED",\n' if pcl_gate else ""
         config.write_text(board_text + f"""
 [peripheral.FLASH0]
 type = "cfi-flash"
