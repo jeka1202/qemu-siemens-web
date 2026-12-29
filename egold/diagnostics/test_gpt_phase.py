@@ -72,6 +72,9 @@ def verify(binary,board,kind):
                 # 40 NOP = 5.12 us; timer tick nominal 39.38 us.
                 enable=bitop(T4CON,6,True);disable=bitop(T4CON,6,False)
                 words=enable+N*4000+disable if kind=="continuous" else (enable+N*40+disable+N*40)*100
+                # Stop reference timer in the guest before debugger stop;
+                # icount can warp to pending timer while debugger is paused.
+                words+=bitop(T6CON,6,False)
                 count,t6=execute(kind,0x20000,words)
                 t6_nominal=1_000_000_000*4*128/26_000_000
                 out["timing"]={"t6_ticks":t6,"nominal_t4_tick_ns":1_000_000_000*8*128/26_000_000,
