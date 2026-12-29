@@ -390,7 +390,8 @@ PATH_ENTRY=re.compile(r"egold-b102-path-entry snapshot=(\d+) index=(\d+) pc=([0-
 
 B102_DECODER=re.compile(r"egold-b102-decoder tb=([0-9a-f]+) pc=([0-9a-f]+) kind=([A-Z]+)(?: cc=(-?\d+) extended=(-?\d+))?",re.I)
 B102_EDGE=re.compile(r"egold-b102-edge tb=([0-9a-f]+) pc=([0-9a-f]+) slot=([012]) target=([0-9a-f]+)",re.I)
-B102_RUNTIME_EDGE=re.compile(r"egold-b102-runtime-edge snapshot=(\d+) index=(\d+) serial=(\d+) tb=([0-9a-f]+) pc=([0-9a-f]+) slot=([01234]) target=([0-9a-f]+)",re.I)
+B102_RUNTIME_EDGE=re.compile(r"egold-b102-runtime-edge snapshot=(\d+) index=(\d+) serial=(\d+) tb=([0-9a-f]+) pc=([0-9a-f]+) slot=([01234]) target=([0-9a-f]+)(?: zpc=([0-9a-f]+) cpc=([0-9a-f]+))?",re.I)
+B102_FLAG_WRITER=re.compile(r"egold-b102-flag-writer tb=([0-9a-f]+) pc=([0-9a-f]+) kind=([a-z0-9_]+) op=(-?\d+) mask=([123])",re.I)
 B102_SELECTED=frozenset((0x91ef8a,0x91ef92,0x91ef9a,0x91efa2,0x91f506,0x977b1c,0x977b1e,0x977b2a,0x977b2e,0x91f55a,0xdc91c4,0xdc9376,0xdc938a,0xdc9e62,0xdc9e66,0xdc9e6c))
 B102_KINDS=frozenset(("JB","JNB","JBC","JNBS","JMPR","JMPA","JMPS","JMPI","CALLA","CALLR","CALLS","CALLI","PCALL","TRAP","RET","RETS","RETP","RETI"))
 
@@ -419,7 +420,8 @@ def associate_path_edges(entries, edges, decoders):
                        "candidates":candidates[:8],"candidate_count":len(candidates)})
     return result
 
-def associate_runtime_edges(record, decoders, conditions):
+def associate_runtime_edges(record, decoders, conditions, flag_writers=None):
+    flag_writers=flag_writers or {}
     """Match actual selected exit helper by exact TB serial and next entry."""
     entries=record["entries"][-16:]
     serials=record["entry_serials"]
@@ -445,6 +447,13 @@ def associate_runtime_edges(record, decoders, conditions):
                         "decoder_kinds":sorted(decoders.get((src,pc),set())),
                         "condition_selectors":[{"kind":kind,"cc":cc,"extended":ext}
                             for kind,cc,ext in sorted(conditions.get((src,pc),set()))]})
+            flags=record.get("edge_flags",{}).get(candidates[0][0])
+            if flags is not None:
+                row["same_tb_flag_writers"]={}
+                for name,writer,mask in zip(("Z","C"),flags,(1,2)):
+                    sources=sorted({(kind,op) for kind,op,bits in flag_writers.get((src,writer),set()) if bits&mask})
+                    row["same_tb_flag_writers"][name]={"pc":hex(writer) if writer else None,
+                        "categories":[{"kind":kind,"alu_op":op if op>=0 else None,"alu_name":("ADD","ADDC","SUB","SUBC","CMP","XOR","AND","OR")[op] if 0<=op<8 else None} for kind,op in sources]}
         result.append(row)
     return complete,result
 
@@ -466,6 +475,7 @@ def summarize_provenance(lines, events):
     branch_edges=set()
     branch_decoders={}
     branch_conditions={}
+    flag_writers={}
     branch_metadata_truncated=False
     truncated=False
     for line in lines:
@@ -480,7 +490,7 @@ def summarize_provenance(lines, events):
             ns,ordinal,pc,entries,expected_edges=header.groups()
             if int(pc,16)==0xdc9e6c and 1<=int(ordinal)<=8 and 0<=int(entries)<=128:
                 paths[int(ordinal)]={"ns":int(ns),"expected_entries":int(entries),"entries":[],
-                    "entry_serials":{},"expected_edges":int(expected_edges) if expected_edges is not None else None,"edge_records":[]}
+                    "entry_serials":{},"expected_edges":int(expected_edges) if expected_edges is not None else None,"edge_records":[],"edge_flags":{}}
         entry=PATH_ENTRY.search(line)
         if entry:
             ordinal,index,pc,repeat,serial=entry.groups()
@@ -491,11 +501,19 @@ def summarize_provenance(lines, events):
                     if serial is not None:record["entry_serials"][int(index)]=int(serial)
         rt=B102_RUNTIME_EDGE.search(line)
         if rt:
-            ordinal,index,serial,tb,pc,slot,target=rt.groups()
+            ordinal,index,serial,tb,pc,slot,target,zpc,cpc=rt.groups()
             record=paths.get(int(ordinal))
             tb,pc,slot,target=int(tb,16),int(pc,16),int(slot),int(target,16)
             if record is not None and tb in B102_SELECTED and pc<=0xffffff and target<=0xffffff and int(index)<32 and len(record["edge_records"])<32:
                 record["edge_records"].append((int(index),int(serial),tb,pc,slot,target))
+                if zpc is not None and int(zpc,16)<=0xffffff and int(cpc,16)<=0xffffff:
+                    record["edge_flags"][int(index)]=(int(zpc,16),int(cpc,16))
+        fw=B102_FLAG_WRITER.search(line)
+        if fw:
+            tb,pc,kind,op,mask=fw.groups()
+            tb,pc,op,mask=int(tb,16),int(pc,16),int(op),int(mask)
+            if tb in B102_SELECTED and tb<=pc<=0xffffff and -1<=op<=15:
+                flag_writers.setdefault((tb,pc),set()).add((kind,op,mask))
         if "egold-b102-flow truncated" in line:
             branch_metadata_truncated=True
         decoder=B102_DECODER.search(line)
@@ -558,7 +576,7 @@ def summarize_provenance(lines, events):
         entries=record["entries"]
         complete=(len(entries)==record["expected_entries"] and
                   [i for i,_,_ in entries]==list(range(len(entries))))
-        runtime_complete,runtime_assoc=associate_runtime_edges(record,branch_decoders,branch_conditions) if complete else (False,[])
+        runtime_complete,runtime_assoc=associate_runtime_edges(record,branch_decoders,branch_conditions,flag_writers) if complete else (False,[])
         linked.append({"snapshot":ordinal,"before_cc7_ns":marker-record["ns"],"relative_to_cc7_ns":record["ns"]-marker,
             "complete":complete,"entries":len(entries),"distinct_pcs":len({pc for _,pc,_ in entries}),
             "last_blocks":[{"pc":hex(pc),"consecutive_tb_entries":n} for _,pc,n in entries[-16:]] if complete else [],
@@ -569,6 +587,8 @@ def summarize_provenance(lines, events):
                 "snapshots":len(paths),"b102_markers":len(b102_ns),"linked":linked,
                 "translated_edge_count":len(branch_edges),"decoder_site_count":len(branch_decoders),
                 "translation_metadata_truncated":branch_metadata_truncated,
+                "flag_writer_sites":len(flag_writers),
+                "flag_warning":"Same-TB executed setter PCs only. Zero means no observed setter in that TB, not proof of unchanged flags; metadata can be ambiguous. No flag or operand values.",
                 "edge_warning":"Translated candidates matched to consecutive executed TB entries; not a retired branch trace."},
             "truncated":truncated,
             "mailbox_routes":{"events":sum(routes.values()),"truncated":route_truncated,
