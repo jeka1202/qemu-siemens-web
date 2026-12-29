@@ -166,6 +166,60 @@ def summarize_model(lines):
               for (ev,off,sel,b,d,p),n in sorted(flags.items())],
             "model_transitions":timeline}
  
+XRAM_PATTERN=re.compile(r"egold-xbus-ram ns=(\d+) off=([0-9a-f]+) width=(\d+)",re.I)
+def summarize_xbus_ram(lines, events):
+    """Actual emulator XBUS RAM write callbacks, no payload or CPU attribution.
+
+    Reads/other access paths are not measured; a zero count is inconclusive.
+    The physical mapping to DSP shared RAM remains an unverified hypothesis.
+    """
+    writes=[]
+    truncated=False
+    for line in lines:
+        if "egold-xbus-ram truncated" in line:
+            truncated=True
+        m=XRAM_PATTERN.search(line)
+        if m:
+            ns,off,width=m.groups()
+            off,width=int(off,16),int(width)
+            if 0<=off<0x400 and width in (1,2):
+                if len(writes)>=65536:
+                    truncated=True
+                else:
+                    writes.append((int(ns),off,width))
+    pulse=None
+    rises=[]
+    for e in events:
+        if e.address==0xf1b2 and e.width==2:
+            bit=(e.value>>3)&1
+            if e.rw=="W" and pulse==0 and bit==1:
+                rises.append(e.ns)
+            pulse=bit
+    from bisect import bisect_left,bisect_right
+    writes.sort()
+    times=[t for t,_,_ in writes]
+    preceding=[]
+    for i,ns in enumerate(rises):
+        if i:
+            preceding.append(bisect_left(times,ns)-bisect_right(times,rises[i-1]))
+    near100=[bisect_left(times,ns)-bisect_left(times,max(0,ns-100000)) for ns in rises]
+    def stats(values):
+        return {"intervals":len(values),"nonzero":sum(v>0 for v in values),
+                "min":min(values) if values else None,"max":max(values) if values else None,
+                "total":sum(values)}
+    offsets=Counter((off,width) for _,off,width in writes)
+    words={(off&~1) for _,off,_ in writes}
+    return {"source":"emulated XBUS RAM write callback, not CPU/physical provenance",
+        "writes":len(writes),"truncated":truncated,"first_ns":times[0] if times else None,
+        "last_ns":times[-1] if times else None,"unique_word_offsets":len(words),
+        "top_offsets":[{"offset":off,"width":width,"count":n}
+            for (off,width),n in offsets.most_common(32)],
+        "bit3_pulses":len(rises),"writes_between_pulses":stats(preceding),
+        "writes_in_100us_before_pulse":stats(near100),
+        "before_first_bit3":bisect_left(times,rises[0]) if rises else None,
+        "after_last_bit3":len(times)-bisect_right(times,rises[-1]) if rises else None,
+        "warning":"Not shared-RAM mapping proof; no payload, no reads, no assertion of causation."}
+
 def summarize_transactions(events, model_summary):
     """Compare observed CPU pulse windows to provisional model callbacks.
 
@@ -340,6 +394,8 @@ def main():
         out['transactions']=summarize_transactions(events,out['model_events'])
         with args.trace.open(encoding='utf-8',errors='replace') as f:
             out['provenance']=summarize_provenance(f,events)
+        with args.trace.open(encoding='utf-8',errors='replace') as f:
+            out['xbus_ram']=summarize_xbus_ram(f,events)
     if args.reference:
         with args.reference.open(encoding="utf-8",errors="replace") as f:
             ref,loss=parse(f)
