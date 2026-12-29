@@ -32,7 +32,7 @@ def verify(binary,board):
                 CON,BR,TB,RB=0xffb2,0xf0b4,0xf0b0,0xf0b2
                 assert rsp(gs,"P21=8016")=="OK"
                 start=0x40000
-                data=b'\\xcc\\x00'*1001
+                data=bytes((0xcc,0))*1001
                 for idx in range(0,len(data),512):
                     part=data[idx:idx+512]
                     assert t(f"write 0x{start+idx:x} {len(part)} 0x{part.hex()}")=="OK"
