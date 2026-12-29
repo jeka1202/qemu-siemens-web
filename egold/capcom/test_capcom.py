@@ -67,21 +67,24 @@ def verify(binary,board):
                     syscon(0x1680)
                     check("moved SRAM has same storage",readw(0x013000),0x5555)
                     check("external RAM remains distinct",readw(0x003000),0x2222)
-                    # Physical C60 has core IRAM beginning at F200.
-                    # It wins over the external RAM, regardless of ROMEN.
-                    for address,marker in ((0xf200,0x1234),(0xf400,0x5678),(0xf5fe,0x9abc),(0xfa00,0xdef0)):
-                        writew(address,marker);writew(address+0x200000,marker^0xffff)
-                        check(f"IRAM {address:x} distinct",readw(address),marker)
-                        check(f"IRAM {address:x} code alias",readw(0x1000000+address),marker)
+                    # Physical C60 cpu-memory test: F200 is FA00, F5FE is FDFE.
+                    # Each mirror must share storage and remain distinct from external RAM.
+                    for address,mirror in ((0xfa00,0xf200),(0xfc00,0xf400),(0xfdfe,0xf5fe)):
+                        writew(address,0x3377);writew(address+0x200000,0xcc88)
+                        check(f"IRAM {mirror:x} reads physical {address:x}",readw(mirror),0x3377)
+                        writew(mirror,0x7733)
+                        check(f"IRAM {mirror:x} writes physical {address:x}",readw(address),0x7733)
+                        check(f"IRAM {mirror:x} code alias",readw(0x1000000+mirror),0x7733)
+                        check(f"IRAM {address:x} external RAM stays distinct",readw(address+0x200000),0xcc88)
                     syscon(0x1280)
-                    check("core IRAM independent of ROMEN",readw(0xf200),0x1234)
+                    check("core IRAM mirror independent of ROMEN",readw(0xf200),0x7733)
                     syscon(0x1680)
-                    # CP and R0 refer to physical IRAM, not a detached register bank.
-                    assert rsp(gs,"P19=00f2")=="OK"
+                    # Use the real register bank in FA00 and observe its memory mirror.
+                    assert rsp(gs,"P19=00fa")=="OK"
                     assert rsp(gs,"P0=7856")=="OK"
-                    check("CP F200 register bank aliases RAM",readw(0xf200),0x5678)
+                    check("CP FA00 register bank aliases F200",readw(0xf200),0x5678)
                     writew(0xf202,0x1357)
-                    check("RAM writes visible in R1",int.from_bytes(bytes.fromhex(rsp(gs,"p1")),"little"),0x1357)
+                    check("mirror writes visible in R1",int.from_bytes(bytes.fromhex(rsp(gs,"p1")),"little"),0x1357)
                     assert rsp(gs,"P19=00fc")=="OK"
                     # Above the 0x50000 SRAM boundary, 2MiB PSRAM alias works.
                     writew(0x050000,0xa55a)
