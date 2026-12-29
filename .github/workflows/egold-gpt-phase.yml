@@ -1,0 +1,39 @@
+name: E-Gold GPT physical phase baseline
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-gpt-phase.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  gpt-phase:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.44-j3a-c55-win-x64
+          run-id: 52425852121
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pkg = "Siemens-EGold-0.44-j3a-c55-win-x64"
+          $expected = (Get-Content "$pkg.zip.sha256").Split(' ')[0]
+          if ((Get-FileHash "$pkg.zip" -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "SHA mismatch" }
+          Expand-Archive "$pkg.zip" dist
+          $root = "dist/$pkg"
+          python egold/diagnostics/test_gpt_phase.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report gpt-phase.json
+          if ($LASTEXITCODE -ne 0) { throw "GPT physical phase baseline discrepancy or invalid harness" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-GPT-phase-baseline-status
+          path: gpt-phase.json
+          retention-days: 14
