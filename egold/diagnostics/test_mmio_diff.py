@@ -112,6 +112,24 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(cpu["read_100us_after_pulse"]["total"],1)
         self.assertEqual(r["pulse_intervals"]["median_ns"],200000)
         self.assertFalse(cpu["truncated"])
+    def test_combined_xbus_and_dominant_ics(self):
+        events=[Access(0,1,0xf1b2,2,"W",0),Access(100000,1,0xf1b2,2,"W",8)]
+        r=summarize_xbus_ram(["egold-xbus-cpu ns=90000 off=b4 width=2 rw=R",
+            "egold-xbus-ram ns=91000 off=b4 width=2",
+            "egold-xbus-cpu ns=91010 off=b4 width=2 rw=W"],events)
+        cpu=r["cpu_data_access"]
+        self.assertTrue(cpu["write_offset_count_match"])
+        self.assertEqual([x["rw"] for x in cpu["preceding_signatures"][0]["sequence"]],["R","W"])
+        self.assertEqual(cpu["adjacent_read_write_pairs"][0]["delay_ns"],[1010,1010])
+        p=summarize_provenance(["egold-c55-cc7 virtual_ns=1 pc=aa code=ff80",
+            "egold-io-address pc=101 addr=ff9c rw=R",
+            "egold-io-address pc=101 addr=ff9c rw=R",
+            "egold-io-address pc=101 addr=ff60 rw=R",
+            "egold-c55-cc7 virtual_ns=2 pc=aa code=b102",
+            "egold-io-address pc=101 addr=ff9c rw=R"],[])["dominant_ic_sites"]
+        self.assertEqual(p["site_count"],3)
+        self.assertEqual(p["sites"][0]["phase"],"ff80")
+        self.assertEqual(p["sites"][0]["max_consecutive_hardware_markers"],2)
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
