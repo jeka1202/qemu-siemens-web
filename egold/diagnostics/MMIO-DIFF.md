@@ -227,3 +227,8 @@ Run 52616502502 passed Windows build and smoke. The 32-entry earlier prefix conf
 ### 0.102 verified; 0.103 selected first divergence
 
 Run 52619004759 confirmed the exact same paired first-call divergence in all three C55 profiles: six common TB entries, 86B0DC CMP then 86B0DE JMPA cc2, earlier target 86B1DE, final 86B0E2; 8 vs 17 entries before same caller return. Serial-linked actual exits, not reconstructed paths. This does not prove the underlying peripheral or DSP error. 0.103 adds equality-only observations at the actual earlier/final 86B0DC compare, in addition to DC9E62; match each by PC and exact runtime TB serial, retain only ordinary observed source writer and relative distance. No raw guest values, no firmware modification.
+
+
+### 0.103 and actual readable error screen
+
+Run 52621333616: completed both jobs. First divergent CMP operand differs across early and final paths, actual writer is dc915e in both, six TB serials before compare. Combined with earlier input lineage this is software-observed state, not proof of DSP or other hardware fault. Authentic C55 local run reproduced CI image, and a bit-order-only diagnostic transformation revealed the ordinary error message Wrong Software. Correct the PCF8812 model in 0.104 using original datasheet Fig. 4; do not suppress the error or force the guest branch. Explore hardware compatibility and original firmware completeness separately. No identity collection, protected data reconstruction, raw screenshot publication, or firmware changes.
