@@ -638,6 +638,8 @@ def summarize_gpr_window(record, window, sources, first_input=None, input_origin
                             if hs==2:
                                 h["operand_mapping"]=("unknown_or_split","core_iram","soc_local_sram","xbus_ram","readonly_rom","rom_device_direct","other_ram","io_or_unassigned")[hr]
                                 h["public_mmio_address"]=hex(hpub) if hpub else None
+                            elif hs==3:
+                                h["public_mmio_address"]=hex(hpub) if hpub else None
                             if hs in (1,2) and htb and hm and 0<hserial<=src_serial:
                                 h.update({"operand_writer_pc":hex(hpc) if hpc else None,
                                           "operand_writer_tb":hex(htb),"operand_writer_distance":src_serial-hserial})
@@ -657,6 +659,8 @@ def summarize_gpr_window(record, window, sources, first_input=None, input_origin
                         if hs==2:
                             row["operand_mapping"]=("unknown_or_split","core_iram","soc_local_sram","xbus_ram","readonly_rom","rom_device_direct","other_ram","io_or_unassigned")[hr]
                             row["public_mmio_address"]=hex(hpub) if hpub else None
+                        elif hs==3:
+                            row["public_mmio_address"]=hex(hpub) if hpub else None
                         if hs in (1,2) and htb and hm and 0<hserial<=serial:
                             row.update({"operand_writer_pc":hex(hpc) if hpc else None,
                                         "operand_writer_tb":hex(htb),"operand_writer_distance":serial-hserial})
@@ -666,8 +670,8 @@ def summarize_gpr_window(record, window, sources, first_input=None, input_origin
                         curpc,curtb,curserial=pc,tb,serial
                         lsrc,lmask,lp,lt,ls=hs,hm,hpc,htb,hserial
                         if hs==2:
-                            for _ in range(6):
-                                if (lsrc not in (1,2) or not lmask or not lp or lt not in (0x9219b2,0xdbbfae,0x92110c) or
+                            for _ in range(12):
+                                if (lsrc not in (1,2) or not lmask or not lp or not (lt in (0x9219b2,0xdbbfae) or 0x921000<=lt<0x921200) or
                                     not 0<ls<=curserial or (ls==curserial and (lt!=curtb or lp>=curpc))):
                                     break
                                 parents=[r for r in origin_parents if r[:3]==(depth,lp,ls)]
@@ -681,6 +685,8 @@ def summarize_gpr_window(record, window, sources, first_input=None, input_origin
                                 if kinds[mk] in ("MOV_rd","MOV_ri"):parent["source_kind"]="immediate"
                                 if mks==2:
                                     parent["source_mapping"]=("unknown_or_split","core_iram","soc_local_sram","xbus_ram","readonly_rom","rom_device_direct","other_ram","io_or_unassigned")[mr]
+                                    parent["public_mmio_address"]=hex(mpub) if mpub else None
+                                elif mks==3:
                                     parent["public_mmio_address"]=hex(mpub) if mpub else None
                                 if mks in (1,2) and mt and mm and 0<mtserial<=ms:
                                     parent.update({"source_writer_pc":hex(mw) if mw else None,
