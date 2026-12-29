@@ -31,22 +31,33 @@ def verify(binary,board):
                 def check(n,v):out["checks"][n]=bool(v)
                 CON,BR,TB,RB=0xffb2,0xf0b4,0xf0b0,0xf0b2
                 assert rsp(gs,"P21=8016")=="OK"
-                start=0x40000
-                data=bytes((0xcc,0))*1001
+                assert rsp(gs,"P15=0300")=="OK"
+                assert rsp(gs,"P19=00fa")=="OK"
+                assert rsp(gs,"P4=5300")=="OK"
+                # A single guest sequence initiates the transfer, samples
+                # its public control register and saves synthetic results.
+                # Do not let debugger handoffs advance peripheral timers.
+                def mov_out(r,a):return (0xf6|((0xf0+r)<<8),a)
+                def mov_in(r,a):return (0xf2|((0xf0+r)<<8),a)
+                start=0x40000;words=mov_out(4,TB)
+                points=(0,800,1600,6000);previous=0
+                for i,n in enumerate(points):
+                    words+=(0xcc,)*(n-previous)+mov_in(5,CON)+mov_out(5,0xf740+2*i)
+                    previous=n
+                end=start+2*len(words)
+                data=b"".join(w.to_bytes(2,"little") for w in words+(0xcc,))
                 for idx in range(0,len(data),512):
                     part=data[idx:idx+512]
                     assert t(f"write 0x{start+idx:x} {len(part)} 0x{part.hex()}")=="OK"
+                assert rw(start)==words[0]
                 assert rsp(gs,"P10="+start.to_bytes(4,"little").hex())=="OK"
-                ww(CON,0);ww(BR,127);ww(CON,0xc097);ww(TB,0x53)
-                for n in (0,100,250,1000):
-                    if n:
-                        target=start+2*n
-                        assert rsp(gs,f"Z0,{target:x},2")=="OK"
-                        rsp(gs,"c")
-                        actual=int.from_bytes(bytes.fromhex(rsp(gs,"p10")),"little")
-                        if actual!=target:raise RuntimeError("fixture did not retire")
-                        assert rsp(gs,f"z0,{target:x},2")=="OK"
-                    v=rw(CON)
+                ww(CON,0);ww(BR,511);ww(CON,0xc097)
+                assert rsp(gs,f"Z0,{end:x},2")=="OK"
+                rsp(gs,"c")
+                actual=int.from_bytes(bytes.fromhex(rsp(gs,"p10")),"little")
+                if actual!=end:raise RuntimeError("fixture did not retire")
+                for i,n in enumerate(points):
+                    v=rw(0xf740+2*i)
                     out["samples"].append({"instructions":n,"busy":bool(v&0x1000),"count":v&15})
                 rows=out["samples"]
                 check("slow frame busy at all interior samples",all(x["busy"] for x in rows[:3]))
