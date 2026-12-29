@@ -1,0 +1,51 @@
+name: E-Gold 0.43 M55 FW10 archived cold boot
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-m55-fw10-cold.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  run:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.43-pointer-use-win-x64
+          run-id: 52422505018
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          Expand-Archive Siemens-EGold-0.43-pointer-use-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.43-pointer-use-win-x64"
+          $qemu = "$root/qemu/qemu-system-c166.exe"
+          $board = "$root/siemens-c60-epson.toml"
+          try {
+            curl.exe -fLsS --retry 1 --max-time 60 -o m55-v10.rar 'https://firmware.center/firmware/Siemens/M55%20%28Barracuda%29/Flash%20Files/v.10.rar'
+            if ($LASTEXITCODE -ne 0) { throw "M55 archive not available" }
+            python egold/diagnostics/extract_archived_test_flash.py m55-v10.rar m55-test.bin
+            if ($LASTEXITCODE -ne 0) { throw "Exact test BIN not available" }
+            $hash = (Get-FileHash m55-test.bin -Algorithm SHA256).Hash
+            python egold/diagnostics/other_egold_cold.py $qemu $board m55-test.bin --model "M55 FW10 archive candidate" --chip amd --no-io-trace --poll-status-live --report m55-fw10-default-status.json
+            if ($LASTEXITCODE -ne 0) { throw "Read-only boot diagnostic failed" }
+            python egold/diagnostics/other_egold_cold.py $qemu $board m55-test.bin --model "M55 FW10 archive candidate" --chip amd --p7-13-high --no-io-trace --poll-status-live --report m55-fw10-high-status.json
+            if ($LASTEXITCODE -ne 0) { throw "Read-only boot diagnostic failed" }
+            python egold/diagnostics/other_egold_cold.py $qemu $board m55-test.bin --model "M55 FW10 archive candidate" --chip amd --p7-13-high --no-io-trace --report m55-fw10-display-status.json
+            if ($LASTEXITCODE -ne 0) { throw "Read-only display diagnostic failed" }
+            if ((Get-FileHash m55-test.bin -Algorithm SHA256).Hash -ne $hash) { throw "Original test image changed" }
+          } finally {
+            Remove-Item m55-v10.rar,m55-test.bin -Force -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-M55-FW10-offline-status-only
+          path: m55-fw10-*-status.json
+          retention-days: 14
