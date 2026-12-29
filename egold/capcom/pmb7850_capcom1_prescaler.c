@@ -25,6 +25,9 @@ struct Pmb7850Capcom1 {
     QEMUTimer *compare_timer;
     bool cc22_mode0;
     uint64_t compare_events,compare_programs;
+    uint16_t last_t8_read;
+    int64_t last_t8_read_ns;
+    bool have_t8_read;
     CapTimer timer[2];
     uint16_t cc7,con,ccm[2];
 };
@@ -124,7 +127,11 @@ static uint32_t cap_read(Ifx16Module *m,uint32_t offset) {
     case T0:case T1: {
         CapTimer *t=&s->timer[(offset-T0)/2];
         cap_sync(t);
-        return ifx16_counter_get(&t->counter);
+        uint16_t count=ifx16_counter_get(&t->counter);
+        if(s->cc22_mode0 && offset==T1) {
+            s->last_t8_read=count;s->last_t8_read_ns=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);s->have_t8_read=true;
+        }
+        return count;
     }
     case T0REL:case T1REL:return s->timer[(offset-T0REL)/2].reload;
     case T01CON:return s->con;
@@ -154,7 +161,11 @@ static void cap_write(Ifx16Module *m,uint32_t offset,uint32_t value) {
             bool pending=timer_pending(s->compare_timer);
             int64_t now=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
             int64_t delay=pending?timer_expire_time_ns(s->compare_timer)-now:-1;
-            qemu_log_mask(LOG_GUEST_ERROR,"egold-capcom2-program count=%" PRIu64 " virtual_ns=%" PRId64 " scheduled=%u delay_ns=%" PRId64 "\n",n,now,(unsigned)pending,delay);
+            CapTimer *selected=&s->timer[(s->ccm[1]>>11)&1];
+            uint16_t current=ifx16_counter_get(&selected->counter);
+            qemu_log_mask(LOG_GUEST_ERROR,"egold-capcom2-program count=%" PRIu64 " virtual_ns=%" PRId64 " scheduled=%u delay_ns=%" PRId64 " relative_to_current=%d relative_to_read=%d read_age_ns=%" PRId64 " clock_hz=%" PRIu64 "\n",n,now,(unsigned)pending,delay,
+                (int)s->cc7-(int)current,s->have_t8_read?(int)s->cc7-(int)s->last_t8_read:INT_MIN,
+                s->have_t8_read?now-s->last_t8_read_ns:-1,(uint64_t)clock_get_hz(s->prescaler.clock));
         }
     }
 }
@@ -184,6 +195,7 @@ static void cap_reset(Object *obj,ResetType type) {
     Pmb7850Capcom1 *s=PMB7850_CAPCOM1(obj);
     timer_del(s->compare_timer);
     s->compare_events=s->compare_programs=0;
+    s->have_t8_read=false;s->last_t8_read=0;s->last_t8_read_ns=0;
     s->cc7=s->con=s->ccm[0]=s->ccm[1]=0;
     /* Stop counters before rebasing to cycle zero; restore reset values afterwards. */
     for(unsigned i=0;i<2;i++)ifx16_counter_configure(&s->timer[i].counter,8,false,false);
