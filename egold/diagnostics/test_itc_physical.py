@@ -20,8 +20,9 @@ N=(0x00cc,);RETI=(0x00fb,)
 def ic(i):return 0xff78+2*i
 def control(level,group=0,pending=False):return 0x40|(level<<2)|group|(0x80 if pending else 0)
 
-def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physical_mirror_backing=False):
-    out={"case":kind,"second_level":second_level,"direct_code":direct_code,"physical_mirror_backing":physical_mirror_backing,"vcpu_timers":vcpu_timers,"checks":{}}
+def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physical_mirror_backing=False,marker_base=0xfd00):
+    if marker_base not in (0xfd00,0xf700):raise ValueError("unsupported diagnostic marker page")
+    out={"marker_base":hex(marker_base),"case":kind,"second_level":second_level,"direct_code":direct_code,"physical_mirror_backing":physical_mirror_backing,"vcpu_timers":vcpu_timers,"checks":{}}
     ports=set()
     while len(ports)<3:ports.add(port())
     qp,tp,gp=ports
@@ -52,16 +53,16 @@ def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physi
                 handler_base=0xfc00 if physical_mirror_backing else 0xf900 if direct_code else 0xf400
                 for i in range(3):
                     ww(ic(i),0)
-                    for a in (0xfd00,0xfd10,0xfd20):ww(a+2*i,0xbeef)
+                    for a in (marker_base,(marker_base+0x10),(marker_base+0x20)):ww(a+2*i,0xbeef)
                     # Native vector addresses from IC16..18. JMPS to local RAM handler.
                     program(4*(16+i),(0x00fa,handler_base+0x40*i))
                 out["initial_ic"]=[rw(ic(i)) for i in range(3)]
                 for i in range(3):
-                    code=mov_out(4,0xfd00+2*i)+mov_in(5,0xff10)+mov_out(5,0xfd10+2*i)+mov_in(5,0xfe12)+mov_out(5,0xfd20+2*i)+RETI
+                    code=mov_out(4,marker_base+2*i)+mov_in(5,0xff10)+mov_out(5,(marker_base+0x10)+2*i)+mov_in(5,0xfe12)+mov_out(5,(marker_base+0x20)+2*i)+RETI
                     if kind=="nesting" and i==0:
-                        code=mov_imm(6,1)+mov_in(5,0xfe12)+mov_out(5,0xfd20)+bitop(ic(1),7,True)+N*12+mov_imm(6,2)+RETI
+                        code=mov_imm(6,1)+mov_in(5,0xfe12)+mov_out(5,(marker_base+0x20))+bitop(ic(1),7,True)+N*12+mov_imm(6,2)+RETI
                     if kind=="nesting" and i==1:
-                        code=mov_out(6,0xfd02)+mov_in(5,0xff10)+mov_out(5,0xfd12)+mov_in(5,0xfe12)+mov_out(5,0xfd22)+RETI
+                        code=mov_out(6,(marker_base+2))+mov_in(5,0xff10)+mov_out(5,(marker_base+0x12))+mov_in(5,0xfe12)+mov_out(5,(marker_base+0x22))+RETI
                     program(handler_base+0x40*i,code)
                 if kind=="latency":
                     for i in range(3):ww(ic(i),control(5,i,True))
@@ -83,9 +84,9 @@ def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physi
                 stop=rsp(gs,"c")
                 out["stop"]=stop[:32]
                 out["pc"]=get(0x10);out["sp"]=get(0x1a);out["psw"]=get(0x11)
-                out["entry_counts"]=[rw(0xfd00+2*i) for i in range(3)]
-                out["handler_psw"]=[rw(0xfd10+2*i) for i in range(3)]
-                out["handler_sp"]=[rw(0xfd20+2*i) for i in range(3)]
+                out["entry_counts"]=[rw(marker_base+2*i) for i in range(3)]
+                out["handler_psw"]=[rw((marker_base+0x10)+2*i) for i in range(3)]
+                out["handler_sp"]=[rw((marker_base+0x20)+2*i) for i in range(3)]
                 out["pending_after"]=[rw(ic(i)) for i in range(3)]
                 check("executed all main instructions",out["pc"],end)
                 check("main R4 finished",get(4),32)
@@ -119,7 +120,7 @@ def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physi
     return out
 
 if __name__=="__main__":
-    p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path);p.add_argument("--report",required=True,type=pathlib.Path);p.add_argument("--direct-code",action="store_true");p.add_argument("--vcpu-timers",action="store_true");p.add_argument("--physical-mirror-backing",action="store_true");a=p.parse_args()
-    result=[run(a.qemu,a.board,k,0,a.direct_code,a.vcpu_timers,a.physical_mirror_backing) for k in ("single_before","single_after","cancel","latency")]+[run(a.qemu,a.board,"nesting",x,a.direct_code,a.vcpu_timers) for x in (6,5,4)]
+    p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path);p.add_argument("--report",required=True,type=pathlib.Path);p.add_argument("--direct-code",action="store_true");p.add_argument("--vcpu-timers",action="store_true");p.add_argument("--physical-mirror-backing",action="store_true");p.add_argument("--marker-base",type=lambda x:int(x,0),default=0xfd00,choices=(0xfd00,0xf700));a=p.parse_args()
+    result=[run(a.qemu,a.board,k,0,a.direct_code,a.vcpu_timers,a.physical_mirror_backing,a.marker_base) for k in ("single_before","single_after","cancel","latency")]+[run(a.qemu,a.board,"nesting",x,a.direct_code,a.vcpu_timers,a.physical_mirror_backing,a.marker_base) for x in (6,5,4)]
     s=json.dumps(result,indent=2);a.report.write_text(s+"\n",encoding="utf-8");print(s)
     assert all(x["pass"] for x in result),"Interrupt controller physical expectations failed"
