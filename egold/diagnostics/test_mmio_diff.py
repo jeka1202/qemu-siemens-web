@@ -169,6 +169,23 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(edges[0]["candidates"][0]["decoder_kinds"],["JMPR"])
         self.assertEqual(edges[1]["association"],"indirect_candidate")
         self.assertEqual(edges[1]["candidates"][0]["decoder_kinds"],["RETS"])
+    def test_runtime_edge_serial_matching(self):
+        rows=["egold-b102-decoder tb=91ef8a pc=91ef90 kind=JMPR cc=3 extended=-1",
+              "egold-c55-cc7 virtual_ns=150 pc=dc9e6c code=b102",
+              "egold-b102-path ns=150 snapshot=1 expected_pc=dc9e6c entries=3 edges=2",
+              "egold-b102-path-entry snapshot=1 index=0 pc=91ef8a repeat=2 serial=100",
+              "egold-b102-path-entry snapshot=1 index=1 pc=91ef92 repeat=1 serial=101",
+              "egold-b102-path-entry snapshot=1 index=2 pc=dc9e6c repeat=1 serial=102",
+              "egold-b102-runtime-edge snapshot=1 index=0 serial=100 tb=91ef8a pc=91ef90 slot=1 target=91ef92",
+              "egold-b102-runtime-edge snapshot=1 index=1 serial=101 tb=91ef92 pc=91ef96 slot=3 target=dc9e6c"]
+        p=summarize_provenance(rows,[])["b102_path"]["linked"][0]
+        self.assertTrue(p["runtime_edges_complete"])
+        self.assertEqual([e["association"] for e in p["runtime_associations"]],["executed_match","executed_match"])
+        self.assertEqual(p["runtime_associations"][0]["condition_selectors"][0]["cc"],3)
+        self.assertEqual(p["runtime_associations"][1]["slot"],3)
+        rows[-1]=rows[-1].replace("target=dc9e6c","target=dc9e66")
+        self.assertEqual(summarize_provenance(rows,[])["b102_path"]["linked"][0]["runtime_associations"][1]["association"],"target_mismatch")
+        self.assertFalse(summarize_provenance(rows[:-1],[])["b102_path"]["linked"][0]["runtime_edges_complete"])
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
