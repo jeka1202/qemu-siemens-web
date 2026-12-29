@@ -251,9 +251,53 @@ static struct {
 } egold_edges[EGOLD_PATH_CAP];
 static unsigned egold_edges_next, egold_edges_used;
 
+/* Compare only bounded executed TB prefixes around the actual IC41 vector.
+ * Prior windows are overwritten; no guest data or complete trace retained. */
+#define EGOLD_VECTOR_CAP 4
+#define EGOLD_VECTOR_TB_CAP 48
+static struct {
+    uint64_t start_serial;
+    int64_t ns;
+    unsigned used;
+    bool capped;
+    struct { uint32_t pc; unsigned repeat; } entries[EGOLD_VECTOR_TB_CAP];
+} egold_vector[EGOLD_VECTOR_CAP];
+static unsigned egold_vector_next, egold_vector_used;
+static uint64_t egold_vector_total;
+
+static void egold_vector_record(uint32_t pc)
+{
+    if (pc == 0xa4) {
+        unsigned i = egold_vector_next;
+        egold_vector[i].start_serial = egold_tb_serial;
+        egold_vector[i].ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        egold_vector[i].used = 0;
+        egold_vector[i].capped = false;
+        egold_vector_next = (i + 1) % EGOLD_VECTOR_CAP;
+        if (egold_vector_used < EGOLD_VECTOR_CAP) ++egold_vector_used;
+        ++egold_vector_total;
+    }
+    if (!egold_vector_used) return;
+    unsigned i = (egold_vector_next + EGOLD_VECTOR_CAP - 1) % EGOLD_VECTOR_CAP;
+    if (egold_vector[i].capped) return;
+    unsigned n = egold_vector[i].used;
+    if (n && egold_vector[i].entries[n-1].pc == pc) {
+        if (egold_vector[i].entries[n-1].repeat < UINT_MAX) {
+            ++egold_vector[i].entries[n-1].repeat;
+        }
+    } else if (n == EGOLD_VECTOR_TB_CAP) {
+        egold_vector[i].capped = true;
+    } else {
+        egold_vector[i].entries[n].pc = pc;
+        egold_vector[i].entries[n].repeat = 1;
+        ++egold_vector[i].used;
+    }
+}
+
 void HELPER(egold_path_record)(uint32_t pc)
 {
     ++egold_tb_serial;
+    egold_vector_record(pc);
     egold_last_z_pc = egold_last_c_pc = 0;
     egold_cmp_pc = egold_cmp_left = egold_cmp_right = 0;
     unsigned last = (egold_path_next + EGOLD_PATH_CAP - 1) % EGOLD_PATH_CAP;
@@ -359,6 +403,24 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
             egold_edges[j].pc, egold_edges[j].slot, egold_edges[j].target,
             egold_edges[j].z_pc, egold_edges[j].c_pc,
             egold_edges[j].cmp_pc, egold_edges[j].cmp_left, egold_edges[j].cmp_right);
+    }
+    qemu_log_mask(LOG_GUEST_ERROR,
+        "egold-vector-summary snapshot=%u total=%" PRIu64 " retained=%u\\n",
+        snapshots, egold_vector_total, egold_vector_used);
+    for (unsigned i = 0; i < egold_vector_used; ++i) {
+        unsigned j = (egold_vector_next + EGOLD_VECTOR_CAP - egold_vector_used + i) % EGOLD_VECTOR_CAP;
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-vector-window snapshot=%u index=%u ns=%" PRId64
+            " serial=%" PRIu64 " entries=%u capped=%u\\n",
+            snapshots, i, egold_vector[j].ns,
+            egold_vector[j].start_serial, egold_vector[j].used,
+            (unsigned)egold_vector[j].capped);
+        for (unsigned k = 0; k < egold_vector[j].used; ++k) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                "egold-vector-entry snapshot=%u window=%u index=%u pc=%x repeat=%u\\n",
+                snapshots, i, k, egold_vector[j].entries[k].pc,
+                egold_vector[j].entries[k].repeat);
+        }
     }
 }
 """+a)
