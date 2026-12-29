@@ -20,8 +20,8 @@ N=(0x00cc,);RETI=(0x00fb,)
 def ic(i):return 0xff78+2*i
 def control(level,group=0,pending=False):return 0x40|(level<<2)|group|(0x80 if pending else 0)
 
-def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False):
-    out={"case":kind,"second_level":second_level,"direct_code":direct_code,"vcpu_timers":vcpu_timers,"checks":{}}
+def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physical_mirror_backing=False):
+    out={"case":kind,"second_level":second_level,"direct_code":direct_code,"physical_mirror_backing":physical_mirror_backing,"vcpu_timers":vcpu_timers,"checks":{}}
     ports=set()
     while len(ports)<3:ports.add(port())
     qp,tp,gp=ports
@@ -49,7 +49,7 @@ def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False):
                 ww(0xfe18,0x000a);ww(0xff14,0x0480);reg(0x21,0x9680)
                 reg(0x15,3);reg(0x19,0xfa00);reg(0x1a,0xfd60)
                 reg(0x1b,0xf600);reg(0x1c,0xfdfe);reg(0x11,0)
-                handler_base=0xf900 if direct_code else 0xf400
+                handler_base=0xfc00 if physical_mirror_backing else 0xf900 if direct_code else 0xf400
                 for i in range(3):
                     ww(ic(i),0)
                     for a in (0xfd00,0xfd10,0xfd20):ww(a+2*i,0xbeef)
@@ -76,7 +76,7 @@ def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False):
                     main=mov_imm(4,0)+bitop(0xff10,11,True)+N*8+bitop(ic(0),7,True)
                     if kind=="cancel":main+=bitop(0xff10,11,False)+add_imm(4,1)*32+N*3
                     else:main+=add_imm(4,1)*32+bitop(0xff10,11,False)+N*3
-                start=0xf800 if direct_code else 0xf300;end=start+2*len(main)
+                start=0xfb00 if physical_mirror_backing else 0xf800 if direct_code else 0xf300;end=start+2*len(main)
                 program(start,main+N)
                 reg(0x10,start,4)
                 assert rsp(gs,f"Z0,{end:x},2")=="OK"
@@ -119,7 +119,7 @@ def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False):
     return out
 
 if __name__=="__main__":
-    p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path);p.add_argument("--report",required=True,type=pathlib.Path);p.add_argument("--direct-code",action="store_true");p.add_argument("--vcpu-timers",action="store_true");a=p.parse_args()
-    result=[run(a.qemu,a.board,k,0,a.direct_code,a.vcpu_timers) for k in ("single_before","single_after","cancel","latency")]+[run(a.qemu,a.board,"nesting",x,a.direct_code,a.vcpu_timers) for x in (6,5,4)]
+    p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path);p.add_argument("--report",required=True,type=pathlib.Path);p.add_argument("--direct-code",action="store_true");p.add_argument("--vcpu-timers",action="store_true");p.add_argument("--physical-mirror-backing",action="store_true");a=p.parse_args()
+    result=[run(a.qemu,a.board,k,0,a.direct_code,a.vcpu_timers,a.physical_mirror_backing) for k in ("single_before","single_after","cancel","latency")]+[run(a.qemu,a.board,"nesting",x,a.direct_code,a.vcpu_timers) for x in (6,5,4)]
     s=json.dumps(result,indent=2);a.report.write_text(s+"\n",encoding="utf-8");print(s)
     assert all(x["pass"] for x in result),"Interrupt controller physical expectations failed"
