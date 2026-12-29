@@ -369,6 +369,21 @@ class TestDiff(unittest.TestCase):
         wrong=list(chain)
         wrong[1]=(1,0x9219f2,9,*chain[1][3:])
         self.assertEqual(len(result(wrong)),1)
+    def test_same_address_memory_parent(self):
+        record={"entries":[(0,0x9219b2,1),(1,0xdc9152,1),(2,0xdc915e,1),(3,0xdc9166,1),(4,0xdc91c4,1)],
+                "entry_serials":{0:20,1:22,2:23,3:24,4:30}}
+        src=[(0xdc9168,24,3,2,3,0xdc9166,3),(0xdc91d4,30,7,2,3,0xdc9166,3)]
+        origin=(2,120,3,1,0x9219b2,20,0x9219fa,2,1,3,0x9219f4,0x9219b2,20,
+                32,7,1,3,0,0,0x9219f2,0x9219b2,20)
+        chain=[(0,0x9219f4,20,32,7,1,3,0,0,0x9219f2,0x9219b2,20),
+               (1,0x9219f2,20,26,0,2,3,2,0,0xdbbfae,0xdbbfae,9)]
+        parent=(1,0xdbbfae,9,6,0,2,0,3,0,0,0,0)
+        def row(parents):
+            return summarize_gpr_window(record,(22,7,38,False),src,(0xdc915e,23,2,5,0),origin,chain,parents)["input_origin"]["writer_instruction"]["primary_operand_chain"][1]
+        self.assertEqual(row([parent])["memory_parent"]["kind"],"MOV_posti")
+        self.assertEqual(row([parent])["memory_parent"]["source_mapping"],"xbus_ram")
+        self.assertNotIn("memory_parent",row([parent,parent]))
+        self.assertNotIn("memory_parent",row([(1,0xdbbfae,10,*parent[3:])]))
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
