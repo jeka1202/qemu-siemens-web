@@ -385,11 +385,12 @@ INSN_PATTERN=re.compile(r"egold-mmio-insn pc=([0-9a-fA-F]+) kind=([A-Za-z0-9_]+)
 IO_ADDRESS_PATTERN=re.compile(r"egold-io-address pc=([0-9a-f]+) addr=([0-9a-f]+) rw=([RW])",re.I)
 CC7_PATTERN=re.compile(r"egold-c55-cc7 virtual_ns=(\d+) pc=([0-9a-f]+) code=([0-9a-f]+)",re.I)
 DOMINANT_IC={0xff9c:"IC32",0xff60:"IC34",0xff6c:"IC42"}
-PATH_HEADER=re.compile(r"egold-b102-path ns=(\d+) snapshot=(\d+) (?:pc|expected_pc)=([0-9a-f]+) entries=(\d+)",re.I)
-PATH_ENTRY=re.compile(r"egold-b102-path-entry snapshot=(\d+) index=(\d+) pc=([0-9a-f]+) repeat=(\d+)",re.I)
+PATH_HEADER=re.compile(r"egold-b102-path ns=(\d+) snapshot=(\d+) (?:pc|expected_pc)=([0-9a-f]+) entries=(\d+)(?: edges=(\d+))?",re.I)
+PATH_ENTRY=re.compile(r"egold-b102-path-entry snapshot=(\d+) index=(\d+) pc=([0-9a-f]+) repeat=(\d+)(?: serial=(\d+))?",re.I)
 
-B102_DECODER=re.compile(r"egold-b102-decoder tb=([0-9a-f]+) pc=([0-9a-f]+) kind=([A-Z]+)",re.I)
+B102_DECODER=re.compile(r"egold-b102-decoder tb=([0-9a-f]+) pc=([0-9a-f]+) kind=([A-Z]+)(?: cc=(-?\d+) extended=(-?\d+))?",re.I)
 B102_EDGE=re.compile(r"egold-b102-edge tb=([0-9a-f]+) pc=([0-9a-f]+) slot=([012]) target=([0-9a-f]+)",re.I)
+B102_RUNTIME_EDGE=re.compile(r"egold-b102-runtime-edge snapshot=(\d+) index=(\d+) serial=(\d+) tb=([0-9a-f]+) pc=([0-9a-f]+) slot=([01234]) target=([0-9a-f]+)",re.I)
 B102_SELECTED=frozenset((0x91ef8a,0x91ef92,0x91ef9a,0x91efa2,0x91f506,0x977b1c,0x977b1e,0x977b2a,0x977b2e,0x91f55a,0xdc91c4,0xdc9376,0xdc938a,0xdc9e62,0xdc9e66,0xdc9e6c))
 B102_KINDS=frozenset(("JB","JNB","JBC","JNBS","JMPR","JMPA","JMPS","JMPI","CALLA","CALLR","CALLS","CALLI","PCALL","TRAP","RET","RETS","RETP","RETI"))
 
@@ -418,6 +419,35 @@ def associate_path_edges(entries, edges, decoders):
                        "candidates":candidates[:8],"candidate_count":len(candidates)})
     return result
 
+def associate_runtime_edges(record, decoders, conditions):
+    """Match actual selected exit helper by exact TB serial and next entry."""
+    entries=record["entries"][-16:]
+    serials=record["entry_serials"]
+    edges=record["edge_records"]
+    if record["expected_edges"] is None:
+        return None,[]
+    complete=(len(edges)==record["expected_edges"] and
+              [e[0] for e in edges]==list(range(len(edges))))
+    result=[]
+    if not complete:return False,result
+    for (i,src,_),(j,dst,next_repeat) in zip(entries,entries[1:]):
+        serial,next_serial=serials.get(i),serials.get(j)
+        candidates=[e for e in edges if e[1]==serial and e[2]==src]
+        row={"from_tb":hex(src),"next_tb":hex(dst),"candidate_count":len(candidates)}
+        if serial is None or next_serial is None or next_serial-next_repeat+1!=serial+1:
+            row["association"]="serial_gap"
+        elif len(candidates)!=1:
+            row["association"]="missing" if not candidates else "ambiguous"
+        else:
+            _,_,_,pc,slot,target=candidates[0]
+            row.update({"association":"executed_match" if target==dst else "target_mismatch",
+                        "instruction_pc":hex(pc),"slot":slot,"target":hex(target),
+                        "decoder_kinds":sorted(decoders.get((src,pc),set())),
+                        "condition_selectors":[{"kind":kind,"cc":cc,"extended":ext}
+                            for kind,cc,ext in sorted(conditions.get((src,pc),set()))]})
+        result.append(row)
+    return complete,result
+
 def summarize_provenance(lines, events):
     """IRQ service and decoder metadata; not real-silicon observations."""
     counts=Counter()
@@ -435,6 +465,7 @@ def summarize_provenance(lines, events):
     paths={}
     branch_edges=set()
     branch_decoders={}
+    branch_conditions={}
     branch_metadata_truncated=False
     truncated=False
     for line in lines:
@@ -446,24 +477,35 @@ def summarize_provenance(lines, events):
             ic_streak=0
         header=PATH_HEADER.search(line)
         if header:
-            ns,ordinal,pc,entries=header.groups()
+            ns,ordinal,pc,entries,expected_edges=header.groups()
             if int(pc,16)==0xdc9e6c and 1<=int(ordinal)<=8 and 0<=int(entries)<=128:
-                paths[int(ordinal)]={"ns":int(ns),"expected_entries":int(entries),"entries":[]}
+                paths[int(ordinal)]={"ns":int(ns),"expected_entries":int(entries),"entries":[],
+                    "entry_serials":{},"expected_edges":int(expected_edges) if expected_edges is not None else None,"edge_records":[]}
         entry=PATH_ENTRY.search(line)
         if entry:
-            ordinal,index,pc,repeat=entry.groups()
+            ordinal,index,pc,repeat,serial=entry.groups()
             record=paths.get(int(ordinal))
             if record is not None and int(index)<128 and int(pc,16)<=0xffffff and 0<int(repeat)<=0xffffffff:
                 if len(record["entries"])<128:
                     record["entries"].append((int(index),int(pc,16),int(repeat)))
+                    if serial is not None:record["entry_serials"][int(index)]=int(serial)
+        rt=B102_RUNTIME_EDGE.search(line)
+        if rt:
+            ordinal,index,serial,tb,pc,slot,target=rt.groups()
+            record=paths.get(int(ordinal))
+            tb,pc,slot,target=int(tb,16),int(pc,16),int(slot),int(target,16)
+            if record is not None and tb in B102_SELECTED and pc<=0xffffff and target<=0xffffff and int(index)<32 and len(record["edge_records"])<32:
+                record["edge_records"].append((int(index),int(serial),tb,pc,slot,target))
         if "egold-b102-flow truncated" in line:
             branch_metadata_truncated=True
         decoder=B102_DECODER.search(line)
         if decoder:
-            tb,pc,kind=decoder.groups()
+            tb,pc,kind,cc,extended=decoder.groups()
             tb,pc,kind=int(tb,16),int(pc,16),kind.upper()
             if tb in B102_SELECTED and pc<=0xffffff and kind in B102_KINDS:
                 branch_decoders.setdefault((tb,pc),set()).add(kind)
+                if cc is not None and -1<=int(cc)<=15 and -1<=int(extended)<=1:
+                    branch_conditions.setdefault((tb,pc),set()).add((kind,int(cc),int(extended)))
         edge=B102_EDGE.search(line)
         if edge:
             tb,pc,slot,dst=edge.groups()
@@ -516,10 +558,12 @@ def summarize_provenance(lines, events):
         entries=record["entries"]
         complete=(len(entries)==record["expected_entries"] and
                   [i for i,_,_ in entries]==list(range(len(entries))))
+        runtime_complete,runtime_assoc=associate_runtime_edges(record,branch_decoders,branch_conditions) if complete else (False,[])
         linked.append({"snapshot":ordinal,"before_cc7_ns":marker-record["ns"],"relative_to_cc7_ns":record["ns"]-marker,
             "complete":complete,"entries":len(entries),"distinct_pcs":len({pc for _,pc,_ in entries}),
             "last_blocks":[{"pc":hex(pc),"consecutive_tb_entries":n} for _,pc,n in entries[-16:]] if complete else [],
-            "edge_associations":associate_path_edges(entries[-16:],branch_edges,branch_decoders) if complete else []})
+            "edge_associations":associate_path_edges(entries[-16:],branch_edges,branch_decoders) if complete else [],
+            "runtime_edges_complete":runtime_complete,"runtime_associations":runtime_assoc})
     return {"source":"emulated ITC callbacks; decoder categories paired with observed CPU MMIO PCs",
             "b102_path":{"source":"bounded executed translation-block history linked to observed CC7 marker; not stack trace or instruction bytes",
                 "snapshots":len(paths),"b102_markers":len(b102_ns),"linked":linked,
