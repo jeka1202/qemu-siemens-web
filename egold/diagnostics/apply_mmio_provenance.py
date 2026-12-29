@@ -176,50 +176,52 @@ static bool egold_b102_selected_tb(DisasContext *ctx) {
     }
 }
 
+/* Translated metadata can repeat because of TB variants. Deduplicate exact
+ * rows rather than exhausting the cap upon repeated recompilation. Runtime
+ * helpers are emitted independently, on every selected translation. */
+static void egold_b102_log_once(char *line) {
+    static GHashTable *seen;
+    static bool truncated;
+    if (!seen) seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    if (g_hash_table_contains(seen, line)) {
+        g_free(line);
+        return;
+    }
+    if (g_hash_table_size(seen) >= 4096) {
+        if (!truncated) {
+            qemu_log_mask(LOG_GUEST_ERROR, "egold-b102-flow truncated\n");
+            truncated = true;
+        }
+        g_free(line);
+        return;
+    }
+    g_hash_table_add(seen, line);
+    qemu_log_mask(LOG_GUEST_ERROR, "%s", line);
+}
+
 static void egold_b102_flag_writer(DisasContext *ctx, unsigned mask) {
-    static unsigned count;
     if (!egold_b102_selected_tb(ctx)) return;
     gen_helper_egold_runtime_flags(tcg_env, tcg_constant_i32(ctx->pc),
         tcg_constant_i32(mask));
-    if (count < 1024) {
-        ++count;
-        qemu_log_mask(LOG_GUEST_ERROR,
-            "egold-b102-flag-writer tb=%06x pc=%06x kind=%s op=%d mask=%u\n",
-            (unsigned)ctx->base.pc_first, ctx->pc,
-            ctx->egold_flag_kind ? ctx->egold_flag_kind : "unknown",
-            ctx->egold_flag_op, mask);
-    } else if (count == 1024) {
-        ++count;
-        qemu_log_mask(LOG_GUEST_ERROR, "egold-b102-flow truncated\n");
-    }
+    egold_b102_log_once(g_strdup_printf(
+        "egold-b102-flag-writer tb=%06x pc=%06x kind=%s op=%d mask=%u\n",
+        (unsigned)ctx->base.pc_first, ctx->pc,
+        ctx->egold_flag_kind ? ctx->egold_flag_kind : "unknown",
+        ctx->egold_flag_op, mask));
 }
 
 static void egold_b102_decoder(DisasContext *ctx, const char *kind, int cc, int extended) {
-    static unsigned count;
     if (!egold_b102_selected_tb(ctx)) return;
-    if (count < 1024) {
-        ++count;
-        qemu_log_mask(LOG_GUEST_ERROR,
-            "egold-b102-decoder tb=%06x pc=%06x kind=%s cc=%d extended=%d\n",
-            (unsigned)ctx->base.pc_first, ctx->pc, kind, cc, extended);
-    } else if (count == 1024) {
-        ++count;
-        qemu_log_mask(LOG_GUEST_ERROR, "egold-b102-flow truncated\n");
-    }
+    egold_b102_log_once(g_strdup_printf(
+        "egold-b102-decoder tb=%06x pc=%06x kind=%s cc=%d extended=%d\n",
+        (unsigned)ctx->base.pc_first, ctx->pc, kind, cc, extended));
 }
 
 static void egold_b102_edge(DisasContext *ctx, unsigned slot, uint32_t target) {
-    static unsigned count;
     if (!egold_b102_selected_tb(ctx)) return;
-    if (count < 2048) {
-        ++count;
-        qemu_log_mask(LOG_GUEST_ERROR,
-            "egold-b102-edge tb=%06x pc=%06x slot=%u target=%06x\n",
-            (unsigned)ctx->base.pc_first, ctx->pc, slot, target);
-    } else if (count == 2048) {
-        ++count;
-        qemu_log_mask(LOG_GUEST_ERROR, "egold-b102-flow truncated\n");
-    }
+    egold_b102_log_once(g_strdup_printf(
+        "egold-b102-edge tb=%06x pc=%06x slot=%u target=%06x\n",
+        (unsigned)ctx->base.pc_first, ctx->pc, slot, target));
 }
 
 static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 target) {
@@ -269,6 +271,32 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
         op="a->op" if name.startswith("ALU_") else "-1"
         return m.group(0)+f'\n    if (!ctx->egold_flag_kind) {{ ctx->egold_flag_kind = "{name}"; ctx->egold_flag_op = {op}; }}'
     s=re.sub(r"static bool trans_([A-Z][A-Za-z0-9_]*)\(DisasContext \*ctx, arg_[A-Za-z0-9_]+ \*[A-Za-z_][A-Za-z0-9_]*\) \{",flag_annotate,s)
+    # Observe actual translated GPR stores, keyed by the same bank pointer
+    # and byte range used for the compared operand. Only bounded runtime
+    # caller windows are retained; no data values or host addresses logged.
+    a="    tcg_gen_st16_i32(value, ctx->write_bank, n * 2);"
+    s=once(s,a,a+r'''
+    if (g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
+        gen_helper_egold_gpr_write(ctx->write_bank, tcg_constant_i32(n * 2),
+            tcg_constant_i32(2), tcg_constant_i32(ctx->pc));
+    }
+''')
+    a="        tcg_gen_st8_i32(value, ctx->write_bank, n);"
+    s=once(s,a,a+r'''
+        if (g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
+            gen_helper_egold_gpr_write(ctx->write_bank, tcg_constant_i32(n),
+                tcg_constant_i32(1), tcg_constant_i32(ctx->pc));
+        }
+''')
+    a="static bool trans_ALU_rd(DisasContext *ctx, arg_ALU_rd *a) {"
+    s=once(s,a,a+r'''
+    if (g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0 &&
+        a->op == ALU_CMP && (ctx->pc == 0xdc9168 || ctx->pc == 0xdc91d4)) {
+        gen_helper_egold_gpr_compare(ctx->write_bank,
+            tcg_constant_i32(a->byte ? a->n : a->n * 2),
+            tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc));
+    }
+''')
     # Runtime source class for eight already confirmed CMPs, not operand
     # addresses, values or register indices. No second data access.
     a="static bool trans_ALU_rd(DisasContext *ctx, arg_ALU_rd *a) {"
