@@ -569,10 +569,11 @@ def summarize_vector_windows(record, ack_times, marker, decoders=None, condition
     return result
 
 GPR_WINDOW_PATTERN=re.compile(r"egold-gpr-window snapshot=(\d+) start_serial=(\d+) phase=(\d+) writes=(\d+) truncated=([01])")
+INPUT_ORIGIN_PATTERN=re.compile(r"egold-input-origin snapshot=(\d+) mapping=([0-7]) retained=(\d+) mask=([0-3]) same=([01]) writer_tb=([0-9a-f]+) writer_serial=(\d+)")
 FIRST_INPUT_PATTERN=re.compile(r"egold-first-input snapshot=(\d+) pc=([0-9a-f]+) serial=(\d+) width=([12]) region=([1-5]) public_addr=([0-9a-f]+)")
 GPR_SOURCE_PATTERN=re.compile(r"egold-gpr-source snapshot=(\d+) pc=([0-9a-f]+) serial=(\d+) phase=(\d+) width=([12]) mask=([0-3]) writer_pc=([0-9a-f]+) writer_phase=(\d+)")
 
-def summarize_gpr_window(record, window, sources, first_input=None):
+def summarize_gpr_window(record, window, sources, first_input=None, input_origin=None):
     """Selected actual translated GPR stores only, not complete memory provenance."""
     if not window:return None
     start,phase,writes,truncated=window
@@ -597,7 +598,19 @@ def summarize_gpr_window(record, window, sources, first_input=None):
         input_row={"pc":hex(pc),"serial_linked":input_linked,"width":width,
             "region":("unknown","internal_ram","xbus_ram","selected_public_mmio","sfr_window","other_memory")[region],
             "public_mmio_address":hex(addr) if region==3 and addr else None}
-    return {"complete":linked and all(r["serial_linked"] for r in rows) and len({r["compare_pc"] for r in rows})==len(rows),"first_call_input":input_row,
+    origin_row=None
+    if input_origin and input_row and input_row["serial_linked"]:
+        mapping,retained,mask,same,tb,writer_serial=input_origin
+        source_serial=first_input[1]
+        writer_ok=bool(same and mask==(1<<first_input[2])-1 and tb and 0<writer_serial<=source_serial)
+        origin_row={"mapping":("unknown_or_split","core_iram","soc_local_sram","xbus_ram","readonly_rom","rom_device_direct","other_ram","io_or_unassigned")[mapping],
+            "retained_data_stores":retained,"observed_store_bytes":mask.bit_count(),
+            "single_same_address_store":writer_ok,
+            "writer_tb":hex(tb) if writer_ok else None,
+            "writer_tb_distance":source_serial-writer_serial if writer_ok else None,
+            "writer_tb_in_path":bool(writer_ok and any(pc==tb and record["entry_serials"].get(i)==writer_serial for i,pc,n in record["entries"])),
+            "warning":"Ordinary translated memory stores at same effective address only; aliases and other writers not covered."}
+    return {"complete":linked and all(r["serial_linked"] for r in rows) and len({r["compare_pc"] for r in rows})==len(rows),"first_call_input":input_row,"input_origin":origin_row,
         "writes":writes,"truncated":bool(truncated),"sources":rows,
         "warning":"Last observed translated GPR store to the same backing bytes only. Direct memory aliases, PEC and helper writes are not covered; no guest values or host addresses."}
 
@@ -651,6 +664,7 @@ def summarize_provenance(lines, events):
     gpr_windows={}
     gpr_sources={}
     first_inputs={}
+    input_origins={}
     paths={}
     branch_edges=set()
     branch_decoders={}
@@ -664,6 +678,12 @@ def summarize_provenance(lines, events):
             ordinal,start,phase,writes,loss=map(int,gw.groups())
             if 1<=ordinal<=8 and 0<=phase<=7 and writes<=4096:
                 gpr_windows[ordinal]=(start,phase,writes,bool(loss))
+        oi=INPUT_ORIGIN_PATTERN.search(line)
+        if oi:
+            ordinal,mapping,retained,mask,same,tb,serial=oi.groups()
+            ordinal,mapping,retained,mask,same,tb,serial=int(ordinal),int(mapping),int(retained),int(mask),int(same),int(tb,16),int(serial)
+            if 1<=ordinal<=8 and 0<=retained<=16384 and tb<=0xffffff:
+                input_origins[ordinal]=(mapping,retained,mask,same,tb,serial)
         fi=FIRST_INPUT_PATTERN.search(line)
         if fi:
             ordinal,pc,serial,width,region,addr=fi.groups()
@@ -821,7 +841,7 @@ def summarize_provenance(lines, events):
             "caller_associations":associate_caller_edges(record,branch_decoders,branch_conditions,flag_writers) if complete else None,
             "vector_prefix_comparison":summarize_vector_windows(record,ack_times,marker,branch_decoders,branch_conditions,flag_writers) if complete else None,
             "ic41_context":summarize_ic41_context(context_records,ack_times,marker,context_truncated),
-            "gpr_provenance":summarize_gpr_window(record,gpr_windows.get(ordinal),gpr_sources.get(ordinal,[]),first_inputs.get(ordinal))})
+            "gpr_provenance":summarize_gpr_window(record,gpr_windows.get(ordinal),gpr_sources.get(ordinal,[]),first_inputs.get(ordinal),input_origins.get(ordinal))})
     return {"source":"emulated ITC callbacks; decoder categories paired with observed CPU MMIO PCs",
             "b102_path":{"source":"bounded executed translation-block history linked to observed CC7 marker; not stack trace or instruction bytes",
                 "snapshots":len(paths),"b102_markers":len(b102_ns),"linked":linked,
