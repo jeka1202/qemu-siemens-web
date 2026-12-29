@@ -15,18 +15,19 @@ def qtest(sock):
         return reply
     return call
 
-def verify(binary, board, mib, pid):
+def verify(binary, board, mib, pid, native_upstream=False):
     report = {"mib": mib, "pid": hex(pid), "synthetic": True,
-              "upper_address_lines_strapped_low": True}
+              "upper_address_lines_strapped_low": True, "native_upstream": native_upstream}
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         config = root / "nor-test.toml"
         # A0 and BHE select byte lanes; flash word A0 maps to SoC byte A1.
         wires = 'A21 = "GND"' + (', A22 = "GND"' if mib == 16 else '')
+        legacy_prop = '' if native_upstream else ', c166-byte-writes = true'
         config.write_text(board.read_text(encoding="utf-8") + f"""
 [peripheral.FLASH0]
 type = "cfi-flash"
-props = {{ vid = 0x0001, pid = 0x227e, pid2 = 0x2212, pid3 = 0x2200, c166-byte-writes = true }}
+props = {{ vid = 0x0001, pid = 0x227e, pid2 = 0x2212, pid3 = 0x2200{legacy_prop} }}
 pins = {{
     CE = "CS_FLASH_1",
     OE = "RD",
@@ -74,8 +75,9 @@ pins = {{
                     writeb(base+0x555,0x55)
                     writeb(base+0xaaa,0x90)
                     report["id"]=[hex(readw(base+n)) for n in (0,2,0x1c,0x1e)]
-                    report["experimental_c60_id_alias"]=hex(readw(base+8))
-                    assert report["experimental_c60_id_alias"]=="0x1"
+                    if not native_upstream:
+                        report["experimental_c60_id_alias"]=hex(readw(base+8))
+                        assert report["experimental_c60_id_alias"]=="0x1"
                     writeb(base,0xf0)
                     report["array_after_id"]=[hex(readw(base+0x100)),hex(readw(base+0x102))]
                     writeb(base+0xaa,0x98)
@@ -109,8 +111,9 @@ if __name__ == "__main__":
     parser.add_argument("qemu", type=pathlib.Path)
     parser.add_argument("board", type=pathlib.Path)
     parser.add_argument("--report", type=pathlib.Path, required=True)
+    parser.add_argument("--native-upstream",action="store_true")
     a = parser.parse_args()
-    results = [verify(a.qemu, a.board, m, pid) for m,pid in ((16,0x227e),)]
+    results = [verify(a.qemu, a.board, m, pid,a.native_upstream) for m,pid in ((16,0x227e),)]
     s=json.dumps(results,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8")
     print(s)
