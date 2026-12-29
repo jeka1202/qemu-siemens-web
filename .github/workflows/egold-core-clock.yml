@@ -1,0 +1,39 @@
+name: E-Gold physical core clock and bus timing baseline
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-core-clock.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  core-timing:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.49-j3-read-command-win-x64
+          run-id: 52432989650
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pkg = "Siemens-EGold-0.49-j3-read-command-win-x64"
+          $expected = (Get-Content "$pkg.zip.sha256").Split(' ')[0]
+          if ((Get-FileHash "$pkg.zip" -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "SHA mismatch" }
+          Expand-Archive "$pkg.zip" dist
+          $root = "dist/$pkg"
+          python egold/diagnostics/test_core_clock.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report core-clock-baseline.json
+          if ($LASTEXITCODE -ne 0) { throw "Core clock physical timing differs or invalid harness" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-core-clock-status-only
+          path: core-clock-baseline.json
+          retention-days: 14
