@@ -472,6 +472,19 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(half["categories"],[{"route":"loopback_with_external_tx","bits":8,"count":1}])
         self.assertEqual(half["config_counts"][0]["lb"],1)
         self.assertEqual(half["config_examples"][0]["virtual_ns"],100)
+        gpio=summarize_pcf8812(["egold-gpio-state virtual_ns=10 port=7 bit=3 func=0 dir=1 level=0",
+           "egold-ssc-dispatch route=3 bits=8 virtual_ns=50",
+           "egold-gpio-state virtual_ns=100 port=7 bit=3 func=0 dir=1 level=1",
+           "egold-ssc-dispatch route=3 bits=16 virtual_ns=150",
+           "egold-gpio-state virtual_ns=200 port=7 bit=3 func=1 dir=1 level=0",
+           "egold-ssc-dispatch route=3 bits=8 virtual_ns=220",
+           "egold-ssc-dispatch route=0 bits=8 virtual_ns=300"])["gpio_context"]
+        self.assertEqual(gpio["timed_bus_dispatches"],3)
+        self.assertEqual(gpio["toggling_driven_pins"],1)
+        row=next(r for r in gpio["pins"] if r["pin"]=="P7.3")
+        self.assertEqual((row["low_transfers"],row["high_transfers"],row["not_gpio_output_or_unobserved_transfers"]),(1,1,1))
+        self.assertEqual(row["transfers_with_state_change_within_100us"],1)
+
 
         self.assertEqual(dispatch["categories"],[
             {"route":"loopback","bits":8,"count":2},{"route":"external_bus","bits":16,"count":1},
