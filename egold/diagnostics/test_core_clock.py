@@ -42,17 +42,18 @@ def verify(binary,board,kind,divider,vcpu_timers=False):
                 assert report["core_selection"]==(0x100 if divider==2 else 0)
                 assert report["gpt_selection"]==0x200
                 start=0x40000 if kind=="onchip" else 0x60000
-                words=N*NOP_COUNT+bitop(0xff48,6,False)
+                # The guest itself starts and stops T6; no host socket/GDB interval is measured.
+                words=bitop(0xff48,6,True)+N*NOP_COUNT+bitop(0xff48,6,False)
                 data=b"".join(w.to_bytes(2,"little") for w in words+N)
                 for idx in range(0,len(data),512):
                     part=data[idx:idx+512]
                     assert t(f"write 0x{start+idx:x} {len(part)} 0x{part.hex()}")=="OK"
                 end=start+len(words)*2
-                assert rw(start)==N[0] and rw(end)==N[0]
+                assert rw(start)==words[0] and rw(end)==N[0]
                 reg(0x10,start,4);assert rsp(gs,f"Z0,{end:x},2")=="OK"
                 # T6 independent fastest reference: oscillator divided by 2.
                 # Guest stops it before breakpoint, avoiding debugger warps.
-                ww(0xff48,0);ww(0xfe48,0);ww(0xff48,0x0840)
+                ww(0xff48,0);ww(0xfe48,0);ww(0xff48,0x0800)
                 rsp(gs,"c")
                 if get(0x10)!=end:raise RuntimeError("fixture did not retire")
                 report["t6_ticks"]=rw(0xfe48)
