@@ -16,7 +16,19 @@ def summarize_pcf8812(lines):
     explicit_resets=implicit_resets=samples=total=max_epoch=current=0
     select_events=cd_events=route_calls=0
     route=Counter();ssc_dispatch=Counter();ssc_config=Counter();ssc_config_examples=[]
+    pin_state={};pin_last_change={};pin_counts={};gpio_events=timed_bus_dispatches=0
     for line in lines:
+        pin=re.search(r"\begold-gpio-state virtual_ns=(-?\d+) port=(\d+) bit=(\d+) func=([0-3]) dir=([01]) level=([01])",line)
+        if pin:
+            ns,port,bit,func,direction,level=map(int,pin.groups())
+            if 0<=port<=8 and 0<=bit<16:
+                key=(port,bit)
+                state=(func,direction,level)
+                if key in pin_state and pin_state[key]!=state:
+                    pin_last_change[key]=ns
+                pin_state[key]=state
+                gpio_events+=1
+            continue
         cfg=re.search(r"\begold-ssc-config old_en=([01]) en=([01]) master=([01]) lb=([01]) bits=(\d+) virtual_ns=(-?\d+)",line)
         if cfg:
             old_en,en,master,lb,bits,ns=map(int,cfg.groups())
@@ -26,9 +38,18 @@ def summarize_pcf8812(lines):
                 if len(ssc_config_examples)<128 and (not ssc_config_examples or key!=ssc_config_examples[-1][0]):
                     ssc_config_examples.append((key,ns))
             continue
-        dispatch=re.search(r"\begold-ssc-dispatch route=([0123]) bits=(\d+)\b",line)
+        dispatch=re.search(r"\begold-ssc-dispatch route=([0123]) bits=(\d+)(?: virtual_ns=(-?\d+))?\b",line)
         if dispatch and 1<=int(dispatch[2])<=16:
-            ssc_dispatch[(int(dispatch[1]),int(dispatch[2]))]+=1
+            r,bits=int(dispatch[1]),int(dispatch[2])
+            ssc_dispatch[(r,bits)]+=1
+            if r in (1,3) and dispatch[3] is not None:
+                ns=int(dispatch[3]);timed_bus_dispatches+=1
+                for key,(func,direction,level) in pin_state.items():
+                    if func!=0 or not direction:continue
+                    sample=pin_counts.setdefault(key,Counter())
+                    sample["high" if level else "low"]+=1
+                    if key in pin_last_change and 0<=ns-pin_last_change[key]<=100000:
+                        sample["near_state_change"]+=1
             continue
         if re.search(r"\begold-pcf8812-select selected=[01]\b",line):
             select_events+=1
@@ -60,12 +81,26 @@ def summarize_pcf8812(lines):
         total+=count-current
         current=count
         max_epoch=max(max_epoch,count)
+    known={(3,11),(4,2),(8,13)}
+    toggling=[(key,v) for key,v in pin_counts.items() if v["high"] and v["low"]]
+    toggling.sort(key=lambda a:(-a[1]["near_state_change"],-min(a[1]["high"],a[1]["low"]),a[0]))
+    selected=[key for key,_ in toggling[:24]]
+    selected += [key for key in sorted(known) if key not in selected]
+    gpio_context={"gpio_state_events":gpio_events,"timed_bus_dispatches":timed_bus_dispatches,
+        "toggling_driven_pins":len(toggling),
+        "pins":[{"pin":f"P{p}.{b}","high_transfers":pin_counts.get((p,b),{}).get("high",0),
+                 "low_transfers":pin_counts.get((p,b),{}).get("low",0),
+                 "not_gpio_output_or_unobserved_transfers":timed_bus_dispatches-sum(pin_counts.get((p,b),{}).get(x,0) for x in ("high","low")),
+                 "transfers_with_state_change_within_100us":pin_counts.get((p,b),{}).get("near_state_change",0),
+                 "inherited_lcd_pin":(p,b) in known} for p,b in selected],
+        "note":"GPIO latch and direction/function in the model at SSC completion. Correlation only; no physical pin assignment."}
     return {"reset_events":explicit_resets,"implicit_counter_resets":implicit_resets,
             "aggregate_samples":samples,"accepted_bytes_observed":total,
             "max_bytes_per_observed_epoch":max_epoch,"final_epoch_bytes":current,
             "trace_observed":bool(explicit_resets or samples or route_calls or select_events or cd_events),
             "routing":{"select_transitions":select_events,"cd_transitions":cd_events,"target_calls":route_calls,
                        **{key:route[key] for key in ("selected_words","deselected_words","selected_command_words","selected_data_words","selected_reset_words","selected_framed_words")}},
+            "gpio_context":gpio_context,
             "ssc_dispatch":{"completed":sum(ssc_dispatch.values()),
                             "categories":[{"route":("loopback","external_bus","unsupported","loopback_with_external_tx")[r],"bits":b,"count":n}
                                           for (r,b),n in sorted(ssc_dispatch.items())],
@@ -738,7 +773,7 @@ def summarize_gpr_window(record, window, sources, first_input=None, input_origin
                         lsrc,lmask,lp,lt,ls=hs,hm,hpc,htb,hserial
                         if hs==2:
                             for _ in range(12):
-                                if (lsrc not in (1,2) or not lmask or not lp or not (lt in (0x9219b2,0xdbbfae) or 0x921000<=lt<0x921200 or 0x923000<=lt<0x923800 or 0xdc9e00<=lt<0xdc9f00) or
+                                if (lsrc not in (1,2) or not lmask or not lp or not (lt in (0x9219b2,0xdbbfae) or 0x921000<=lt<0x921200 or 0x923000<=lt<0x923800 or 0xdc9e00<=lt<0xdc9f00 or 0x86b200<=lt<0x86b400) or
                                     not 0<ls<=curserial or (ls==curserial and (lt!=curtb or lp>=curpc))):
                                     break
                                 parents=[r for r in origin_parents if r[:3]==(depth,lp,ls)]
