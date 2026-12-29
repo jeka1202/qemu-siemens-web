@@ -441,6 +441,17 @@ class TestDiff(unittest.TestCase):
         self.assertTrue(report["trace_observed"])
         self.assertFalse(summarize_pcf8812([])["trace_observed"])
         self.assertEqual(summarize_pcf8812(["egold-pcf8812-reset"])["accepted_bytes_observed"],0)
+        routing=summarize_pcf8812(["egold-pcf8812-select selected=1","egold-pcf8812-cd command=1",
+            "egold-pcf8812-route selected=1 command=1 reset=0 framed=0 words=1",
+            "egold-pcf8812-route selected=1 command=0 reset=0 framed=2 words=3",
+            "egold-pcf8812-route selected=0 command=0 reset=0 framed=1 words=2",
+            "egold-pcf8812-route selected=1 command=0 reset=1 framed=1 words=1"])["routing"]
+        self.assertEqual(routing["selected_command_words"],1)
+        self.assertEqual(routing["selected_data_words"],4)
+        self.assertEqual(routing["deselected_words"],2)
+        self.assertEqual(routing["selected_reset_words"],1)
+        self.assertEqual(routing["selected_framed_words"],1)
+
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
