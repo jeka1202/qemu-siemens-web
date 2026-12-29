@@ -1,5 +1,5 @@
 import unittest
-from mmio_diff import Access, parse, summary, compare
+from mmio_diff import Access, parse, summary, compare, summarize_model
 
 def line(ns,pc,addr,width,rw,value):
     return f"egold-mmio ns={ns} pc={pc:x} addr={addr:x} width={width} rw={rw} value={value:x}"
@@ -24,6 +24,20 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(d["equal_prefix"],2) # duplicate pulse site collapsed
         self.assertEqual(d["candidate_next"][1],"0xe806")
         self.assertTrue(summary(a,1)["truncated"])
+    def test_ic41_pair(self):
+        events=[Access(100,1,0xff9a,2,"R",0xc0),Access(110,2,0xff9a,2,"W",0x40),
+                Access(120,3,0xf1b2,2,"W",1),Access(197,4,0xf1b2,2,"W",0)]
+        c=summary(events)["correlations"]
+        self.assertEqual(c["adjacent_pulse_pairs"][0]["min_ns"],77)
+        self.assertEqual(c["adjacent_pulse_pairs"][0]["nearby_ic41_preceding"],1)
+        self.assertEqual(c["ic41_fields"][0]["pending"],1)
+    def test_device_callbacks(self):
+        r=summarize_model(["egold-mbox-device ns=100 event=accept off=0 select=1 busy=1 done=0 pulse=0",
+          "egold-mbox-device ns=120 event=complete off=0 select=1 busy=0 done=1 pulse=1",
+          "egold-mbox-device truncated"])
+        self.assertEqual(r["events"],2)
+        self.assertTrue(r["truncated"])
+        self.assertEqual(r["model_transitions"][1]["done"],1)
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
