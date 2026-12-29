@@ -154,6 +154,19 @@ static bool egold_b102_selected_tb(DisasContext *ctx) {
         return false;
     }
     switch (ctx->base.pc_first) {
+    case 0xdc9152:
+    case 0xdc915e:
+    case 0x86b202:
+    case 0xdc9166:
+    case 0xdc91c0:
+    case 0x86b06c:
+    case 0x91f53a:
+    case 0x91f548:
+    case 0x973fcc:
+    case 0x973fce:
+    case 0x91f554:
+    case 0x91f556:
+    case 0x91f558:
     case 0x91ef82: case 0x91ef8a: case 0x91ef92: case 0x91ef9a: case 0x91efa2:
     case 0x91f506: case 0x977b1c: case 0x977b1e: case 0x977b2a:
     case 0x977b2e: case 0x91f55a: case 0xdc91c4: case 0xdc9376:
