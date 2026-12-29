@@ -111,6 +111,10 @@ static void reset(LCDState *lcd)
     s->x = s->page = s->display_mode = 0;
     s->ram_bytes = 0;
     lcd_set_pixel_format(lcd, LCD_PIXEL_FORMAT_RGB888);
+    /* Base LCD allocates GRAM and the visible console surface here,
+     * even for an unrotated panel. Without this, the default VGA-sized
+     * placeholder stays black and PCF writes never reach the surface. */
+    lcd_set_transform(lcd, false, false);
     repaint(lcd);
 }
 
