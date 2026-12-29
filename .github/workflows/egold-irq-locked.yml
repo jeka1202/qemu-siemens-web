@@ -1,0 +1,35 @@
+name: E-Gold 0.41 physical IRQ PEC locked sequence comparison
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-irq-locked.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.41-pec-odd-win-x64
+          run-id: 52416846401
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          Expand-Archive Siemens-EGold-0.41-pec-odd-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.41-pec-odd-win-x64"
+          python egold/diagnostics/test_irq_locked.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report locked-irq-status.json
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-041-locked-irq-physical-status
+          path: locked-irq-status.json
+          retention-days: 14
