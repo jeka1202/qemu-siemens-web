@@ -222,3 +222,8 @@ Windows 0.82 build/smoke passed (run 52547546447). The actual 91ef88 JMPR NZ fol
 ### 0.101 verified; 0.102 paired caller window
 
 Run 52616502502 passed Windows build and smoke. The 32-entry earlier prefix confirms that the earlier and final occurrences of the selected CMP have unequal two-byte operands, with one ordinary observed writer in both cases at equal TB distance. The earlier 32-entry prefix starts after that writer; no claim about the earlier call's internal path is possible yet. Increase the bounded retained prefix to 64, compare the exact first-call entry and return windows only when both unique anchors and consecutive serials are present, and associate the first observed difference with the executed edge if uniquely available. Reject gaps and ambiguous anchors. No new raw guest values or behavior changes.
+
+
+### 0.102 verified; 0.103 selected first divergence
+
+Run 52619004759 confirmed the exact same paired first-call divergence in all three C55 profiles: six common TB entries, 86B0DC CMP then 86B0DE JMPA cc2, earlier target 86B1DE, final 86B0E2; 8 vs 17 entries before same caller return. Serial-linked actual exits, not reconstructed paths. This does not prove the underlying peripheral or DSP error. 0.103 adds equality-only observations at the actual earlier/final 86B0DC compare, in addition to DC9E62; match each by PC and exact runtime TB serial, retain only ordinary observed source writer and relative distance. No raw guest values, no firmware modification.
