@@ -84,21 +84,29 @@ static bool egold_b102_selected_tb(DisasContext *ctx) {
 
 static void egold_b102_decoder(DisasContext *ctx, const char *kind) {
     static unsigned count;
-    if (egold_b102_selected_tb(ctx) && count < 1024) {
+    if (!egold_b102_selected_tb(ctx)) return;
+    if (count < 1024) {
         ++count;
         qemu_log_mask(LOG_GUEST_ERROR,
             "egold-b102-decoder tb=%06x pc=%06x kind=%s\n",
             (unsigned)ctx->base.pc_first, ctx->pc, kind);
+    } else if (count == 1024) {
+        ++count;
+        qemu_log_mask(LOG_GUEST_ERROR, "egold-b102-flow truncated\n");
     }
 }
 
 static void egold_b102_edge(DisasContext *ctx, unsigned slot, uint32_t target) {
     static unsigned count;
-    if (egold_b102_selected_tb(ctx) && count < 2048) {
+    if (!egold_b102_selected_tb(ctx)) return;
+    if (count < 2048) {
         ++count;
         qemu_log_mask(LOG_GUEST_ERROR,
             "egold-b102-edge tb=%06x pc=%06x slot=%u target=%06x\n",
             (unsigned)ctx->base.pc_first, ctx->pc, slot, target);
+    } else if (count == 2048) {
+        ++count;
+        qemu_log_mask(LOG_GUEST_ERROR, "egold-b102-flow truncated\n");
     }
 }
 '''+a+'\n    egold_b102_edge(ctx, slot, target);')
