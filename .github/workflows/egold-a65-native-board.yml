@@ -1,0 +1,58 @@
+name: E-Gold A65 FW15 documented board compatibility test
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-a65-native-board.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  a65:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.106a-new-upstream-win-x64
+          run-id: 52630481852
+          github-token: ${{ github.token }}
+      - name: Optional OCR
+        continue-on-error: true
+        run: choco install tesseract --no-progress -y
+      - name: Test unchanged A65 FW15 AMD archive image
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = "Siemens-EGold-0.106a-new-upstream-win-x64.zip"
+          $expected = (Get-Content "$zip.sha256").Split(' ')[0]
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Artifact checksum mismatch" }
+          Expand-Archive $zip dist
+          $root = "dist/Siemens-EGold-0.106a-new-upstream-win-x64"
+          $img ="a65-fw15-test.bin"
+          try {
+            curl.exe -fLsS --retry 2 --max-time 120 -o $img 'https://firmware.center/firmware/Siemens/A65%20%28Puma%29/Flash%20Files/v.15/ff/A65lg91Sw15_00-100_FF-%D0%B0%D0%BC%D0%B4.bin'
+            if ($LASTEXITCODE -ne 0 -or (Get-Item $img).Length -ne 16777216) { throw "Image unavailable or size mismatch" }
+            $before=(Get-FileHash $img -Algorithm SHA256).Hash.ToLower()
+            # Siemens Puma B5E B2 sheet5: 128Mbit AMD MH and 1024Kx16
+            # PSRAM, shared 16-bit bus; sheet4 PMB7850. Epson selection and
+            # C60-derived GPIO profile remain candidates, not established.
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" $img --model "A65 FW15 native AMD candidate" --chip amd --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --capcom2-start-reload --inspect-frame --tcg-cache-mib 32 --host-timeout 120 --report a65-status.json
+            if ($LASTEXITCODE -ne 0) { throw "A65 observation failed" }
+            if ((Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $before) { throw "Original changed" }
+            $s=(Get-Content a65-status.json -Raw | ConvertFrom-Json)[0]
+            if (!$s.unchanged_image) { throw "Original image changed" }
+          } finally {
+            Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-A65-FW15-status-only
+          path: a65-status.json
+          if-no-files-found: ignore
+          retention-days: 7
