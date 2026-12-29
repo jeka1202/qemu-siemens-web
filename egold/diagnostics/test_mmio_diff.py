@@ -1,10 +1,25 @@
 import unittest
-from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram, vector_edge_associations, summarize_ic41_context, associate_caller_edges, summarize_gpr_window, summarize_pcf8812
+from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram, vector_edge_associations, summarize_ic41_context, associate_caller_edges, compare_paired_first_call, summarize_gpr_window, summarize_pcf8812
 
 def line(ns,pc,addr,width,rw,value):
     return f"egold-mmio ns={ns} pc={pc:x} addr={addr:x} width={width} rw={rw} value={value:x}"
 
 class TestDiff(unittest.TestCase):
+    def test_paired_first_call(self):
+        old=[(0,0x86b0be,1,10),(1,0x86b0c4,1,11),(2,0xdc9166,1,12)]
+        new=[(4,0x86b0be,1,48),(5,0x86b202,1,49),(6,0xdc9166,1,50)]
+        oe=[{"from_tb":"0x86b0be","next_tb":"0x86b0c4","association":"executed_match"}]
+        ne=[{"from_tb":"0x86b0be","next_tb":"0x86b202","association":"executed_match"}]
+        result=compare_paired_first_call(old,new,oe,ne)
+        self.assertTrue(result["serial_linked"])
+        self.assertFalse(result["same_path"])
+        self.assertEqual(result["common_prefix_entries"],1)
+        self.assertEqual(result["first_difference"]["earlier_exit"],oe[0])
+        self.assertEqual(result["first_difference"]["final_exit"],ne[0])
+        self.assertTrue(compare_paired_first_call(old,old,oe,oe)["same_path"])
+        self.assertFalse(compare_paired_first_call(old,[(4,0x86b0be,1,48),(5,0xdc9166,1,51)],oe,ne)["serial_linked"])
+        self.assertFalse(compare_paired_first_call(old+[(3,0x86b0be,1,13)],new,oe,ne)["serial_linked"])
+
     def test_parser_and_poll(self):
         rows=[line(i,0x800000,0xef3e,2,"R",1) for i in range(5)]
         rows += [line(5,0x800000,0xef3e,2,"R",0),line(6,1,0x123,2,"R",0xdead),
