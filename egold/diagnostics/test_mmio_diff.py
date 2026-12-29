@@ -1,10 +1,21 @@
 import unittest
-from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram, vector_edge_associations, summarize_ic41_context, associate_caller_edges, compare_paired_first_call, summarize_gpr_window, summarize_pcf8812
+from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram, vector_edge_associations, summarize_ic41_context, associate_caller_edges, compare_paired_first_call, compare_linked_operand, summarize_gpr_window, summarize_pcf8812
 
 def line(ns,pc,addr,width,rw,value):
     return f"egold-mmio ns={ns} pc={pc:x} addr={addr:x} width={width} rw={rw} value={value:x}"
 
 class TestDiff(unittest.TestCase):
+    def test_paired_operand(self):
+        old=[(0,0x86b0dc,1,10)];new=[(4,0x86b0dc,1,48)]
+        observed=(2,0,10,3,0x100,0x100,9,48,3,0x200,0x200,47)
+        result=compare_linked_operand(0x86b0dc,[observed],old,new)
+        self.assertFalse(result["equal"])
+        self.assertEqual(result["earlier_source"]["writer_pc"],"0x100")
+        self.assertEqual(result["final_source"]["writer_distance"],1)
+        self.assertIsNone(compare_linked_operand(0x86b0dc,[observed,observed],old,new))
+        self.assertIsNone(compare_linked_operand(0xdc9e62,[observed],old,new))
+        self.assertIsNone(compare_linked_operand(0x86b0dc,[observed],old,[(4,0x86b0dc,1,49)]))
+
     def test_paired_first_call(self):
         old=[(0,0x86b0be,1,10),(1,0x86b0c4,1,11),(2,0xdc9166,1,12)]
         new=[(4,0x86b0be,1,48),(5,0x86b202,1,49),(6,0xdc9166,1,50)]
