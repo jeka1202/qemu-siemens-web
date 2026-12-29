@@ -1,4 +1,4 @@
-name: E-Gold guest-time power key comparison
+name: E-Gold CAPCOM2 actual reload relation
 on:
   push:
     branches: [egold-experimental]
@@ -12,16 +12,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        trace: [light, itc]
+        trace: [light]
     runs-on: windows-2025
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          run-id: 52450142913
+          run-id: 52455092598
           github-token: ${{ github.token }}
-          name: Siemens-EGold-0.62-new-upstream-win-x64
+          name: Siemens-EGold-0.64-new-upstream-win-x64
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -30,7 +30,7 @@ jobs:
           TRACE_MODE: ${{ matrix.trace }}
         run: |
           $ErrorActionPreference = "Stop"
-          $name = "Siemens-EGold-0.62-new-upstream-win-x64"
+          $name = "Siemens-EGold-0.64-new-upstream-win-x64"
           $expected = (Get-Content "$name.zip.sha256").Split(' ')[0]
           if ((Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Archive SHA mismatch" }
           Expand-Archive "$name.zip" dist
@@ -52,6 +52,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EGold-CAPCOM2-guest-key-${{ matrix.trace }}
+          name: EGold-CAPCOM2-reload-${{ matrix.trace }}
           path: |
             c55-capcom2-counter.json
