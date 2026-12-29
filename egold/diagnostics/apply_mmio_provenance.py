@@ -357,6 +357,25 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
     TCGv_i32 value = extend_byte(load_direct_operand(ctx, source_addr, true), a->sign);
     if ({writer_guard}) gen_helper_egold_mem_source_address(tcg_env, source_addr,
         tcg_constant_i32(1), tcg_constant_i32(ctx->pc), value);''')
+    # CMPX advances the actual GPR used for the comparison, and bit field
+    # instructions write one data destination. No source claim for other
+    # decoder categories lacking an unambiguous operand probe.
+    for name in ("CMPX_i","CMPX_w","CMPX_m"):
+        a=f"static bool trans_{name}(DisasContext *ctx, arg_{name} *a) {{"
+        s=once(s,a,a+f'''
+    if ({writer_guard}) gen_helper_egold_mem_source_gpr(ctx->read_bank,
+        tcg_constant_i32(a->n * 2), tcg_constant_i32(2), tcg_constant_i32(ctx->pc));
+''')
+    for name,index in (("BSET","a->r"),("BCLR","a->r"),("BFLDL","a->q"),("BFLDH","a->q")):
+        a=f"static bool trans_{name}(DisasContext *ctx, arg_{name} *a) {{"
+        s=once(s,a,a+f'''
+    if ({writer_guard}) {{
+        ShortOperand op = decode_bitoff(ctx, {index});
+        if (op.is_gpr) gen_helper_egold_mem_source_gpr(ctx->read_bank,
+            tcg_constant_i32(op.index * 2), tcg_constant_i32(2), tcg_constant_i32(ctx->pc));
+        else gen_helper_egold_mem_source_sfr(tcg_constant_i32(ctx->pc), tcg_constant_i32(op.addr));
+    }}
+''')
     for name in ("ALU_rm","ALU_ri"):
         a=f"static bool trans_{name}(DisasContext *ctx, arg_{name} *a) {{"
         s=once(s,a,a+f'''
@@ -383,9 +402,13 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
     if ({writer_guard}) gen_helper_egold_mem_source_address(tcg_env, source_addr,
         tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc), value);
     return move_to_gpr(ctx, a->n, value, a->byte);''')
-    a="    TCGv_i32 value = load_operand(ctx, extend_pointer(ctx, pointer), a->byte);"
+    # Capture MOV_rpost data source after pointer update, so the
+    # preceding pointer GPR write is classified but not attributed to it.
+    a="    TCGv_i32 value = load_operand(ctx, extend_pointer(ctx, pointer), a->byte);\n\n    advance_pointer(ctx, a->m, pointer, operand_size(a->byte));"
     s=once(s,a,f'''    TCGv_i32 source_addr = extend_pointer(ctx, pointer);
     TCGv_i32 value = load_operand(ctx, source_addr, a->byte);
+
+    advance_pointer(ctx, a->m, pointer, operand_size(a->byte));
     if ({writer_guard}) gen_helper_egold_mem_source_address(tcg_env, source_addr,
         tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc), value);''')
     a="    TCGv_i32 value = load_direct_operand(ctx, addr, a->byte);"
@@ -396,7 +419,7 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
         "MOV_ii","MOV_posti","MOV_ipost","MOV_imem","MOV_memi","MOVBX_mr","ALU_mr","PUSH",
         "CALLS","CALLA","CALLR","CALLI","PCALL","BSET","BCLR","BFLDL","BFLDH","MOV_rr","MOV_rd","MOV_ri",
         "MOV_rm","MOV_rind","MOV_rpost","MOV_rdisp","MOVBX_rr","MOVBX_rm","ALU_rd","ALU_ri","ALU_rr",
-        "ALU_rm","ALU_rind","ALU_rpost","POP","SHL_i","SHR_i","ASHR_i","ROL_i","ROR_i","SHL_r","SHR_r","ASHR_r","ROL_r","ROR_r","NEG","NEGB","CPL","CPLB","PRIOR"))}
+        "ALU_rm","ALU_rind","ALU_rpost","POP","SHL_i","SHR_i","ASHR_i","ROL_i","ROR_i","SHL_r","SHR_r","ASHR_r","ROL_r","ROR_r","NEG","NEGB","CPL","CPLB","PRIOR","CMPX_i","CMPX_w","CMPX_m","MUL","MULU","DIV","DIVU","DIVL","DIVLU","BCMP","BMOV","BMOVN","BOR","BAND","BXOR","SCXT_ri","SCXT_rm","JB","JNB","JBC","JNBS","JMPR","JMPA","JMPS","JMPI","TRAP","RET","RETS","RETP","RETI","MAC_reg","MAC_mem","MAC_idx","COMOV","COSTORE_reg","COSTORE_mem","NOP","ATOMIC","EXTR","EXT_i","EXT_r","IDLE","PWRDN","DISWDT","SRVWDT","EINIT","SRST"))}
     def flag_annotate(m):
         name=m.group(1)
         op="a->op" if name.startswith("ALU_") else "-1"
