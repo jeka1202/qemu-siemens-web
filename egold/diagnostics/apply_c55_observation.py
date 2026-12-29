@@ -250,6 +250,46 @@ static struct {
     uint32_t tb, pc, slot, target, z_pc, c_pc, cmp_pc, cmp_left, cmp_right;
 } egold_edges[EGOLD_PATH_CAP];
 static unsigned egold_edges_next, egold_edges_used;
+#define EGOLD_EARLY_PATH_CAP 16
+#define EGOLD_EARLY_TB_CAP 32
+static struct {
+    uint64_t serial;
+    unsigned used;
+    struct { uint32_t pc; unsigned repeat; uint64_t serial; } rows[EGOLD_EARLY_TB_CAP];
+} egold_early_paths[EGOLD_EARLY_PATH_CAP];
+static unsigned egold_early_next, egold_early_used;
+
+static void egold_save_early_path(void)
+{
+    unsigned i = egold_early_next;
+    egold_early_paths[i].serial = egold_tb_serial;
+    unsigned used = MIN(egold_path_used, EGOLD_EARLY_TB_CAP);
+    egold_early_paths[i].used = used;
+    for (unsigned n = 0; n < used; ++n) {
+        unsigned j = (egold_path_next + EGOLD_PATH_CAP - used + n) % EGOLD_PATH_CAP;
+        egold_early_paths[i].rows[n].pc = egold_path[j].pc;
+        egold_early_paths[i].rows[n].repeat = egold_path[j].repeat;
+        egold_early_paths[i].rows[n].serial = egold_path[j].serial;
+    }
+    egold_early_next = (i + 1) % EGOLD_EARLY_PATH_CAP;
+    if (egold_early_used < EGOLD_EARLY_PATH_CAP) ++egold_early_used;
+}
+static void egold_emit_early_path(unsigned snapshot, uint64_t serial)
+{
+    unsigned found = EGOLD_EARLY_PATH_CAP, matches = 0;
+    for (unsigned n = 0; n < egold_early_used; ++n) {
+        unsigned i = (egold_early_next + EGOLD_EARLY_PATH_CAP - 1 - n) % EGOLD_EARLY_PATH_CAP;
+        if (egold_early_paths[i].serial == serial) { found = i; ++matches; }
+    }
+    if (matches != 1) return;
+    for (unsigned n = 0; n < egold_early_paths[found].used; ++n) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-origin-early-entry snapshot=%u root_serial=%" PRIu64 " index=%u pc=%x repeat=%u serial=%" PRIu64 "\\n",
+            snapshot, serial, n, egold_early_paths[found].rows[n].pc,
+            egold_early_paths[found].rows[n].repeat, egold_early_paths[found].rows[n].serial);
+    }
+}
+
 
 /* Compare only bounded executed TB prefixes around the actual IC41 vector.
  * Prior windows are overwritten; no guest data or complete trace retained. */
@@ -667,6 +707,8 @@ void HELPER(egold_gpr_write)(void *bank, uint32_t off, uint32_t width, uint32_t 
     egold_reg_stores[egold_reg_next].pc = pc;
     egold_reg_stores[egold_reg_next].tb = egold_current_tb;
     egold_reg_stores[egold_reg_next].serial = egold_tb_serial;
+    if (pc == 0x86b2be && egold_current_tb == 0x86b2be)
+        egold_save_early_path();
     if (egold_selected_source_tb(egold_current_tb) &&
         egold_mem_insn_pc == pc && egold_mem_insn_serial == egold_tb_serial) {
         EGoldOriginHop *hop = &egold_reg_stores[egold_reg_next].hop;
@@ -1042,6 +1084,8 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
                     snapshots, depth, link->writer_pc, link->writer_serial,
                     m->kind, m->op, m->source_kind, m->source_mask, m->region, m->public_addr,
                     m->writer_pc, m->writer_tb, m->writer_serial, m->equality, m->history, m->history_stores);
+                if (link->writer_pc == 0x86b2be && link->writer_tb == 0x86b2be)
+                    egold_emit_early_path(snapshots, link->writer_serial);
                 link = m;
             }
             if (h->source_kind != 1 || !h->source_mask || h->writer_tb != 0x9219b2 ||
