@@ -378,8 +378,8 @@ class TestDiff(unittest.TestCase):
         chain=[(0,0x9219f4,20,32,7,1,3,0,0,0x9219f2,0x9219b2,20),
                (1,0x9219f2,20,26,0,2,3,2,0,0xdbbfae,0xdbbfae,9)]
         parent=(1,0xdbbfae,9,6,0,2,0,3,0,0,0,0)
-        def row(parents,early=None):
-            return summarize_gpr_window(record,(22,7,38,False),src,(0xdc915e,23,2,5,0),origin,chain,parents,early)["input_origin"]["writer_instruction"]["primary_operand_chain"][1]
+        def row(parents,early=None,early_assoc=None):
+            return summarize_gpr_window(record,(22,7,38,False),src,(0xdc915e,23,2,5,0),origin,chain,parents,early,early_assoc)["input_origin"]["writer_instruction"]["primary_operand_chain"][1]
         self.assertEqual(row([parent])["memory_parent"]["kind"],"MOV_posti")
         self.assertEqual(row([parent])["memory_parent"]["source_mapping"],"xbus_ram")
         self.assertNotIn("memory_parent",row([parent,parent]))
@@ -439,6 +439,11 @@ class TestDiff(unittest.TestCase):
         leaf=row([saved,immediate],root)["memory_parent"]["register_parent"]
         self.assertEqual(leaf["kind"],"MOV_rd")
         self.assertTrue(leaf["earlier_path"]["serial_linked"])
+        assoc={2:{"runtime_edges_complete":True,"selected_edges":[{"from_tb":"0x86b2a0","next_tb":"0x86b2be","association":"executed_match"}], "decision_operand_comparison":{"pc":"0xdc9e62","equal":False}}}
+        leaf_with_edges=row([saved,immediate],root,assoc)["memory_parent"]["register_parent"]
+        self.assertEqual(leaf_with_edges["earlier_path"]["selected_edges"][0]["next_tb"],"0x86b2be")
+        self.assertFalse(leaf_with_edges["earlier_path"]["decision_operand_comparison"]["equal"])
+
         self.assertNotIn("earlier_path",row([saved,immediate],{2:[(0,0x86b2a0,1,1)]})["memory_parent"]["register_parent"])
 
 
