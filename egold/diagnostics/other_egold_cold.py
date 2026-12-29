@@ -95,6 +95,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
             # Omit high-volume Boot ROM GPIO/ITC polling. Only actual
             # peripheral public addresses are parsed; no guest data.
             cmd[-1]="log=d0950,s1d15g14,pcf8812,pmb7850-twi,cfi-flash,io=c166-unknown,pmb7850-capcom1,pmb7850-tpu,pmb7850-twi,pmb7850-rtc,pmb7850-ssc,time=on"
+        if c55_pcl_gate and c55_peripheral_trace:
+            cmd[-1]=cmd[-1].replace("time=on","pmb7850-pcl,time=on")
         if gpio_i2c:cmd+=["-global","pmb7850-port.p6-i2c=true"]
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
