@@ -1,0 +1,78 @@
+name: E-Gold latest core physical ALU and arithmetic comparison
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-latest-alu.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  corpus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/egold-dev
+          ref: 36b50f198be6b5c96657ab8e8f015e04610c241f
+          persist-credentials: false
+      - shell: bash
+        run: |
+          mkdir fixture
+          for kind in alu arith; do
+            perl unit/isa/gen_corpus.pl "$kind" "fixture/$kind-corpus.inc"
+            cp "unit/isa/golden/$kind.inc" "fixture/$kind-golden.inc"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: physical-c60-latest-alu-corpus
+          path: fixture/*.inc
+          retention-days: 7
+  compare:
+    needs: corpus
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: alu
+            script: rr
+          - kind: arith
+            script: arith
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.63-new-upstream-win-x64
+          run-id: 52453815178
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: physical-c60-latest-alu-corpus
+          path: fixture
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        env:
+          KIND: ${{ matrix.kind }}
+          SCRIPT: ${{ matrix.script }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = "Siemens-EGold-0.63-new-upstream-win-x64"
+          $hash = (Get-Content "$name.zip.sha256").Split(' ')[0]
+          if ((Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Archive SHA mismatch" }
+          Expand-Archive "$name.zip" dist
+          $root = "dist/$name"
+          python egold/diagnostics/prepare_isa_onchip.py
+          if ($LASTEXITCODE -ne 0) { throw "Fixture setup failed" }
+          python "egold/diagnostics/onchip_test_isa_golden_$($env:SCRIPT).py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" "fixture/$($env:KIND)-corpus.inc" "fixture/$($env:KIND)-golden.inc" --report golden-status.json
+          if ($LASTEXITCODE -ne 0) { throw "Physical golden comparison differs" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-latest-${{ matrix.kind }}-status
+          path: golden-status.json
+          retention-days: 14
