@@ -207,6 +207,22 @@ def summarize_xbus_ram(lines, events):
         return {"intervals":len(values),"nonzero":sum(v>0 for v in values),
                 "min":min(values) if values else None,"max":max(values) if values else None,
                 "total":sum(values)}
+    # Count ordered offset/width signatures for disjoint intervals; payload is absent.
+    signatures=Counter()
+    lead_times={}
+    for i,ns in enumerate(rises):
+        start=max(ns-100000,rises[i-1]+1) if i else max(0,ns-100000)
+        near=writes[bisect_left(times,start):bisect_left(times,ns)]
+        sig=tuple((off,width) for _,off,width in near)
+        signatures[sig]+=1
+        if near:
+            lead=ns-near[-1][0]
+            b=lead_times.setdefault(sig,[lead,lead])
+            b[0]=min(b[0],lead);b[1]=max(b[1],lead)
+    groups=[{"offsets":[{"offset":off,"width":width} for off,width in sig[:16]],
+             "signature_length":len(sig),"count":n,
+             "last_write_lead_ns":lead_times.get(sig)}
+            for sig,n in signatures.most_common(32)]
     offsets=Counter((off,width) for _,off,width in writes)
     words={(off&~1) for _,off,_ in writes}
     return {"source":"emulated XBUS RAM write callback, not CPU/physical provenance",
@@ -214,7 +230,8 @@ def summarize_xbus_ram(lines, events):
         "last_ns":times[-1] if times else None,"unique_word_offsets":len(words),
         "top_offsets":[{"offset":off,"width":width,"count":n}
             for (off,width),n in offsets.most_common(32)],
-        "bit3_pulses":len(rises),"writes_between_pulses":stats(preceding),
+        "bit3_pulses":len(rises),"preceding_signature_count":len(signatures),
+        "preceding_signatures":groups,"writes_between_pulses":stats(preceding),
         "writes_in_100us_before_pulse":stats(near100),
         "before_first_bit3":bisect_left(times,rises[0]) if rises else None,
         "after_last_bit3":len(times)-bisect_right(times,rises[-1]) if rises else None,
