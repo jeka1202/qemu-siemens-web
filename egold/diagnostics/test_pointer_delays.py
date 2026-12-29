@@ -33,9 +33,9 @@ def run(binary,board,kind,gap):
                 reg(0x1b,0xf600);reg(0x1c,0xfdfe);reg(0x11,0)
                 ww(0xfd00,0xbeef)
                 if kind=="cp":
-                    ww(0xfa02,0x1111);ww(0xfb02,0x2222)
-                    assert rw(0xfa02)==0x1111 and rw(0xfb02)==0x2222
-                    main=(0x08e6,0xfb00)+N*gap+mov_out(1,0xfd00)+N*3
+                    ww(0xfa02,0x1111);ww(0xfc02,0x2222)
+                    assert rw(0xfa02)==0x1111 and rw(0xfc02)==0x2222
+                    main=(0x08e6,0xfc00)+N*gap+mov_out(1,0xfd00)+N*3
                     expect=0x1111 if gap<2 else 0x2222
                 elif kind=="dpp2":
                     ww(0x60000,0x1111);ww(0x70000,0x2222)
@@ -48,7 +48,7 @@ def run(binary,board,kind,gap):
                 assert rsp(gs,f"Z0,{end:x},2")=="OK";out["stop"]=rsp(gs,"c")[:32]
                 check("main completes",get(0x10),end)
                 check("physical pointer sample",rw(0xfd00),expect)
-                check("new pointer committed",get(0x19 if kind=="cp" else 0x14),0xfb00 if kind=="cp" else 0x1c)
+                check("new pointer committed",get(0x19 if kind=="cp" else 0x14),0xfc00 if kind=="cp" else 0x1c)
                 check("stack intact",get(0x1a),0xfd60)
                 try:q.call("quit")
                 except (ConnectionResetError,EOFError):
