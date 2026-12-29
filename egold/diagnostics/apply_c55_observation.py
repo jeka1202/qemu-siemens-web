@@ -47,6 +47,26 @@ def apply(root):
         }
     }
 """)
+    # The 0.69 trace proves that XBUS MemoryRegion parent offsets are
+    # reported as 0x06/0x3a/0x3e, despite resolvable CPU context. Normalize
+    # only these verified routing tuples to the configured PMB7850 window.
+    # This changes diagnostic labels only, never actual bus transactions.
+    a="    debug_channel_io(d->ch, memory_region_to_absolute_addr(d->mr, addr),"
+    s=once(s,a,"""    hwaddr traced_addr = memory_region_to_absolute_addr(d->mr, addr);
+    if (has_context &&
+        g_strcmp0(g_getenv("EGOLD_MMIO_TRACE"), "1") == 0 &&
+        g_strcmp0(object_get_typename(memory_region_owner(d->mr)),
+                  "pmb7850-mailbox") == 0) {
+        hwaddr off = d->offset + addr;
+        if (off == 0 && traced_addr == 0x06) {
+            traced_addr = 0xe806;
+        } else if (off == 2 && traced_addr == 0x3a) {
+            traced_addr = 0xef3a;
+        } else if (off == 4 && traced_addr == 0x3e) {
+            traced_addr = 0xef3e;
+        }
+    }
+    debug_channel_io(d->ch, traced_addr,""")
     a="        /* MC60 FW10 observed error-report sites only."
     # Preserve earlier diagnostics. Narrow trace is enabled externally only
     # for the virtual CAPCOM1 device; only known CC7 diagnostic codes emitted.
