@@ -1,8 +1,8 @@
-name: E-Gold 0.54 newer upstream compatibility candidate
+name: E-Gold 0.54 newer upstream CAPCOM prescaler adapter
 on:
   push:
     branches: [egold-experimental]
-    paths: ['.github/workflows/egold-new-upstream-windows.yml']
+    paths: ['.github/workflows/egold-new-upstream-windows.yml','egold/capcom/**']
   workflow_dispatch:
 permissions:
   contents: read
