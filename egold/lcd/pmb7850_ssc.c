@@ -67,16 +67,20 @@ static void ssc_complete(void *opaque) {
     unsigned bits=(s->con&15)+1;
     uint16_t value=s->shift;
     uint16_t rx=0;
-    if(s->con&SSC_LB)rx=value;
+    unsigned route=2; /* unsupported/no bus dispatch */
+    if(s->con&SSC_LB){rx=value;route=0;}
     else if(bits==12) {
         /* C60 uses 12 MSB-first clocks for one RGB444 pixel.
          * Preserve the frame width on the internal SSI bus; do not truncate,
          * pad to 16 bits, or discard the high nibble. */
-        if(s->con&SSC_HB)
+        if(s->con&SSC_HB){
+            route=1;
             rx=ssi_transfer(s->bus,SSI_FRAMED_WORD(12,value&0xfff))&0xfff;
+        }
         else
             qemu_log_mask(LOG_UNIMP,"pmb7850-ssc: 12-bit LSB-first mode unsupported\n");
     } else if(bits==8 || bits==16) {
+        route=1;
         if(s->con&SSC_HB) {
             for(int i=bits-8;i>=0;i-=8)
                 rx|=(ssi_transfer(s->bus,(value>>i)&255)&255)<<i;
@@ -85,6 +89,8 @@ static void ssc_complete(void *opaque) {
                 rx|=(ssi_transfer(s->bus,(value>>i)&255)&255)<<i;
         }
     }
+    if (g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0)
+        qemu_log_mask(LOG_GUEST_ERROR,"egold-ssc-dispatch route=%u bits=%u\n",route,bits);
     if(bits==12) {
         s->framed_completed++;
         s->framed_last_ns=s->deadline_ns;
