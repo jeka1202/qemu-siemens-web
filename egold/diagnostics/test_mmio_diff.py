@@ -186,6 +186,21 @@ class TestDiff(unittest.TestCase):
         rows[-1]=rows[-1].replace("target=dc9e6c","target=dc9e66")
         self.assertEqual(summarize_provenance(rows,[])["b102_path"]["linked"][0]["runtime_associations"][1]["association"],"target_mismatch")
         self.assertFalse(summarize_provenance(rows[:-1],[])["b102_path"]["linked"][0]["runtime_edges_complete"])
+    def test_runtime_flag_writer_metadata(self):
+        rows=["egold-b102-decoder tb=91ef8a pc=91ef90 kind=JMPR cc=3 extended=-1",
+              "egold-b102-flag-writer tb=91ef8a pc=91ef8c kind=ALU_rd op=2 mask=3",
+              "egold-b102-flag-writer tb=91ef8a pc=91ef8e kind=MOV_rr op=-1 mask=1",
+              "egold-c55-cc7 virtual_ns=150 pc=dc9e6c code=b102",
+              "egold-b102-path ns=150 snapshot=1 expected_pc=dc9e6c entries=2 edges=1",
+              "egold-b102-path-entry snapshot=1 index=0 pc=91ef8a repeat=1 serial=100",
+              "egold-b102-path-entry snapshot=1 index=1 pc=91ef92 repeat=1 serial=101",
+              "egold-b102-runtime-edge snapshot=1 index=0 serial=100 tb=91ef8a pc=91ef90 slot=1 target=91ef92 zpc=91ef8e cpc=91ef8c"]
+        edge=summarize_provenance(rows,[])["b102_path"]["linked"][0]["runtime_associations"][0]
+        self.assertEqual(edge["same_tb_flag_writers"]["Z"],{"pc":"0x91ef8e","categories":[{"kind":"MOV_rr","alu_op":None,"alu_name":None}]})
+        self.assertEqual(edge["same_tb_flag_writers"]["C"]["categories"],[{"kind":"ALU_rd","alu_op":2,"alu_name":"SUB"}])
+        rows[-1]=rows[-1].replace("cpc=91ef8c","cpc=0")
+        edge=summarize_provenance(rows,[])["b102_path"]["linked"][0]["runtime_associations"][0]
+        self.assertIsNone(edge["same_tb_flag_writers"]["C"]["pc"])
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
