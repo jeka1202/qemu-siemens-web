@@ -141,6 +141,23 @@ P7_7 = 1
 type = "s1d15g14"
 pins = { SCLK = "SSC_SCLK", SDI = "SSC_MTSR", CD = "LCD_RS", CS = "LCD_CS", RESET = "LCD_RESET" }
 """
+    if "power_input_init(&lcd->vddio" in c.read_text():
+        # Native upstream LCD refuses transfers without its two supply inputs.
+        # Board fixture uses the documented nominal supplies, not a software
+        # override: A55/C55 L2.5e pp44/47, A60/C60/MC60 L2.5e pp54/57.
+        # D0950 voltage sequencing itself is not yet implemented.
+        a='pins = { SCLK = "SSC_SCLK", SDI = "SSC_MTSR", CD = "LCD_RS", CS = "LCD_CS", RESET = "LCD_RESET" }'
+        b=once(b,a,'pins = { SCLK = "SSC_SCLK", SDI = "SSC_MTSR", CD = "LCD_RS", CS = "LCD_CS", RESET = "LCD_RESET", VDDIO = "LCD_VDDIO:OUT", VCI = "LCD_VCI:OUT" }')
+        b += """
+# Nominal rails for the experimental panel fixture.
+[peripheral.LCD_VDDIO]
+type = "voltage-source"
+props = { voltage = 2900 }
+
+[peripheral.LCD_VCI]
+type = "voltage-source"
+props = { voltage = 2650 }
+"""
     board.with_name("siemens-c60-epson.toml").write_text(b)
 if __name__=="__main__":
     ap=argparse.ArgumentParser(description=__doc__)
