@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-"""PMB7850 3 KiB core IRAM extension. Physical C60 RAM map test confirms F200.
-Keep generic C166 core's existing 2 KiB IRAM and detached-bank behavior unchanged.
+"""Backport physically measured PMB7850 internal RAM mirror.
+The C166S core maps F200-F5FF to FA00-FDFF, not independent RAM.
+Reference: egold-dev 66e54f38d0848ab09c6fa367d3e821ccb8f2f22a
+unit/cpu-memory/test.c (F200=FA00, F5FE=FDFE) and newer upstream
+39bbb06f377ff44260f2769f627496239165f66e C166 IRAM code/data aliases.
+Other C166 SoCs are unchanged. No firmware manipulation.
 """
 from pathlib import Path
 import argparse
@@ -15,18 +19,28 @@ def apply(root):
     soc=root/"hw/ifx16/soc/soc.c"
     s=h.read_text()
     s=once(s,"    bool has_power_down;","    bool has_power_down;\n    bool pmb7850_iram;")
-    s=once(s,"struct C166CPUClass {","static inline unsigned c166_iram_base(const C166CPU *cpu) {\n    return cpu->pmb7850_iram ? 0xF200 : C166_IRAM_BASE;\n}\n\nstruct C166CPUClass {")
+    s=once(s,"    MemoryRegion iram;","    MemoryRegion iram;\n    MemoryRegion iram_mirror;")
     h.write_text(s)
     s=c.read_text()
-    s=once(s,"#define IRAM_BACKING_BASE 0xF400","#define IRAM_BACKING_BASE 0xF400\n\nstatic unsigned c166_iram_backing_base(const C166CPU *cpu) {\n    return cpu->pmb7850_iram ? 0xF200 : IRAM_BACKING_BASE;\n}")
-    s=once(s,"env->cp >= C166_IRAM_BASE","env->cp >= c166_iram_base(cpu)")
-    s=once(s,"env->cp - IRAM_BACKING_BASE","env->cp - c166_iram_backing_base(cpu)")
-    s=once(s,"    uint32_t backing_size = C166_IRAM_END - IRAM_BACKING_BASE;\n    uint32_t iram_offset = C166_IRAM_BASE - IRAM_BACKING_BASE;\n    uint32_t iram_size = C166_IRAM_END - C166_IRAM_BASE;","    uint32_t base = c166_iram_base(cpu);\n    uint32_t backing_base = c166_iram_backing_base(cpu);\n    uint32_t backing_size = C166_IRAM_END - backing_base;\n    uint32_t iram_offset = base - backing_base;\n    uint32_t iram_size = C166_IRAM_END - base;")
-    s=once(s,"&cpu->internal, C166_IRAM_BASE, &cpu->iram","&cpu->internal, base, &cpu->iram")
+    a="    memory_region_add_subregion(&cpu->internal, C166_IRAM_BASE, &cpu->iram);"
+    s=once(s,a,a+"""
+    if (cpu->pmb7850_iram) {
+        memory_region_init_alias(&cpu->iram_mirror, obj, "c166.core.iram-mirror",
+            &cpu->iram_backing, backing_size - 0x400, 0x400);
+        memory_region_add_subregion(&cpu->internal, 0xF200, &cpu->iram_mirror);
+    }""")
     s=once(s,'    DEFINE_PROP_BOOL("power-down", C166CPU, has_power_down, true),','    DEFINE_PROP_BOOL("power-down", C166CPU, has_power_down, true),\n    DEFINE_PROP_BOOL("pmb7850-iram", C166CPU, pmb7850_iram, false),')
     c.write_text(s)
     s=soc.read_text()
-    s=once(s,"C166_CODE_SPACE_BASE + C166_IRAM_BASE, &soc->code_iram","C166_CODE_SPACE_BASE + c166_iram_base(soc->cpu), &soc->code_iram")
+    s=once(s,"    MemoryRegion code_iram;","    MemoryRegion code_iram;\n    MemoryRegion code_iram_mirror;")
+    a="    memory_region_add_subregion_overlap(system, C166_CODE_SPACE_BASE + C166_IRAM_BASE, &soc->code_iram, 1);"
+    s=once(s,a,a+"""
+    if (soc->cpu->pmb7850_iram) {
+        memory_region_init_alias(&soc->code_iram_mirror, OBJECT(soc), "c166-soc.code-iram-mirror",
+            &soc->cpu->iram_mirror, 0, 0x400);
+        memory_region_add_subregion_overlap(system, C166_CODE_SPACE_BASE + 0xF200,
+            &soc->code_iram_mirror, 1);
+    }""")
     s=once(s,"    soc->cpu = C166_CPU(cpu);","    soc->cpu = C166_CPU(cpu);\n    if (C166_SOC_GET_CLASS(soc)->chip == &pmb7850_chip) {\n        qdev_prop_set_bit(DEVICE(cpu), \"pmb7850-iram\", true);\n    }")
     soc.write_text(s)
 if __name__=="__main__":
