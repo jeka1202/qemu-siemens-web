@@ -166,6 +166,94 @@ def summarize_model(lines):
               for (ev,off,sel,b,d,p),n in sorted(flags.items())],
             "model_transitions":timeline}
  
+def summarize_transactions(events, model_summary):
+    """Compare observed CPU pulse windows to provisional model callbacks.
+
+    No raw command, payload, program bytes, or invented completion is exported.
+    The next E806 write closes the CPU observation window; a callback in the
+    following interval is counted as ambiguous rather than assigned.
+    """
+    requests=[]
+    pulse=None
+    select=None
+    command=None
+    for i,e in enumerate(events):
+        if e.width!=2:
+            continue
+        if e.address==0xe806:
+            command=e.value
+        elif e.address==0xef3a:
+            select=e.value&1
+        elif e.address==0xf1b2:
+            bit=e.value&1
+            if e.rw=="W" and pulse==0 and bit==1 and select==1:
+                state=("unknown" if command is None else "zero" if command==0 else
+                       "completion_bit_set" if command&0x8000 else "nonzero_clear")
+                requests.append((i,e.ns,state))
+            pulse=bit
+    groups=Counter()
+    total=Counter()
+    bounds={}
+    records=[]
+    transitions=model_summary.get("model_transitions",[])
+    for number,(index,ns,state) in enumerate(requests):
+        next_index=requests[number+1][0] if number+1<len(requests) else len(events)
+        # Avoid attributing a subsequent command to this request.
+        stop_index=next((i for i in range(index+1,next_index)
+                         if events[i].address==0xe806 and events[i].rw=="W"),next_index)
+        next_ns=events[next_index].ns if next_index<len(events) else None
+        stop_ns=events[stop_index].ns if stop_index<len(events) else None
+        busy_reads=clear_reads=done_reads=command_reads=0
+        first_busy=None
+        clear_after_busy=None
+        first_done=None
+        for e in events[index+1:stop_index]:
+            if e.width!=2 or e.rw!="R":continue
+            if e.address==0xef3e:
+                if e.value&1:
+                    busy_reads+=1
+                    if first_busy is None:first_busy=e.ns
+                else:
+                    clear_reads+=1
+                    if first_busy is not None and clear_after_busy is None:clear_after_busy=e.ns
+            elif e.address==0xe806:
+                command_reads+=1
+                if e.value&0x8000:
+                    done_reads+=1
+                    if first_done is None:first_done=e.ns
+        callbacks=Counter(t["event"] for t in transitions
+            if ns<=t["ns"] and (stop_ns is None or t["ns"]<stop_ns))
+        ambiguous=sum(1 for t in transitions if stop_ns is not None and
+            stop_ns<=t["ns"] and (next_ns is None or t["ns"]<next_ns))
+        outcome=("multiple" if callbacks["accept"]>1 or callbacks["unsupported"]>1 or
+                 (callbacks["accept"] and callbacks["unsupported"]) else
+                 "accepted" if callbacks["accept"] else
+                 "unsupported" if callbacks["unsupported"] else "no_callback")
+        groups[(state,outcome,bool(busy_reads),bool(clear_after_busy is not None),bool(done_reads))]+=1
+        total.update(callbacks)
+        total["between_windows"]+=ambiguous
+        for label,stamp in (("first_busy",first_busy),("clear_after_busy",clear_after_busy),("first_done_read",first_done)):
+            if stamp is not None:
+                delta=stamp-ns
+                key=(outcome,label)
+                last=bounds.setdefault(key,[delta,delta,0])
+                last[0]=min(last[0],delta);last[1]=max(last[1],delta);last[2]+=1
+        if len(records)<128:
+            records.append({"ordinal":number+1,"request_ns":ns,"command_flag_class":state,
+                "model_outcome":outcome,"model_completions":callbacks["complete"],
+                "ambiguous_callbacks":ambiguous,"busy_reads":busy_reads,"clear_reads":clear_reads,
+                "command_reads":command_reads,"completion_bit_reads":done_reads,
+                "window_ends_by":"next_command" if stop_index<next_index else
+                    ("next_request" if next_index<len(events) else "end")})
+    return {"requests":len(requests),"records":records,
+        "group_counts":[{"command_flag_class":state,"model_outcome":outcome,
+            "busy_observed":busy,"clear_after_busy":clear,"completion_bit_observed":done,"count":n}
+            for (state,outcome,busy,clear,done),n in sorted(groups.items())],
+        "model_callbacks_in_windows":dict(total),
+        "relative_timing_bounds_ns":[{"model_outcome":k[0],"event":k[1],"min":v[0],"max":v[1],"count":v[2]}
+            for k,v in sorted(bounds.items())],
+        "warning":"Intervals in the emulator only; its provisional responses are not a physical DSP reference."}
+
 IRQ_PATTERN=re.compile(r"egold-itc41 ns=(\d+) event=(ack|pec|gpio-high|register-write) enabled=([01]) pending=([01]) level=(\d+) group=(\d+) pec=([01]) result=(-?\d+)")
 ROUTE_PATTERN=re.compile(r"egold-mbox-route ns=(\d+) addr=([0-9a-f]+) off=([0-9a-f]+) width=(\d+) rw=([RW]) ctx=([01]) unspecified=([01])", re.I)
 INSN_PATTERN=re.compile(r"egold-mmio-insn pc=([0-9a-fA-F]+) kind=([A-Za-z0-9_]+) mask=(-?\d+)")
@@ -249,6 +337,7 @@ def main():
     if args.source=='emulator':
         with args.trace.open(encoding='utf-8',errors='replace') as f:
             out['model_events']=summarize_model(f)
+        out['transactions']=summarize_transactions(events,out['model_events'])
         with args.trace.open(encoding='utf-8',errors='replace') as f:
             out['provenance']=summarize_provenance(f,events)
     if args.reference:
