@@ -38,8 +38,8 @@ def run(binary,board,kind):
                 ww(tfr,0);ww(ic(0),control(14));ww(0xffa8,0)
                 ww(0xfed0,0)
                 ww(0xfce0,src+(kind in ("odd_source","odd_byte")))
-                ww(0xfce2,dst+(kind in ("odd_target","odd_byte")))
-                ww(0xfec0,0x101 if kind=="odd_byte" else 1)
+                ww(0xfce2,dst+(kind in ("odd_target","odd_target_partial","odd_target_eop","odd_byte")))
+                ww(0xfec0,0x101 if kind=="odd_byte" else 2 if kind=="odd_target_partial" else 0x4001 if kind=="odd_target_eop" else 1)
                 program(4*16,(0x00fa,0xf500));program(0xf500,add_imm(6,1)+RETI)
                 program(4*10,(0x00fa,trap))
                 program(trap,add_imm(7,1)+mov_out(5,tfr)+RETI)
@@ -49,7 +49,7 @@ def run(binary,board,kind):
                 assert rsp(gs,f"Z0,{end:x},2")=="OK";assert rsp(gs,f"Z0,{trap:x},2")=="OK"
                 out["first_stop"]=rsp(gs,"c")[:32]
                 pc=get(0x10);flags=rw(tfr);word=rw(dst)
-                odd=kind in ("odd_source","odd_target")
+                odd=kind in ("odd_source","odd_target","odd_target_partial","odd_target_eop")
                 out["first_observed"]={"pc":pc,"tfr":flags,"destination_word":word,"next_word":rw(dst+2),
                     "count":rw(0xfec0)&0xff,"request_pending":bool(rw(ic(0))&0x80)}
                 check("class B entry for unaligned word only",pc,trap if odd else end)
@@ -74,6 +74,14 @@ def run(binary,board,kind):
                 check("returns from single trap to main",pc,end)
                 check("physical trap invocation count",get(7),1 if odd else 0)
                 check("stack restored",get(0x1a),0xfd60)
+                if pc==end:
+                    # Derived count/request invariants: exactly one transfer,
+                    # with the same completion policy as an aligned move.
+                    check("count consumed exactly once",rw(0xfec0)&0xff,1 if kind=="odd_target_partial" else 0)
+                    check("source request cleared",rw(ic(0))&0x80,0)
+                    check("normal final IRQ policy",get(6),0 if kind in ("odd_target_partial","odd_target_eop") else 1)
+                    if kind=="odd_target_eop":
+                        check("end flag retained with EOP disabled",rw(0xffa8)&3,2)
                 out["final_observed"]={"pc":pc,"tfr":rw(tfr),"destination_word":rw(dst),
                     "count":rw(0xfec0)&0xff,"request_pending":bool(rw(ic(0))&0x80),"source_irqs":get(6)}
                 try:q.call("quit")
@@ -91,6 +99,6 @@ def run(binary,board,kind):
 
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path);p.add_argument("--report",required=True,type=pathlib.Path);a=p.parse_args()
-    result=[run(a.qemu,a.board,k) for k in ("even_word","odd_source","odd_target","odd_byte")]
+    result=[run(a.qemu,a.board,k) for k in ("even_word","odd_source","odd_target","odd_byte","odd_target_partial","odd_target_eop")]
     s=json.dumps(result,indent=2);a.report.write_text(s+"\n",encoding="utf-8");print(s)
     assert all(x["pass"] for x in result),"PEC odd-access physical expectations failed"
