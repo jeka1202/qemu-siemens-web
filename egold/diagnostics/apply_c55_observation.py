@@ -312,8 +312,8 @@ static bool egold_selected_source_tb(uint32_t tb)
  * instructions: the data source is not the source of those GPR stores. */
 static bool egold_single_data_gpr_kind(unsigned kind)
 {
-    return (kind >= 22 && kind <= 26) || (kind >= 28 && kind <= 35) ||
-           kind == 37 || (kind >= 38 && kind <= 52);
+    return (kind >= 18 && kind <= 26) || (kind >= 28 && kind <= 35) ||
+           (kind >= 37 && kind <= 55);
 }
 static struct {
     uint32_t address, width, tb, pc, kind, op, src_kind, src_mask, src_pc, src_tb, src_region, src_public, src_equality;
@@ -557,11 +557,13 @@ void HELPER(egold_gpr_write)(void *bank, uint32_t off, uint32_t width, uint32_t 
     egold_reg_stores[egold_reg_next].tb = egold_current_tb;
     egold_reg_stores[egold_reg_next].serial = egold_tb_serial;
     if (egold_selected_source_tb(egold_current_tb) &&
-        egold_single_data_gpr_kind(egold_mem_insn_kind) && egold_mem_insn_pc == pc && egold_mem_insn_serial == egold_tb_serial) {
+        egold_mem_insn_pc == pc && egold_mem_insn_serial == egold_tb_serial) {
         EGoldOriginHop *hop = &egold_reg_stores[egold_reg_next].hop;
         hop->kind = egold_mem_insn_kind;
         hop->op = egold_mem_insn_op;
-        if (egold_pending_source.serial == egold_tb_serial &&
+        if ((egold_single_data_gpr_kind(hop->kind) ||
+             (hop->kind == 27 && egold_pending_source.kind == 2)) &&
+            egold_pending_source.serial == egold_tb_serial &&
             egold_pending_source.pc == pc) {
             hop->source_kind = egold_pending_source.kind;
             hop->source_mask = egold_pending_source.mask;
