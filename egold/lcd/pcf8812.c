@@ -16,7 +16,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(PCF8812State, PCF8812)
 #define PCF_PAGES 9
 
 static const LCDGeometry geometry = {
-    .width = PCF_COLS, .height = 64,
+    .width = 101, .height = 64, /* C55 visible area; controller DDRAM is larger. */
     .gram_width = PCF_COLS, .gram_height = PCF_ROWS,
 };
 
