@@ -23,6 +23,30 @@ def apply(root):
     p=root/"system/debug-channel.c";s=p.read_text()
     a='#include "qemu/osdep.h"'
     s=once(s,a,a+'\n#include "qemu/timer.h"')
+    # Observe address translation and context availability at the actual
+    # debug MemoryRegion wrapper for this device, before CPU-only filtering.
+    # No value/payload is recorded here; offsets are public device registers.
+    a="    bool has_context = debug_get_io_context(attrs, &pc, &lr);"
+    s=once(s,a,a+"""
+    if (g_strcmp0(g_getenv("EGOLD_MMIO_TRACE"), "1") == 0 &&
+        g_strcmp0(object_get_typename(memory_region_owner(d->mr)),
+                  "pmb7850-mailbox") == 0) {
+        static unsigned route_count;
+        if (route_count < 16384) {
+            ++route_count;
+            qemu_log_mask(LOG_GUEST_ERROR,
+                "egold-mbox-route ns=%" PRId64 " addr=%" PRIx64
+                " off=%" PRIx64 " width=%u rw=%c ctx=%u unspecified=%u\\n",
+                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),
+                (uint64_t)memory_region_to_absolute_addr(d->mr, addr),
+                (uint64_t)(d->offset + addr), size, is_write ? 'W' : 'R',
+                (unsigned)has_context, (unsigned)attrs.unspecified);
+        } else if (route_count == 16384) {
+            ++route_count;
+            qemu_log_mask(LOG_GUEST_ERROR, "egold-mbox-route truncated\\n");
+        }
+    }
+""")
     a="        /* MC60 FW10 observed error-report sites only."
     # Preserve earlier diagnostics. Narrow trace is enabled externally only
     # for the virtual CAPCOM1 device; only known CC7 diagnostic codes emitted.
