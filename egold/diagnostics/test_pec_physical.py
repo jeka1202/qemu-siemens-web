@@ -13,6 +13,7 @@ SRC=0xf700
 DST=0xf710
 SRC_IRQ=ic(0)
 def run(binary,board,kind):
+    # F500 mirrors FD00 on real C166S; result data must not overwrite handlers.
     out={"case":kind,"checks":{}}
     ports=set()
     while len(ports)<3:ports.add(port())
@@ -52,19 +53,19 @@ def run(binary,board,kind):
                 main=mov_imm(6,0)+mov_imm(7,0)+bitop(0xff10,11,True)+N*8
                 if kind=="count":
                     channel(0,SRC,DST,0x0202)
-                    main+=raise_req+mov_out(6,0xfd00)+raise_req+mov_out(6,0xfd02)+raise_req
+                    main+=raise_req+mov_out(6,0xf740)+raise_req+mov_out(6,0xf742)+raise_req
                 elif kind=="end_enabled":
                     channel(0,SRC,DST,0x4001);ww(PECISNC,1)
                     main+=raise_req
                 elif kind in ("end_late_enable","end_late_then_new"):
                     channel(0,SRC,DST,0x4001)
-                    main+=raise_req+mov_out(7,0xfd00)+bitop(PECISNC,0,True)+N*32
+                    main+=raise_req+mov_out(7,0xf740)+bitop(PECISNC,0,True)+N*32
                     if kind=="end_late_then_new":
                         reg(4,0x4001)
-                        main+=mov_out(7,0xfd02)+bitop(PECISNC,1,False)+mov_out(4,PECC0)+raise_req
+                        main+=mov_out(7,0xf742)+bitop(PECISNC,1,False)+mov_out(4,PECC0)+raise_req
                 elif kind=="linked":
                     channel(0,SRC,DST,0x4a02);channel(1,SRC+4,DST+4,0x4a02);ww(PECISNC,5)
-                    main+=raise_req*2+mov_out(7,0xfd00)+raise_req*2+mov_out(7,0xfd02)+raise_req
+                    main+=raise_req*2+mov_out(7,0xf740)+raise_req*2+mov_out(7,0xf742)+raise_req
                 elif kind=="endless":
                     channel(0,SRC,DST,0x02ff)
                     main+=raise_req*2
@@ -79,7 +80,7 @@ def run(binary,board,kind):
                 out["observed"]={"destination":dest,"source_interrupts":get(6),"end_interrupts":get(7),"flags":flags,"control0":cc0,"control1":cc1}
                 check("source request cleared",rw(SRC_IRQ)&0x80,0)
                 if kind=="count":
-                    check("first transfer has no IRQ",rw(0xfd00),0);check("last transfer calls IRQ",rw(0xfd02),1)
+                    check("first transfer has no IRQ",rw(0xf740),0);check("last transfer calls IRQ",rw(0xf742),1)
                     check("count zero next request ordinary",get(6),2)
                     check("two words and no third transfer",dest,[0x1102,0x1102,0xffff,0xffff])
                     check("count zero",cc0&0xff,0)
@@ -87,13 +88,13 @@ def run(binary,board,kind):
                     check("end request replaces source IRQ",get(6),0);check("one end IRQ",get(7),1)
                     check("end flag and enable",flags&3,3);check("word copied",dest[0],0x1102)
                 elif kind in ("end_late_enable","end_late_then_new"):
-                    check("no interrupt while subnode disabled",rw(0xfd00),0)
-                    check("late enable does not revive old end",get(7) if kind=="end_late_enable" else rw(0xfd02),0)
+                    check("no interrupt while subnode disabled",rw(0xf740),0)
+                    check("late enable does not revive old end",get(7) if kind=="end_late_enable" else rw(0xf742),0)
                     if kind=="end_late_then_new":
                         check("fresh completion after flag clear raises IRQ",get(7),1)
                     check("end flag retained",flags&3,3);check("word copied",dest[0],0x1102)
                 elif kind=="linked":
-                    check("first block end IRQ",rw(0xfd00),1);check("second block end IRQ",rw(0xfd02),2)
+                    check("first block end IRQ",rw(0xf740),1);check("second block end IRQ",rw(0xf742),2)
                     check("ordinary IRQ after both",get(6),1);check("linked copies",dest,[0x1102,0x1102,0x3324,0x3324])
                     check("link bits cleared",(cc0|cc1)&0x800,0)
                 elif kind=="endless":
