@@ -1,0 +1,69 @@
+name: E-Gold latest core physical MOV and extended addressing comparison
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-latest-move.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  corpus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/egold-dev
+          ref: 36b50f198be6b5c96657ab8e8f015e04610c241f
+          persist-credentials: false
+      - shell: bash
+        run: |
+          mkdir fixture
+          perl unit/isa/gen_corpus.pl move fixture/move-corpus.inc
+          cp unit/isa/golden/move.inc fixture/move-golden.inc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: physical-c60-latest-move-corpus
+          path: fixture/*.inc
+  compare:
+    needs: corpus
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [onchip_test_isa_golden_move, test_isa_golden_ext]
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.64-new-upstream-win-x64
+          run-id: 52455092598
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: physical-c60-latest-move-corpus
+          path: fixture
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        env:
+          SCRIPT: ${{ matrix.script }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = "Siemens-EGold-0.64-new-upstream-win-x64"
+          $hash = (Get-Content "$name.zip.sha256").Split(' ')[0]
+          if ((Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Archive SHA mismatch" }
+          Expand-Archive "$name.zip" dist
+          $root = "dist/$name"
+          python egold/diagnostics/prepare_isa_onchip.py
+          if ($LASTEXITCODE -ne 0) { throw "Fixture setup failed" }
+          python "egold/diagnostics/$($env:SCRIPT).py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" fixture/move-corpus.inc fixture/move-golden.inc --report golden-status.json
+          if ($LASTEXITCODE -ne 0) { throw "Physical MOV comparison differs" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-latest-${{ matrix.script }}-status
+          path: golden-status.json
