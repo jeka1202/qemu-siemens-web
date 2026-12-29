@@ -318,17 +318,69 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
     TCGv_i32 source_addr = {expr};
     TCGv_i32 value = {loader}(ctx, source_addr, a->byte);
     if ({selected_guard}) {{
-        gen_helper_egold_mem_source_address(source_addr, tcg_constant_i32(a->byte ? 1 : 2),
+        gen_helper_egold_mem_source_address(tcg_env, source_addr, tcg_constant_i32(a->byte ? 1 : 2),
             tcg_constant_i32(ctx->pc));
     }}''')
+    # Capture one further hop for the verified source writer at 9219f4.
+    # Source probes use the actual read/write bank; ALU inputs are partial
+    # provenance, not an assertion that the result equals the operand.
+    writer_guard='ctx->pc == 0x9219f4 && '+selected_guard
+    for name,bank,index,byte in [
+        ("MOV_rr","read_bank","a->m","a->byte"),
+        ("MOVBX_rr","read_bank","a->m","true"),
+        ("ALU_rd","write_bank","a->n","a->byte"),
+        ("ALU_rr","write_bank","a->n","a->byte"),
+        ("ALU_rind","write_bank","a->n","a->byte"),
+        ("ALU_rpost","write_bank","a->n","a->byte")]:
+        a=f"static bool trans_{name}(DisasContext *ctx, arg_{name} *a) {{"
+        s=once(s,a,a+f'''
+    if ({writer_guard}) {{
+        gen_helper_egold_mem_source_gpr(ctx->{bank}, tcg_constant_i32({byte} ? {index} : {index} * 2),
+            tcg_constant_i32({byte} ? 1 : 2), tcg_constant_i32(ctx->pc));
+    }}
+''')
+    for name in ("ALU_rm","ALU_ri"):
+        a=f"static bool trans_{name}(DisasContext *ctx, arg_{name} *a) {{"
+        s=once(s,a,a+f'''
+    if ({writer_guard}) {{
+        ShortOperand op = decode_reg(ctx, a->r);
+        if (op.is_gpr) {{
+            gen_helper_egold_mem_source_gpr(ctx->read_bank,
+                tcg_constant_i32(a->byte ? op.index : op.index * 2),
+                tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc));
+        }} else {{
+            gen_helper_egold_mem_source_sfr(tcg_constant_i32(ctx->pc));
+        }}
+    }}
+''')
+    a="    return move_to_reg(ctx, a->r, load_direct_operand(ctx, extend_address(ctx, a->mem), a->byte), a->byte);"
+    s=once(s,a,f'''    TCGv_i32 source_addr = extend_address(ctx, a->mem);
+    TCGv_i32 value = load_direct_operand(ctx, source_addr, a->byte);
+    if ({writer_guard}) gen_helper_egold_mem_source_address(tcg_env, source_addr,
+        tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc));
+    return move_to_reg(ctx, a->r, value, a->byte);''')
+    a="    return move_to_gpr(ctx, a->n, load_operand(ctx, extend_pointer(ctx, load_gpr(ctx, a->m)), a->byte), a->byte);"
+    s=once(s,a,f'''    TCGv_i32 source_addr = extend_pointer(ctx, load_gpr(ctx, a->m));
+    TCGv_i32 value = load_operand(ctx, source_addr, a->byte);
+    if ({writer_guard}) gen_helper_egold_mem_source_address(tcg_env, source_addr,
+        tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc));
+    return move_to_gpr(ctx, a->n, value, a->byte);''')
+    a="    TCGv_i32 value = load_operand(ctx, extend_pointer(ctx, pointer), a->byte);"
+    s=once(s,a,f'''    TCGv_i32 source_addr = extend_pointer(ctx, pointer);
+    TCGv_i32 value = load_operand(ctx, source_addr, a->byte);
+    if ({writer_guard}) gen_helper_egold_mem_source_address(tcg_env, source_addr,
+        tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc));''')
     mem_kinds={name:i+1 for i,name in enumerate(("MOV_mr","MOV_indr","MOV_dispr","MOV_predec",
         "MOV_ii","MOV_posti","MOV_ipost","MOV_imem","MOV_memi","MOVBX_mr","ALU_mr","PUSH",
-        "CALLS","CALLA","CALLR","CALLI","PCALL","BSET","BCLR","BFLDL","BFLDH"))}
+        "CALLS","CALLA","CALLR","CALLI","PCALL","BSET","BCLR","BFLDL","BFLDH","MOV_rr","MOV_rd","MOV_ri",
+        "MOV_rm","MOV_rind","MOV_rpost","MOV_rdisp","MOVBX_rr","MOVBX_rm","ALU_rd","ALU_ri","ALU_rr",
+        "ALU_rm","ALU_rind","ALU_rpost","POP"))}
     def flag_annotate(m):
         name=m.group(1)
         op="a->op" if name.startswith("ALU_") else "-1"
         kind=mem_kinds.get(name,0)
-        return m.group(0)+f'\n    if (!ctx->egold_flag_kind) {{ ctx->egold_flag_kind = "{name}"; ctx->egold_flag_op = {op}; if ({selected_guard}) gen_helper_egold_mem_insn_begin(tcg_constant_i32(ctx->pc), tcg_constant_i32({kind})); }}'
+        op_tag=f'({op}+1)' if name.startswith('ALU_') else '0'
+        return m.group(0)+f'\n    if (!ctx->egold_flag_kind) {{ ctx->egold_flag_kind = "{name}"; ctx->egold_flag_op = {op}; if ({selected_guard}) gen_helper_egold_mem_insn_begin(tcg_constant_i32(ctx->pc), tcg_constant_i32({kind}), tcg_constant_i32({op_tag})); }}'
     s=re.sub(r"static bool trans_([A-Z][A-Za-z0-9_]*)\(DisasContext \*ctx, arg_[A-Za-z0-9_]+ \*[A-Za-z_][A-Za-z0-9_]*\) \{",flag_annotate,s)
     # Observe actual translated GPR stores, keyed by the same bank pointer
     # and byte range used for the compared operand. Only bounded runtime
@@ -384,6 +436,10 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
     TCGv_i32 value = load_operand(ctx, addr, a->byte);
     if (ctx->pc == 0xdc915e && g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
         gen_helper_egold_first_input(tcg_env, addr, tcg_constant_i32(a->byte ? 1 : 2),
+            tcg_constant_i32(ctx->pc));
+    } else if (ctx->pc == 0x9219f4 && ctx->base.pc_first == 0x9219b2 &&
+               g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
+        gen_helper_egold_mem_source_address(tcg_env, addr, tcg_constant_i32(a->byte ? 1 : 2),
             tcg_constant_i32(ctx->pc));
     }''')
     # Runtime source class for eight already confirmed CMPs, not operand
