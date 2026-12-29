@@ -194,7 +194,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             if debug.exists():
                 from collections import Counter,deque
-                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];c55_cc7_marks=[];pcl_marks=[];protection_read_marks=[];ssc_control_marks=[];ssc_transmit_count=0
+                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];c55_cc7_marks=[];pcl_marks=[];protection_read_marks=[];ssc_control_marks=[];ssc_transmit_count=0;ssc_completion_marks=[]
                 # Hypothetical P6.12 clock / P6.13 data. Decode only standard
                 # I2C device addresses and ACK flags; never emit data payloads.
                 latch=direction=0;pull=(p6_pulls&3)<<12;prev_bits=(pull>>12)&3
@@ -213,6 +213,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                         row={"virtual_ns":int(sm[1]),"pc":sm[2],"rw":sm[3],"en":int(sm[4]),"master":int(sm[5]),"busy":int(sm[6]),"low":int(sm[7]),"err":int(sm[8])}
                         if not ssc_control_marks or any(row[k]!=ssc_control_marks[-1][k] for k in row if k!="virtual_ns"):
                             ssc_control_marks.append(row)
+                    sc=re.search(r"egold-ssc-complete bits=(\d+) loopback=([01]) count=(\d+) virtual_ns=(-?\d+)",line)
+                    if sc:
+                        bits,loopback,count,virtual_ns=map(int,sc.groups())
+                        if 1<=bits<=16 and len(ssc_completion_marks)<512:
+                            ssc_completion_marks.append({"bits":bits,"loopback":bool(loopback),"count":count,"virtual_ns":virtual_ns})
                     if "egold-ssc-transmit-event" in line:
                         ssc_transmit_count+=1
                     pcl=re.search(r"egold-pcl-flashin virtual_ns=(-?\d+) pc=([0-9a-fA-F]+) rw=([RW]) cs0_enabled=([01]) cs1_enabled=([01])",line)
@@ -303,6 +308,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                 report["protection_read_marks"]=protection_read_marks
                 report["ssc_control_marks"]=ssc_control_marks
                 report["ssc_transmit_count"]=ssc_transmit_count
+                report["ssc_completion_marks"]=ssc_completion_marks
                 report["trap_sites"]=[[list(k),v] for k,v in sites.most_common(16)]
                 report["last_hardware_io"]=list(last_io)
                 report["status_write_io"] = fault_accesses[-16:] if narrow_cc7_trace or c55_peripheral_trace else fault_accesses[-3:]
