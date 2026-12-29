@@ -15,9 +15,18 @@ def summarize_pcf8812(lines):
     """Payload-free accepted DDRAM byte count across observed reset epochs."""
     explicit_resets=implicit_resets=samples=total=max_epoch=current=0
     select_events=cd_events=route_calls=0
-    route=Counter();ssc_dispatch=Counter()
+    route=Counter();ssc_dispatch=Counter();ssc_config=Counter();ssc_config_examples=[]
     for line in lines:
-        dispatch=re.search(r"\begold-ssc-dispatch route=([012]) bits=(\d+)\b",line)
+        cfg=re.search(r"\begold-ssc-config old_en=([01]) en=([01]) master=([01]) lb=([01]) bits=(\d+) virtual_ns=(-?\d+)",line)
+        if cfg:
+            old_en,en,master,lb,bits,ns=map(int,cfg.groups())
+            if 1<=bits<=16:
+                key=(old_en,en,master,lb,bits)
+                ssc_config[key]+=1
+                if len(ssc_config_examples)<128 and (not ssc_config_examples or key!=ssc_config_examples[-1][0]):
+                    ssc_config_examples.append((key,ns))
+            continue
+        dispatch=re.search(r"\begold-ssc-dispatch route=([0123]) bits=(\d+)\b",line)
         if dispatch and 1<=int(dispatch[2])<=16:
             ssc_dispatch[(int(dispatch[1]),int(dispatch[2]))]+=1
             continue
@@ -58,8 +67,10 @@ def summarize_pcf8812(lines):
             "routing":{"select_transitions":select_events,"cd_transitions":cd_events,"target_calls":route_calls,
                        **{key:route[key] for key in ("selected_words","deselected_words","selected_command_words","selected_data_words","selected_reset_words","selected_framed_words")}},
             "ssc_dispatch":{"completed":sum(ssc_dispatch.values()),
-                            "categories":[{"route":("loopback","external_bus","unsupported")[r],"bits":b,"count":n}
+                            "categories":[{"route":("loopback","external_bus","unsupported","loopback_with_external_tx")[r],"bits":b,"count":n}
                                           for (r,b),n in sorted(ssc_dispatch.items())],
+                            "config_counts":[{"old_en":o,"en":e,"master":m,"lb":l,"bits":b,"count":n} for (o,e,m,l,b),n in sorted(ssc_config.items())],
+                            "config_examples":[{"old_en":k[0],"en":k[1],"master":k[2],"lb":k[3],"bits":k[4],"virtual_ns":ns} for k,ns in ssc_config_examples],
                             "note":"SSC model completion decisions; not physical device evidence."},
             "note":"Counts accepted by the emulated panel; not physical hardware or a recognizable frame."}
 
@@ -727,7 +738,7 @@ def summarize_gpr_window(record, window, sources, first_input=None, input_origin
                         lsrc,lmask,lp,lt,ls=hs,hm,hpc,htb,hserial
                         if hs==2:
                             for _ in range(12):
-                                if (lsrc not in (1,2) or not lmask or not lp or not (lt in (0x9219b2,0xdbbfae) or 0x921000<=lt<0x921200 or 0x923000<=lt<0x923800) or
+                                if (lsrc not in (1,2) or not lmask or not lp or not (lt in (0x9219b2,0xdbbfae) or 0x921000<=lt<0x921200 or 0x923000<=lt<0x923800 or 0xdc9e00<=lt<0xdc9f00) or
                                     not 0<ls<=curserial or (ls==curserial and (lt!=curtb or lp>=curpc))):
                                     break
                                 parents=[r for r in origin_parents if r[:3]==(depth,lp,ls)]
