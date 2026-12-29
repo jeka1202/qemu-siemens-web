@@ -32,7 +32,8 @@ struct Pmb7850SSC {
     uint16_t receive_error;
     uint64_t framed_started,framed_completed;
     uint64_t transfer_completed[16][2]; /* width and loopback, no payload */
-    int64_t framed_first_ns,framed_last_ns,deadline_ns;
+    int64_t framed_first_ns,framed_last_ns,deadline_ns,word_start_ns;
+    uint64_t word_duration_ns;
 };
 static const DebugReg ssc_reg[]={
     {"CON",SSC_CON,NULL,0},{"BR",SSC_BR,NULL,0},
@@ -52,6 +53,7 @@ static void ssc_start_at(Pmb7850SSC *s,int64_t now) {
         s->framed_first_ns=now;
         qemu_log_mask(LOG_GUEST_ERROR,"egold-ssc12-clock hz=%" PRIu64 " word_ns=%" PRIu64 "\n",(uint64_t)clock_get_hz(s->clock),ns);
     }
+    s->word_start_ns=now;s->word_duration_ns=ns;
     s->deadline_ns=now+ns;
     timer_mod(s->timer,s->deadline_ns);
     /* TX request when the transmit buffer is available for the next word. */
@@ -107,10 +109,23 @@ static void ssc_complete(void *opaque) {
      * not at a delayed host callback timestamp. */
     ssc_start_at(s,s->deadline_ns);
 }
+/* C167CR UM 12-4: the operational low nibble is a shift counter.
+ * Candidate reports counted shift bits while busy, derived from the same
+ * virtual deadline as transfer completion. Physical PMB-specific idle
+ * count/direction is not measured, so retain the existing idle value. */
+static unsigned ssc_bit_count(Pmb7850SSC *s) {
+    if(!s->busy||!s->word_duration_ns)return 0;
+    int64_t elapsed=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)-s->word_start_ns;
+    unsigned bits=(s->con&15)+1;
+    if(elapsed<=0)return 0;
+    uint64_t shifted=((uint64_t)elapsed>=s->word_duration_ns)?bits:
+                     ((uint64_t)elapsed*bits)/s->word_duration_ns;
+    return shifted&15;
+}
 static uint32_t ssc_read(Ifx16Module *module,uint32_t offset) {
     Pmb7850SSC *s=PMB7850_SSC(module);
     switch(offset) {
-    case SSC_CON:return (s->con&SSC_EN)?(s->con&0xc000)|(s->busy?SSC_BSY:0)|s->receive_error:s->con;
+    case SSC_CON:return (s->con&SSC_EN)?(s->con&0xc000)|(s->busy?SSC_BSY:0)|s->receive_error|ssc_bit_count(s):s->con;
     case SSC_BR:return s->br;
     case SSC_TB:return s->tb;
     case SSC_RB:s->rx_pending=false;return s->rb;
@@ -172,7 +187,8 @@ static void ssc_reset(Object *obj,ResetType type) {
     s->busy=s->full=s->rx_pending=false;s->receive_error=0;
     s->framed_started=s->framed_completed=0;
     memset(s->transfer_completed,0,sizeof(s->transfer_completed));
-    s->framed_first_ns=s->framed_last_ns=s->deadline_ns=0;
+    s->framed_first_ns=s->framed_last_ns=s->deadline_ns=s->word_start_ns=0;
+    s->word_duration_ns=0;
 }
 static void ssc_finalize(Object *obj) {
     timer_free(PMB7850_SSC(obj)->timer);
