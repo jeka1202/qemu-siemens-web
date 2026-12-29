@@ -208,6 +208,12 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                         elif not released and not virtual_key_hold and now-started>=.7:
                             q.call("qom-set",{"path":key,"property":"power-key","value":False})
                             released=True
+                        if live_frame_summary and virtual_key_hold and released and "independent_frame" not in report and now>=next_clock_check:
+                            next_clock_check=now+.02
+                            stamp=guest_clock()
+                            if stamp-hold_start>=1500000000:
+                                report["independent_frame"]=sample_live_frame(status,"virtual_1p5s")
+                                report["independent_frame"]["virtual_ns"]=stamp-hold_start
                         if builtin_b102_path and not builtin_active and now>=next_builtin_check:
                             next_builtin_check=now+.015
                             if released:
@@ -227,6 +233,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                         time.sleep(.003)
                     if live_frame_summary:
                         report["final_frame"]=sample_live_frame(status,"end_of_poll")
+                        if virtual_key_hold:
+                            report.setdefault("independent_frame",{"trigger":"virtual_1p5s","frame_unavailable":True,"reason":"virtual_threshold_not_observed"})
                     q.call("quit")
                     return report
                 if status_break:
@@ -268,7 +276,12 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     finally:frame.unlink(missing_ok=True)
                     report["frames"].append(row);q.call("cont")
                 q.call("quit")
-        except Exception as e:report["error_type"]=type(e).__name__
+        except Exception as e:
+            report["error_type"]=type(e).__name__
+            if poll_status_live and live_frame_summary:
+                report.setdefault("final_frame",{"trigger":"end_of_poll","frame_unavailable":True,"reason":type(e).__name__})
+                if virtual_key_hold:
+                    report.setdefault("independent_frame",{"trigger":"virtual_1p5s","frame_unavailable":True,"reason":type(e).__name__})
         finally:
             natural_exit=p.poll()
             if natural_exit is None and report.get("error_type") in ("ConnectionResetError","ConnectionAbortedError","BrokenPipeError","EOFError"):
