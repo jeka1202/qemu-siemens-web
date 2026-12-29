@@ -99,6 +99,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
             # Omit high-volume Boot ROM GPIO/ITC polling. Only actual
             # peripheral public addresses are parsed; no guest data.
             cmd[-1]="log=d0950,s1d15g14,pcf8812,pmb7850-twi,cfi-flash,io=c166-unknown,pmb7850-capcom1,pmb7850-tpu,pmb7850-twi,pmb7850-rtc,pmb7850-ssc,time=on"
+        if capcom2_live_mode and c55_peripheral_trace:
+            cmd[-1]=cmd[-1].replace("time=on","c166-itc,time=on")
         if c55_pcl_gate and c55_peripheral_trace:
             cmd[-1]=cmd[-1].replace("time=on","pmb7850-pcl,time=on")
         if gpio_i2c:cmd+=["-global","pmb7850-port.p6-i2c=true"]
@@ -296,7 +298,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     marker=re.search(r"egold-io-address pc=([0-9a-fA-F]+) addr=([0-9a-fA-F]+) rw=([RW])",line)
                     if marker:
                         row=tuple(marker.groups())
-                        if row[1].lower() in ('f050','f052','f054','f056','fe6c','ff20','ff22','ff24'):
+                        if row[1].lower() in ('f050','f052','f054','f056','fe6c','ff20','ff22','ff24','f16c'):
                             capcom2_access[(row[1].lower(),row[2])]+=1
                         if not last_io or last_io[-1]!=row:last_io.append(row)
                         if row[1].lower()=="fe8e" and row[2]=="W":fault_accesses.append({"status_write_pc":row[0],"preceding_hardware_access":list(last_io),"preceding_exi_controls":list(exi_controls)})
