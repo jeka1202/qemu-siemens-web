@@ -582,6 +582,35 @@ def associate_caller_edges(record, decoders, conditions, flag_writers):
     # resumed PC, can establish a concrete call site; no full stack inferred.
     return {"complete":complete,"edges":selected}
 
+def compare_paired_first_call(earlier, final, earlier_edges, final_edges):
+    """Compare unique, serial-linked first-call windows before the decisions."""
+    def extract(rows):
+        starts=[i for i,r in enumerate(rows) if r[1]==0x86b0be]
+        ends=[i for i,r in enumerate(rows) if r[1]==0xdc9166]
+        if len(starts)!=1 or len(ends)!=1 or starts[0]>=ends[0]:return None
+        part=rows[starts[0]:ends[0]+1]
+        if part[0][2]!=1 or part[-1][2]!=1:return None
+        if any(not r[3] or r[2]<1 for r in part):return None
+        if any(b[0]!=a[0]+1 or b[3]-b[2]+1!=a[3]+1 for a,b in zip(part,part[1:])):return None
+        return part
+    old,new=extract(earlier),extract(final)
+    if old is None or new is None:return {"serial_linked":False}
+    common=0
+    while common<min(len(old),len(new)) and old[common][1:3]==new[common][1:3]:common+=1
+    result={"serial_linked":True,"earlier_entries":len(old),"final_entries":len(new),
+            "common_prefix_entries":common,"same_path":common==len(old)==len(new)}
+    if not result["same_path"]:
+        def branch(rows,edges):
+            if not (0<common<len(rows)):return None
+            src,dst=rows[common-1][1],rows[common][1]
+            matches=[r for r in edges if r.get("from_tb")==hex(src) and r.get("next_tb")==hex(dst)
+                     and r.get("association")=="executed_match"]
+            return matches[0] if len(matches)==1 else None
+        result["first_difference"]={"earlier_pc":hex(old[common][1]) if common<len(old) else None,
+            "final_pc":hex(new[common][1]) if common<len(new) else None,
+            "earlier_exit":branch(old,earlier_edges),"final_exit":branch(new,final_edges)}
+    return result
+
 def vector_edge_associations(window, decoders, conditions, flag_writers):
     """Associate selected runtime exits with exact consecutive vector-prefix TBs."""
     edges=window.get("edges",[])
@@ -803,7 +832,7 @@ def summarize_gpr_window(record, window, sources, first_input=None, input_origin
                                                    "source_writer_tb":hex(mt),"source_writer_distance":ms-mtserial})
                                 if mp==0x86b2be and lt==0x86b2be and kinds[mk]=="MOV_rd":
                                     early=(origin_early or {}).get(ms,[])
-                                    if (early and len(early)<=32 and early[-1][1]==mp and early[-1][3]==ms and
+                                    if (early and len(early)<=64 and early[-1][1]==mp and early[-1][3]==ms and
                                         [r[0] for r in early]==list(range(len(early))) and
                                         all(r[2]>0 and 0<r[3]<=ms for r in early) and
                                         all(early[i-1][3]<early[i][3] for i in range(1,len(early)))):
@@ -907,23 +936,23 @@ def summarize_provenance(lines, events):
         em=ORIGIN_EARLY_SUMMARY_PATTERN.search(line.strip())
         if em:
             ordinal,root,ent,edges,loss=map(int,em.groups())
-            if 1<=ordinal<=8 and 0<ent<=32 and 0<=edges<=32:
+            if 1<=ordinal<=8 and 0<ent<=64 and 0<=edges<=64:
                 origin_early_summaries.setdefault(ordinal,{})[root]=(ent,edges,bool(loss))
         ee=ORIGIN_EARLY_EDGE_PATTERN.search(line.strip())
         if ee:
             ordinal,root,idx,serial,tb,pc,slot,target,z,c,cmp,left,right=ee.groups()
             ordinal,root,idx,serial,tb,pc,slot,target,z,c,cmp,left,right=int(ordinal),int(root),int(idx),int(serial),int(tb,16),int(pc,16),int(slot),int(target,16),int(z,16),int(c,16),int(cmp,16),int(left),int(right)
-            if 1<=ordinal<=8 and 0<=idx<32 and 0<serial<=root and tb in B102_SELECTED and max(pc,target,z,c,cmp)<=0xffffff:
+            if 1<=ordinal<=8 and 0<=idx<64 and 0<serial<=root and tb in B102_SELECTED and max(pc,target,z,c,cmp)<=0xffffff:
                 rows=origin_early_edges.setdefault(ordinal,{}).setdefault(root,[])
-                if len(rows)<32:rows.append((idx,serial,tb,pc,slot,target,z,c,cmp,left,right))
+                if len(rows)<64:rows.append((idx,serial,tb,pc,slot,target,z,c,cmp,left,right))
         early=ORIGIN_EARLY_PATTERN.search(line.strip())
         if early:
             ordinal,root,idx,pc,repeat,serial=early.groups()
             ordinal,root,idx,pc,repeat,serial=int(ordinal),int(root),int(idx),int(pc,16),int(repeat),int(serial)
-            if 1<=ordinal<=8 and 0<=idx<32 and pc<=0xffffff and repeat and 0<serial<=root:
+            if 1<=ordinal<=8 and 0<=idx<64 and pc<=0xffffff and repeat and 0<serial<=root:
                 by_root=origin_early.setdefault(ordinal,{})
                 rows=by_root.setdefault(root,[])
-                if len(rows)<32:rows.append((idx,pc,repeat,serial))
+                if len(rows)<64:rows.append((idx,pc,repeat,serial))
         oc=ORIGIN_CHAIN_PATTERN.search(line.strip())
         if oc:
             record_kind,ordinal,depth,pc,serial,hk,ho,hs,hm,hr,hpub,hpc,htb,hserial,equality,history,history_stores=oc.groups()
@@ -1119,6 +1148,10 @@ def summarize_provenance(lines, events):
                         return {"observed_store_bytes":mask.bit_count(),"single_observed_writer":bool(matched),
                                 "writer_pc":hex(pc) if matched else None,"writer_tb":hex(tb) if matched else None,
                                 "writer_distance":serial-ws if matched else None}
+                    final_rows=[(idx,pc,repeat,record["entry_serials"].get(idx)) for idx,pc,repeat in entries]
+                    _,final_caller=associate_runtime_edges(record,branch_decoders,branch_conditions,flag_writers,entries)
+                    earlier_associations[root]["paired_first_call"]=compare_paired_first_call(
+                        early,final_rows,assoc,final_caller)
                     earlier_associations[root]["decision_operand_comparison"]={"pc":"0xdc9e62","width":width,
                         "serial_linked":True,"equal":bool(equal),"earlier_source":src(om,op,ot,ows,os),
                         "final_source":src(nm,np,nt,nws,ns),"note":"Actual compared GPR backing equality only; no guest values."}
