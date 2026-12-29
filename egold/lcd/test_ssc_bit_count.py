@@ -31,11 +31,14 @@ def verify(binary,board):
                 def check(n,v):out["checks"][n]=bool(v)
                 CON,BR,TB,RB=0xffb2,0xf0b4,0xf0b0,0xf0b2
                 assert rsp(gs,"P21=8016")=="OK"
-                start=0xf300
-                for n in range(401):ww(start+2*n,0xcc)
+                start=0x40000
+                data=b'\\xcc\\x00'*1001
+                for idx in range(0,len(data),512):
+                    part=data[idx:idx+512]
+                    assert t(f"write 0x{start+idx:x} {len(part)} 0x{part.hex()}")=="OK"
                 assert rsp(gs,"P10="+start.to_bytes(4,"little").hex())=="OK"
-                ww(CON,0);ww(BR,31);ww(CON,0xc097);ww(TB,0x53)
-                for n in (0,100,200,400):
+                ww(CON,0);ww(BR,127);ww(CON,0xc097);ww(TB,0x53)
+                for n in (0,100,250,1000):
                     if n:
                         target=start+2*n
                         assert rsp(gs,f"Z0,{target:x},2")=="OK"
