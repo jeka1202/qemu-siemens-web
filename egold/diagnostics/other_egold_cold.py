@@ -22,31 +22,42 @@ def inspect_ppm_frame(w,h,pixels,root):
     if not pathlib.Path(exe).exists() and not shutil.which(exe):
         result["ocr_available"]=False;return result
     result["ocr_available"]=True
-    # Scale actual non-dominant pixels for OCR, no payload appears in the
-    # published summary. Unknown OCR output is discarded, not exported.
-    scale=8;pad=20;ww=w*scale+2*pad;hh=h*scale+2*pad
-    raw=bytearray([255])*(ww*hh)
-    for y in range(h):
-        row=bytes([0 if pixels[(y*w+x)*3:(y*w+x)*3+3]!=bg else 255 for x in range(w) for _ in range(scale)])
-        for dy in range(scale):
-            start=(pad+y*scale+dy)*ww+pad
-            raw[start:start+len(row)]=row
+    # Inspect the actual foreground rectangle at multiple orientations. These
+    # transforms are OCR-only; they do not modify the emulated LCD or firmware.
+    x0,y0,x1,y1=result["foreground_bbox"]
+    scale=8;pad=20;cw=x1-x0+1;ch=y1-y0+1
+    ww=cw*scale+2*pad;hh=ch*scale+2*pad
     pgm=root/"frame-ocr.pgm"
-    pgm.write_bytes(f"P5\n{ww} {hh}\n255\n".encode()+raw)
     allowed={"SIEMENS","C55","MENU","SIM","PIN","WAIT","ERROR","NETWORK","PLEASE","INSERT","START","OK"}
-    matches=set();attempts=0
+    matches=set();attempts=0;by_orientation={}
     try:
-        for mode in ("6","7","11"):
-            try:
-                proc=subprocess.run([exe,str(pgm),"stdout","--psm",mode],capture_output=True,timeout=8)
-                if proc.returncode==0:
-                    attempts+=1
-                    words=re.findall(r"[A-Z0-9]+",proc.stdout.decode("utf-8","ignore").upper())
-                    matches.update(w for w in words if w in allowed)
-            except (OSError,subprocess.TimeoutExpired):continue
+        for label,flip_x,flip_y in (("normal",False,False),("flip_x",True,False),
+                                   ("flip_y",False,True),("rotate180",True,True)):
+            raw=bytearray([255])*(ww*hh)
+            for y in range(ch):
+                yy=y1-y if flip_y else y0+y
+                row=bytes([0 if pixels[(yy*w+(x1-x if flip_x else x0+x))*3:
+                                       (yy*w+(x1-x if flip_x else x0+x))*3+3]!=bg else 255
+                           for x in range(cw) for _ in range(scale)])
+                for dy in range(scale):
+                    start=(pad+y*scale+dy)*ww+pad
+                    raw[start:start+len(row)]=row
+            pgm.write_bytes(f"P5\n{ww} {hh}\n255\n".encode()+raw)
+            recognized=set();ok=0
+            for mode in ("6","7","11"):
+                try:
+                    proc=subprocess.run([exe,str(pgm),"stdout","--psm",mode],capture_output=True,timeout=8)
+                    if proc.returncode==0:
+                        attempts+=1;ok+=1
+                        words=re.findall(r"[A-Z0-9]+",proc.stdout.decode("utf-8","ignore").upper())
+                        recognized.update(w for w in words if w in allowed)
+                except (OSError,subprocess.TimeoutExpired):continue
+            matches.update(recognized)
+            by_orientation[label]={"attempts":ok,"allowlisted_tokens":sorted(recognized)}
     finally:pgm.unlink(missing_ok=True)
     result["ocr_successful_attempts"]=attempts
     result["allowlisted_ocr_tokens"]=sorted(matches)
+    result["ocr_orientations"]=by_orientation
     result["ocr_note"]="Allowlisted OCR guesses only; not proof of a recognizable menu."
     return result
 
