@@ -8,9 +8,10 @@ p.add_argument("board",type=pathlib.Path)
 p.add_argument("--main",type=lambda x:int(x,16),required=True)
 p.add_argument("--handler",type=lambda x:int(x,16),required=True)
 p.add_argument("--report",type=pathlib.Path,required=True)
+p.add_argument("--drain-cp-delay",action="store_true")
 a=p.parse_args()
 rows=[run(a.qemu,a.board,kind,level,marker_base=0xf700,
-          main_address=a.main,handler_address=a.handler)
+          main_address=a.main,handler_address=a.handler,drain_cp_delay=a.drain_cp_delay)
       for kind,level in (("single_before",0),("latency",0),("nesting",6))]
 text=json.dumps(rows,indent=2)
 a.report.write_text(text+"\n",encoding="utf-8")
