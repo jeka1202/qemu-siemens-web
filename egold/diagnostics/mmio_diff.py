@@ -167,17 +167,28 @@ def summarize_model(lines):
             "model_transitions":timeline}
  
 IRQ_PATTERN=re.compile(r"egold-itc41 ns=(\d+) event=(ack|pec|gpio-high|register-write) enabled=([01]) pending=([01]) level=(\d+) group=(\d+) pec=([01]) result=(-?\d+)")
+ROUTE_PATTERN=re.compile(r"egold-mbox-route ns=(\d+) addr=([0-9a-f]+) off=([0-9a-f]+) width=(\d+) rw=([RW]) ctx=([01]) unspecified=([01])", re.I)
 INSN_PATTERN=re.compile(r"egold-mmio-insn pc=([0-9a-fA-F]+) kind=([A-Za-z0-9_]+) mask=(-?\d+)")
 def summarize_provenance(lines, events):
     """IRQ service and decoder metadata; not real-silicon observations."""
     counts=Counter()
     first_last={}
     annotations=Counter()
+    routes=Counter()
+    route_truncated=False
     seen_pcs={e.pc for e in events}
     truncated=False
     for line in lines:
         if "egold-itc41 truncated" in line:
             truncated=True
+        if "egold-mbox-route truncated" in line:
+            route_truncated=True
+        m=ROUTE_PATTERN.search(line)
+        if m:
+            ns,addr,off,width,rw,ctx,unspecified=m.groups()
+            addr,off,width=int(addr,16),int(off,16),int(width)
+            if off in range(8) and width in (1,2):
+                routes[(addr,off,width,rw.upper(),int(ctx),int(unspecified))]+=1
         m=IRQ_PATTERN.search(line)
         if m:
             ns,ev,en,pending,level,group,pec,result=m.groups()
@@ -193,6 +204,11 @@ def summarize_provenance(lines, events):
                 annotations[(pc,kind,mask)]+=1
     return {"source":"emulated ITC callbacks; decoder categories paired with observed CPU MMIO PCs",
             "truncated":truncated,
+            "mailbox_routes":{"events":sum(routes.values()),"truncated":route_truncated,
+                "routes":[{"address":hex(addr),"offset":off,"width":width,"rw":rw,
+                    "cpu_context":ctx,"attrs_unspecified":unspec,"count":n}
+                    for (addr,off,width,rw,ctx,unspec),n in sorted(routes.items())],
+                "warning":"Context absent does not prove debugger access; this is the MemoryRegion route, not a physical trace."},
             "ic41_service":[{"event":e,"enabled":en,"pending":p,"level":l,"group":g,
                 "pec":pec,"result":res,"count":n,"first_ns":first_last[k][0],"last_ns":first_last[k][1]}
                 for k,n in sorted(counts.items()) for (e,en,p,l,g,pec,res) in (k,)],
