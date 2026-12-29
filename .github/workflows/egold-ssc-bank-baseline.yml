@@ -1,0 +1,37 @@
+name: E-Gold SSC register bank baseline
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-ssc-bank-baseline.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52439705987
+          github-token: ${{ github.token }}
+          name: Siemens-EGold-0.55-ssc-observation-win-x64
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $expected = (Get-Content Siemens-EGold-0.55-ssc-observation-win-x64.zip.sha256).Split(' ')[0]
+          if ((Get-FileHash Siemens-EGold-0.55-ssc-observation-win-x64.zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Archive SHA mismatch" }
+          Expand-Archive Siemens-EGold-0.55-ssc-observation-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.55-ssc-observation-win-x64"
+          python egold/lcd/test_ssc_rx_error.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report ssc-bank-baseline.json
+          if ($LASTEXITCODE -ne 0) { throw "SSC register bank regression" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-Windows-SSC-bank-baseline
+          path: ssc-bank-baseline.json
