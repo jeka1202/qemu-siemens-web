@@ -130,6 +130,18 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(p["site_count"],3)
         self.assertEqual(p["sites"][0]["phase"],"ff80")
         self.assertEqual(p["sites"][0]["max_consecutive_hardware_markers"],2)
+    def test_b102_path_link(self):
+        rows=["egold-b102-path ns=100 snapshot=1 pc=dc9e6c entries=2",
+              "egold-b102-path-entry snapshot=1 index=0 pc=910000 repeat=3",
+              "egold-b102-path-entry snapshot=1 index=1 pc=dc9e60 repeat=1",
+              "egold-c55-cc7 virtual_ns=150 pc=dc9e6c code=b102"]
+        p=summarize_provenance(rows,[])["b102_path"]
+        self.assertEqual(p["linked"][0]["before_cc7_ns"],50)
+        self.assertTrue(p["linked"][0]["complete"])
+        self.assertEqual(p["linked"][0]["last_blocks"][0]["consecutive_tb_entries"],3)
+        p=summarize_provenance(rows[:2]+rows[3:],[])["b102_path"]
+        self.assertFalse(p["linked"][0]["complete"])
+        self.assertEqual(p["linked"][0]["last_blocks"],[])
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
