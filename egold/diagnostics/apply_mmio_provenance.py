@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Bounded read-only provenance of IC41 in the pinned C166 model."""
+from pathlib import Path
+import re,sys
+
+def once(s,a,b):
+    if s.count(a)!=1:
+        raise RuntimeError("Patch anchor missing or ambiguous: "+a)
+    return s.replace(a,b,1)
+
+def apply(root):
+    p=root/"hw/ifx16/itc/itc.c"
+    s=p.read_text()
+    s=once(s,'#include "qemu/osdep.h"','#include "qemu/osdep.h"\n#include "qemu/log.h"\n#include "qemu/timer.h"')
+    a="static C166IrqRequest itc_select_request(C166Itc *p) {"
+    s=once(s,a,r'''
+/* Only model IC41 provenance; no routing changes, no PEC payloads. */
+static void egold_itc41(C166Itc *p, const char *event, uint32_t node,
+                       bool pec, int result) {
+    static unsigned count;
+    if (node != 41 || g_strcmp0(g_getenv("EGOLD_MMIO_TRACE"), "1") != 0) {
+        return;
+    }
+    if (count < 32768) {
+        ++count;
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-itc41 ns=%" PRId64 " event=%s enabled=%u pending=%u level=%u group=%u pec=%u result=%d\n",
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), event,
+            !!(p->ic[node] & ITC_IC_IE), !!(p->ic[node] & ITC_IC_IR),
+            node_level(p->ic[node]), node_group(p->ic[node]),
+            (unsigned)pec, result);
+    } else if (count == 32768) {
+        ++count;
+        qemu_log_mask(LOG_GUEST_ERROR, "egold-itc41 truncated\n");
+    }
+}
+'''+a)
+    a="static void itc_acknowledge(C166IrqController *controller, const C166IrqRequest *request) {\n    C166Itc *p = C166_ITC(controller);"
+    s=once(s,a,a+'\n    egold_itc41(p, "ack", request->vector, request->is_pec, -1);')
+    a="    if (result == PEC_TRANSFER_FINISHED)"
+    s=once(s,a,'    egold_itc41(p, "pec", request->vector, true, result);\n'+a)
+    a="    if (level && !(p->ic[n] & ITC_IC_IR)) {"
+    s=once(s,a,'    if (level) {\n        egold_itc41(p, "gpio-high", n, false, -1);\n    }\n'+a)
+    a="    c166_cpu_write_irq_request(p->cpu, &request);"
+    s=once(s,a,'    if (offset == 41 * 2) {\n        egold_itc41(p, "register-write", 41, request.is_pending && request.vector == 41 && request.is_pec,\n                    request.is_pending && request.vector == 41);\n    }\n'+a)
+    p.write_text(s)
+
+    p=root/"target/c166/translate.c"
+    s=p.read_text()
+    if '#include "qemu/log.h"' not in s:
+        s=once(s,'#include "qemu/osdep.h"','#include "qemu/osdep.h"\n#include "qemu/log.h"')
+    a="} DisasContext;"
+    s=once(s,a,a+r'''
+
+/* Translator annotation only at three already observed MMIO write PCs.
+ * No guest code bytes, branch targets, immediates or full disassembly.
+ * An observed access from that same PC is required to infer execution. */
+static inline void egold_mmio_insn(DisasContext *ctx, const char *kind, int mask) {
+    if ((ctx->pc == 0x9775da || ctx->pc == 0x9775de ||
+         ctx->pc == 0x973fcc) &&
+        g_strcmp0(g_getenv("EGOLD_MMIO_TRACE"), "1") == 0) {
+        qemu_log_mask(LOG_GUEST_ERROR, "egold-mmio-insn pc=%06x kind=%s mask=%d\n",
+                      ctx->pc, kind, mask);
+    }
+}
+''')
+    # Identify only instruction categories at those fixed access sites.
+    masks={"BSET":"1u << a->q","BCLR":"1u << a->q",
+        "JB":"1u << (a->word >> 12)","JNB":"1u << (a->word >> 12)",
+        "JBC":"1u << (a->word >> 12)","JNBS":"1u << (a->word >> 12)",
+        "BFLDL":"a->word & 0xff","BFLDH":"a->word & 0xff00",
+        "BMOV":"1u << ((a->word >> 8) & 15)","BMOVN":"1u << ((a->word >> 8) & 15)",
+        "BOR":"1u << ((a->word >> 8) & 15)","BAND":"1u << ((a->word >> 8) & 15)",
+        "BXOR":"1u << ((a->word >> 8) & 15)"}
+    def annotate(m):
+        name=m.group(1)
+        if name not in masks and not name.startswith("MOV"):
+            return m.group(0)
+        mask=masks.get(name,"-1")
+        return m.group(0)+f'\n    egold_mmio_insn(ctx, "{name}", {mask});'
+    s,n=re.subn(r"static bool trans_([A-Z][A-Za-z0-9_]*)\(DisasContext \*ctx, arg_[A-Za-z0-9_]+ \*a\) \{",annotate,s)
+    if n<20:
+        raise RuntimeError("Unexpected translator source")
+    p.write_text(s)
+
+if __name__=="__main__":
+    apply(Path(sys.argv[1]))
