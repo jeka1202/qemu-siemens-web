@@ -1,5 +1,5 @@
 import unittest
-from mmio_diff import Access, parse, summary, compare, summarize_model
+from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance
 
 def line(ns,pc,addr,width,rw,value):
     return f"egold-mmio ns={ns} pc={pc:x} addr={addr:x} width={width} rw={rw} value={value:x}"
@@ -29,6 +29,7 @@ class TestDiff(unittest.TestCase):
                 Access(120,3,0xf1b2,2,"W",1),Access(197,4,0xf1b2,2,"W",0)]
         c=summary(events)["correlations"]
         self.assertEqual(c["adjacent_pulse_pairs"][0]["min_ns"],77)
+        self.assertEqual(c["adjacent_pulse_pairs"][0]["changed_low4_mask"],1)
         self.assertEqual(c["adjacent_pulse_pairs"][0]["nearby_ic41_preceding"],1)
         self.assertEqual(c["ic41_fields"][0]["pending"],1)
     def test_device_callbacks(self):
@@ -38,6 +39,17 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(r["events"],2)
         self.assertTrue(r["truncated"])
         self.assertEqual(r["model_transitions"][1]["done"],1)
+    def test_provenance(self):
+        events=[Access(100,0x9775da,0xf1b2,2,"W",4)]
+        r=summarize_provenance([
+          "egold-itc41 ns=100 event=ack enabled=1 pending=1 level=5 group=1 pec=0 result=-1",
+          "egold-mmio-insn pc=9775da kind=BSET mask=4",
+          "egold-mmio-insn pc=9775de kind=BCLR mask=4",
+          "egold-itc41 truncated"],events)
+        self.assertTrue(r["truncated"])
+        self.assertEqual(r["ic41_service"][0]["event"],"ack")
+        self.assertEqual(len(r["translated_categories"]),1)
+        self.assertEqual(r["translated_categories"][0]["encoded_mask"],4)
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
