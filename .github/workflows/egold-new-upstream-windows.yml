@@ -1,0 +1,235 @@
+name: E-Gold 0.54 newer upstream compatibility candidate
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-new-upstream-windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: egold-new-upstream-win-x64
+  cancel-in-progress: true
+jobs:
+  build-win-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout upstream QEMU
+        uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/qemu-pmb887x
+          ref: 39bbb06f377ff44260f2769f627496239165f66e
+          path: qemu-src
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Obtain pinned C60 board and toolchain recipe
+        run: |
+          mkdir -p cross
+          curl -fLsS --retry 4 --retry-delay 2 --max-time 60 -o cross/Dockerfile.windows https://raw.githubusercontent.com/siemens-mobile-hacks/pmb887x-emu/6b43d09f926e7fb326a8f86ef4656cc33c4aaa2c/docker/Dockerfile.windows
+          curl -fLsS --retry 4 --retry-delay 2 --max-time 60 -o cross/siemens-c60.toml https://raw.githubusercontent.com/siemens-mobile-hacks/hwdb/d8b71eca5df305e46f3f96cd2920fab945311d03/board/siemens-c60.toml
+          docker build --build-arg MSYS2_REPO=clang64 --build-arg MSYS2_PACKAGE_PREFIX=mingw-w64-clang-x86_64 -t egold-win-cross -f cross/Dockerfile.windows cross
+      - name: Apply W30 CFI/PRI chip definitions
+        run: |
+          python3 egold/nor/apply_w30.py
+          python3 egold/nor/apply_w30.py --qemu qemu-src
+          python3 egold/nor/apply_j3.py qemu-src
+          python3 egold/nor/apply_j3_read_command.py qemu-src
+          python3 egold/boot/apply_linear_bus.py qemu-src
+          python3 egold/hardware/apply_cc7.py qemu-src
+          python3 egold/amd/apply_lv128ml.py qemu-src
+          python3 egold/secsi/apply_secsi_read_alias.py qemu-src
+          python3 egold/tpu/apply_tpu.py qemu-src
+          python3 egold/boardid/apply_c60_boardid.py qemu-src cross/siemens-c60.toml
+          python3 egold/xbusid/apply_startup_ids.py qemu-src
+          python3 egold/rtc/apply_rtc.py qemu-src
+          python3 egold/mailbox/apply_mailbox.py qemu-src
+          python3 egold/twi/apply_twi.py qemu-src
+          python3 egold/keypad/apply_keypad.py qemu-src
+          python3 egold/capcom/apply_capcom.py qemu-src
+          python3 egold/lcd/apply_lcd.py qemu-src cross/siemens-c60.toml
+          python3 egold/lcd/apply_pcf8812.py qemu-src cross/siemens-c60.toml
+          python3 egold/diagnostics/apply_cpu_status.py qemu-src
+          python3 egold/diagnostics/apply_c55_observation.py qemu-src
+          python3 egold/hardware/apply_pcl.py qemu-src
+      - name: Cross-compile C166 QEMU for Windows x64
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/app" -w /app egold-win-cross bash -c '
+            set -eux
+            mkdir -p qemu-src/build-win dist/Siemens-EGold-0.54-new-upstream-win-x64/qemu dist/Siemens-EGold-0.54-new-upstream-win-x64/lib/gstreamer-1.0
+            cd qemu-src/build-win
+            ../configure --cross-prefix=x86_64-w64-mingw32- --disable-user --target-list=c166-softmmu --disable-werror --disable-docs --disable-install-blobs --disable-tests --without-default-features -Dbuildtype=release --disable-qom-cast-debug --enable-trace-backends=log --enable-hmp --enable-gtk --enable-pixman --enable-png --enable-gstreamer --enable-iconv --enable-opengl --enable-dsound --enable-sdl --enable-tcg --enable-slirp --enable-vvfat --enable-qcow1
+            ninja -j"$(nproc)" qemu-system-c166.exe
+            cd /app
+            cp qemu-src/build-win/qemu-system-c166.exe dist/Siemens-EGold-0.54-new-upstream-win-x64/qemu/
+            cp /opt/msys2/clang64/bin/*.dll dist/Siemens-EGold-0.54-new-upstream-win-x64/qemu/
+            cp /opt/msys2/clang64/lib/gstreamer-1.0/*.dll dist/Siemens-EGold-0.54-new-upstream-win-x64/lib/gstreamer-1.0/
+            find /opt/llvm-mingw/x86_64-w64-mingw32/bin -maxdepth 1 -name "*.dll" -exec cp -n {} dist/Siemens-EGold-0.54-new-upstream-win-x64/qemu/ \; || true
+          '
+      - name: Package portable Windows build
+        run: |
+          d=dist/Siemens-EGold-0.54-new-upstream-win-x64
+          cp cross/siemens-c60.toml cross/siemens-c60-epson.toml cross/pcf8812-synthetic.toml "$d/"
+          cp qemu-src/COPYING "$d/QEMU-COPYING"
+          cp egold/windows/win_smoke.py "$d/"
+          cp egold/E-GOLD-0.2-RU.md "$d/"
+          mkdir -p "$d/egold/nor" "$d/egold/windows" "$d/egold/boot"
+          cp egold/boot/*.py "$d/egold/boot/"
+          mkdir -p "$d/egold/hardware"
+          cp egold/hardware/* "$d/egold/hardware/"
+          mkdir -p "$d/egold/sram"
+          cp egold/sram/*.py "$d/egold/sram/"
+          mkdir -p "$d/egold/iram"
+          cp egold/iram/*.py "$d/egold/iram/"
+          mkdir -p "$d/egold/scxt"
+          cp egold/scxt/*.py "$d/egold/scxt/"
+          mkdir -p "$d/egold/amd"
+          cp egold/amd/*.py "$d/egold/amd/"
+          mkdir -p "$d/egold/secsi"
+          cp egold/secsi/*.py "$d/egold/secsi/"
+          mkdir -p "$d/egold/tpu"
+          cp egold/tpu/*.py "$d/egold/tpu/"
+          mkdir -p "$d/egold/boardid"
+          cp egold/boardid/*.py "$d/egold/boardid/"
+          mkdir -p "$d/egold/scu"
+          cp egold/scu/*.py "$d/egold/scu/"
+          mkdir -p "$d/egold/xbusid"
+          cp egold/xbusid/*.py "$d/egold/xbusid/"
+          mkdir -p "$d/egold/rtc"
+          cp egold/rtc/* "$d/egold/rtc/"
+          mkdir -p "$d/egold/mailbox"
+          cp egold/mailbox/* "$d/egold/mailbox/"
+          mkdir -p "$d/egold/lcd"
+          cp egold/lcd/* "$d/egold/lcd/"
+          mkdir -p "$d/egold/bootlcd"
+          cp egold/bootlcd/* "$d/egold/bootlcd/"
+          mkdir -p "$d/egold/twi" "$d/egold/diagnostics"
+          cp egold/twi/* "$d/egold/twi/"
+          mkdir -p "$d/egold/keypad"
+          cp egold/keypad/* "$d/egold/keypad/"
+          mkdir -p "$d/egold/capcom"
+          cp egold/capcom/* "$d/egold/capcom/"
+          mkdir -p "$d/egold/itc"
+          cp egold/itc/*.py "$d/egold/itc/"
+          mkdir -p "$d/egold/pec"
+          cp egold/pec/*.py "$d/egold/pec/"
+          cp egold/nor/*.py "$d/egold/nor/"
+          cp egold/windows/win_smoke.py "$d/egold/windows/"
+          printf '%s\n' 'Experimental newer upstream C166 QEMU compatibility candidate. Existing peripheral models with upstream core, SCU and memory implementation. No menu claim.' 'Windows 10 x64 target; CI regression checks target Windows Server, not a physical Win10 host.' 'QEMU commit: 39bbb06f377ff44260f2769f627496239165f66e' 'Board hwdb commit: d8b71eca5df305e46f3f96cd2920fab945311d03' > "$d/WINDOWS.txt"
+          file "$d/qemu/qemu-system-c166.exe"
+          cd dist
+          zip -q -r Siemens-EGold-0.54-new-upstream-win-x64.zip Siemens-EGold-0.54-new-upstream-win-x64
+          sha256sum Siemens-EGold-0.54-new-upstream-win-x64.zip > Siemens-EGold-0.54-new-upstream-win-x64.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Siemens-EGold-0.54-new-upstream-win-x64
+          path: |
+            dist/Siemens-EGold-0.54-new-upstream-win-x64.zip
+            dist/Siemens-EGold-0.54-new-upstream-win-x64.zip.sha256
+          retention-days: 14
+  smoke-windows:
+    needs: build-win-x64
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.54-new-upstream-win-x64
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $expected = (Get-Content Siemens-EGold-0.54-new-upstream-win-x64.zip.sha256).Split(' ')[0]
+          $actual = (Get-FileHash Siemens-EGold-0.54-new-upstream-win-x64.zip -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $expected) { throw "Archive SHA mismatch" }
+          Expand-Archive Siemens-EGold-0.54-new-upstream-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.54-new-upstream-win-x64"
+          & "$root/qemu/qemu-system-c166.exe" --version
+          python "$root/egold/capcom/test_capcom.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report win-capcom-test.json
+          $sramStatus = $LASTEXITCODE
+          python "$root/egold/boardid/test_boardid.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report win-port6-test.json
+          $boardStatus = $LASTEXITCODE
+          $cfg = Get-Content -Raw "$root/siemens-c60.toml"
+          $nl = [Environment]::NewLine
+          $cfg.Replace("[gpio.inputs]", "[gpio.inputs]"+$nl+"P6_12 = 1"+$nl+"P6_13 = 1"+$nl+"P7_13 = 1") | Set-Content "$root/mc60-pull-synthetic.toml" -Encoding utf8
+          python "$root/egold/boardid/test_boardid.py" "$root/qemu/qemu-system-c166.exe" "$root/mc60-pull-synthetic.toml" --report win-pull-test.json
+          $pullStatus = $LASTEXITCODE
+          python "$root/egold/twi/test_gpio_twi.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report win-gpio-i2c-test.json
+          $gpioI2cStatus = $LASTEXITCODE
+          python "$root/egold/amd/test_lv128ml.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report win-amd-test.json
+          $amdStatus = $LASTEXITCODE
+          python "$root/egold/nor/test_w30.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report win-intel-regression.json
+          $intelStatus = $LASTEXITCODE
+          python "$root/egold/lcd/test_lcd.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" --report win-lcd-synthetic.json
+          $lcdStatus = $LASTEXITCODE
+          python "$root/egold/secsi/test_secsi_alias.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml"
+          $secsiStatus = $LASTEXITCODE
+          python "$root/egold/tpu/test_tpu.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" --report win-tpu-synthetic.json
+          $tpuStatus = $LASTEXITCODE
+          $regressionFailure = ($gpioI2cStatus -ne 0 -or $pullStatus -ne 0 -or $boardStatus -ne 0 -or $sramStatus -ne 0 -or $amdStatus -ne 0 -or $intelStatus -ne 0 -or $lcdStatus -ne 0 -or $secsiStatus -ne 0 -or $tpuStatus -ne 0)
+          python egold/diagnostics/test_itc_physical.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report itc-physical-status.json
+          if ($LASTEXITCODE -ne 0) { $regressionFailure = $true }
+          python egold/diagnostics/test_pec_physical.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report pec-physical-status.json
+          if ($LASTEXITCODE -ne 0) { $regressionFailure = $true }
+          python egold/diagnostics/test_pec_odd.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report pec-odd-status.json
+          if ($LASTEXITCODE -ne 0) { $regressionFailure = $true }
+          python egold/diagnostics/test_irq_locked.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report irq-locked-status.json
+          if ($LASTEXITCODE -ne 0) { $regressionFailure = $true }
+          python egold/diagnostics/test_pointer_delays.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report pointer-delays-status.json
+          if ($LASTEXITCODE -ne 0) { $regressionFailure = $true }
+          python "$root/egold/nor/test_j3.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --wide-commands --report j3a-status.json
+          if ($LASTEXITCODE -ne 0) { $regressionFailure = $true }
+          python "$root/egold/nor/test_j3.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --wide-commands --pcl-gate --report pcl-gate-status.json
+          if ($LASTEXITCODE -ne 0) { $regressionFailure = $true }
+          python egold/lcd/test_ssc_rx_error.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report ssc-rx-status.json
+          if ($LASTEXITCODE -ne 0) { $regressionFailure = $true }
+          python "$root/egold/lcd/test_pcf8812.py" "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-synthetic.toml" --report pcf8812-status.json
+          if ($LASTEXITCODE -ne 0) { $regressionFailure = $true }
+          python egold/diagnostics/test_scu_einit.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report scu-einit.json
+          if ($LASTEXITCODE -ne 0) { $regressionFailure = $true }
+          python egold/diagnostics/test_gpt_phase.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report gpt-phase.json
+          if ($LASTEXITCODE -ne 0) { $regressionFailure = $true }
+          try {
+            curl.exe -fLsS --retry 1 --max-time 60 -o c55-test.bin 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
+            if ($LASTEXITCODE -ne 0) { throw "C55 archive unavailable" }
+            $hash = "e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f"
+            if ((Get-Item c55-test.bin).Length -ne 8388608 -or (Get-FileHash c55-test.bin -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "C55 image mismatch" }
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-synthetic.toml" c55-test.bin --model "C55 FW24 PCF candidate" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --c55-peripheral-trace --poll-status-live --report c55-pcf-status.json
+            if ($LASTEXITCODE -ne 0) { throw "C55 PCF read-only observation failed" }
+            if ((Get-FileHash c55-test.bin -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Original image changed" }
+          } finally {
+            Remove-Item c55-test.bin -Force -ErrorAction SilentlyContinue
+          }
+          if ($regressionFailure) { throw "Hardware regression failed" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-Windows-0.54-hardware-status-only
+          path: |
+            win-capcom-test.json
+            win-port6-test.json
+            itc-physical-status.json
+            pec-physical-status.json
+            pec-odd-status.json
+            irq-locked-status.json
+            pointer-delays-status.json
+            j3a-status.json
+            pcf8812-status.json
+            pcl-gate-status.json
+            ssc-rx-status.json
+            scu-einit.json
+            gpt-phase.json
+            c55-pcf-status.json
+            win-pull-test.json
+            win-gpio-i2c-test.json
+            win-amd-test.json
+            win-intel-regression.json
+            win-lcd-synthetic.json
+            win-tpu-synthetic.json
+          retention-days: 14
