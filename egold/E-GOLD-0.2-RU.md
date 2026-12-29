@@ -1,5 +1,7 @@
 # Siemens E-Gold 0.2 — нативный QEMU C166 (эксперимент)
 
+> Исторический отчёт версии 0.2. Для современных Windows-сборок см. [актуальную инструкцию](E-GOLD-WINDOWS-RU.md) и [журнал результатов](STATUS.md).
+
 ## Что подтверждено
 - QEMU 11.2.0, Linux x64, отдельный target c166-softmmu, [сборка #52191541399](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52191541399), [архив](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52191541399/artifacts/18009156192).
 - В реальной конфигурации платы `generic-board,board=siemens-c60.toml` обнаружен PMB7850; SCU ID (0xF00E) = 0x6101. Первые 16 байт встроенного BROM совпали с физическим дампом из egold-dev (2 КиБ, SHA256 4910f1d998061848aa52cc67dffbf7814c331aaf9f1f555ead8252172d9de8ba).
