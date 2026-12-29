@@ -168,6 +168,63 @@ def apply(root):
 """)
     p.write_text(s)
 
+    # Direct ROM-device reads bypass the model write callback. Observe the
+    # ordinary translated CPU data read/write path after the access returns.
+    # Narrow range, no payload, no guest PC (env->pc is stale inside a TB).
+    # Odd-word helpers and non-TCG bus masters are outside this capture.
+    p=root/"target/c166/helper.h";s=p.read_text()
+    a="DEF_HELPER_3(store_word, void, env, i32, i32)"
+    s=once(s,a,a+"\nDEF_HELPER_4(egold_xram_access, void, env, i32, i32, i32)")
+    p.write_text(s)
+    p=root/"target/c166/op_helper.c";s=p.read_text()
+    a='#include "qemu/osdep.h"'
+    s=once(s,a,a+'\n#include "qemu/log.h"\n#include "qemu/timer.h"')
+    a="#define MUL_STEPS 5"
+    s=once(s,a,"""
+void HELPER(egold_xram_access)(CPUC166State *env, uint32_t address,
+                             uint32_t width, uint32_t is_write)
+{
+    static unsigned count;
+    uint32_t physical = address & C166_ADDR_MASK;
+    if (physical < 0xe800 || physical >= 0xec00 ||
+        !c166_cpu_is_xbus_ram(env_archcpu(env), physical)) {
+        return;
+    }
+    if (count < 65536) {
+        ++count;
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-xbus-cpu ns=%" PRId64 " off=%x width=%u rw=%c\\n",
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), physical - 0xe800,
+            width, is_write ? 'W' : 'R');
+    } else if (count == 65536) {
+        ++count;
+        qemu_log_mask(LOG_GUEST_ERROR, "egold-xbus-cpu truncated\\n");
+    }
+}
+"""+a)
+    p.write_text(s)
+    p=root/"target/c166/translate.c";s=p.read_text()
+    a="static TCGv_i32 load_data(TCGv_i32 addr, bool is_byte) {"
+    s=once(s,a,"""
+static void observe_xram_access(TCGv_i32 addr, bool is_byte, bool is_write) {
+    if (g_strcmp0(g_getenv("EGOLD_XRAM_CPU_TRACE"), "1") != 0) {
+        return;
+    }
+    TCGv_i32 region = tcg_temp_new_i32();
+    TCGLabel *skip = gen_new_label();
+    tcg_gen_andi_i32(region, addr, 0xfffc00);
+    tcg_gen_brcondi_i32(TCG_COND_NE, region, 0xe800, skip);
+    gen_helper_egold_xram_access(tcg_env, addr,
+        tcg_constant_i32(is_byte ? 1 : 2), tcg_constant_i32(is_write));
+    gen_set_label(skip);
+}
+"""+a)
+    a="    tcg_gen_qemu_ld_i32(value, addr, MMU_DATA_IDX, operand_memop(is_byte));"
+    s=once(s,a,a+"\n    observe_xram_access(addr, is_byte, false);")
+    a="    tcg_gen_qemu_st_i32(value, addr, MMU_DATA_IDX, operand_memop(is_byte));"
+    s=once(s,a,a+"\n    observe_xram_access(addr, is_byte, true);")
+    p.write_text(s)
+
     # Replace upstream verbose Intel OTP read logging with category/time only
     # for this experiment. Device data and returned value remain unchanged.
     p=root/"hw/block/cfi-flash/intel.c";s=p.read_text()
