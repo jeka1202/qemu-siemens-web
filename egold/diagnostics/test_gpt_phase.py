@@ -12,8 +12,8 @@ measured virtual time guard against a bad timing harness.
 import argparse,json,pathlib,re,subprocess,tempfile
 from test_itc_physical import QMP,connect_tcp,port,qtest,rsp,N,bitop
 
-def verify(binary,board):
-    out={"synthetic":True,"checks":{}}
+def verify(binary,board,kind):
+    out={"synthetic":True,"case":kind,"checks":{}}
     ports=set()
     while len(ports)<3:ports.add(port())
     qp,tp,gp=ports
@@ -71,20 +71,21 @@ def verify(binary,board):
                 # Each NOP at icount shift 7 represents 128 virtual ns.
                 # 40 NOP = 5.12 us; timer tick nominal 39.38 us.
                 enable=bitop(T4CON,6,True);disable=bitop(T4CON,6,False)
-                continuous,t6_control=execute("continuous",0x20000,enable+N*4000+disable)
-                sliced,t6_sliced=execute("sliced",0x28000,(enable+N*40+disable+N*40)*100)
-                expected_control=4001*128*26_000_000/(1_000_000_000*8*128)
+                words=enable+N*4000+disable if kind=="continuous" else (enable+N*40+disable+N*40)*100
+                count,t6=execute(kind,0x20000,words)
                 t6_nominal=1_000_000_000*4*128/26_000_000
-                out["timing"]={"continuous_t6_ticks":t6_control,"sliced_t6_ticks":t6_sliced,
-                               "nominal_t4_tick_ns":1_000_000_000*8*128/26_000_000,
-                               "nominal_t6_tick_ns":t6_nominal,
-                               "short_run_ns":41*128,"sliced_active_ns":4100*128}
-                check("continuous control advances at configured rate",continuous,abs(continuous-expected_control)<=2 and continuous>0)
-                check("continuous independent clock",t6_control,abs(t6_control-4002*128/t6_nominal)<=2)
-                check("sliced independent clock",t6_sliced,abs(t6_sliced-8200*128/t6_nominal)<=2)
-                check("individual runs shorter than one tick",41*128,41*128<out["timing"]["nominal_t4_tick_ns"])
-                check("combined run time spans multiple ticks",4100*128,4100*128>2*out["timing"]["nominal_t4_tick_ns"])
-                check("physical prescaler phase survives stops",sliced,sliced>0)
+                out["timing"]={"t6_ticks":t6,"nominal_t4_tick_ns":1_000_000_000*8*128/26_000_000,
+                               "nominal_t6_tick_ns":t6_nominal,"short_run_ns":41*128,
+                               "sliced_active_ns":4100*128}
+                if kind=="continuous":
+                    expected=4001*128*26_000_000/(1_000_000_000*8*128)
+                    check("continuous control advances at configured rate",count,abs(count-expected)<=2 and count>0)
+                    check("continuous independent clock",t6,abs(t6-4002*128/t6_nominal)<=2)
+                else:
+                    check("sliced independent clock",t6,abs(t6-8200*128/t6_nominal)<=2)
+                    check("individual runs shorter than one tick",41*128,41*128<out["timing"]["nominal_t4_tick_ns"])
+                    check("combined run time spans multiple ticks",4100*128,4100*128>2*out["timing"]["nominal_t4_tick_ns"])
+                    check("physical prescaler phase survives stops",count,count>0)
                 try:q.call("quit")
                 except (ConnectionResetError,EOFError):
                     if p.wait(timeout=5)!=0:raise
@@ -100,5 +101,5 @@ def verify(binary,board):
 
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path);p.add_argument("--report",required=True,type=pathlib.Path);a=p.parse_args()
-    result=verify(a.qemu,a.board);s=json.dumps(result,indent=2);print(s);a.report.write_text(s+"\n",encoding="utf-8")
-    assert result["pass"],"GPT physical prescaler-phase test failed"
+    result=[verify(a.qemu,a.board,k) for k in ("continuous","sliced")];s=json.dumps(result,indent=2);print(s);a.report.write_text(s+"\n",encoding="utf-8")
+    assert all(x["pass"] for x in result),"GPT physical prescaler-phase test failed"
