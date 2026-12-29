@@ -1,4 +1,4 @@
-name: E-Gold SSC guest-delimited bit count comparison
+name: E-Gold SSC guest-delimited bit count and data comparison
 on:
   push:
     branches: [egold-experimental]
