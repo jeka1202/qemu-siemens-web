@@ -31,6 +31,7 @@ struct Pmb7850SSC {
     bool busy,full,rx_pending;
     uint16_t receive_error;
     uint64_t framed_started,framed_completed;
+    uint64_t transfer_completed[16][2]; /* width and loopback, no payload */
     int64_t framed_first_ns,framed_last_ns,deadline_ns;
 };
 static const DebugReg ssc_reg[]={
@@ -86,6 +87,13 @@ static void ssc_complete(void *opaque) {
         s->framed_completed++;
         s->framed_last_ns=s->deadline_ns;
     }
+    /* Record only transfer category, completion count and virtual time.
+     * CPU-side traces miss PEC-generated writes. Powers of two bound logs
+     * even for long-running display streaming; never log the word. */
+    unsigned loopback=!!(s->con&SSC_LB);
+    uint64_t count=++s->transfer_completed[bits-1][loopback];
+    if(!(count&(count-1)))
+        qemu_log_mask(LOG_GUEST_ERROR,"egold-ssc-complete bits=%u loopback=%u count=%" PRIu64 " virtual_ns=%" PRId64 "\\n",bits,loopback,count,s->deadline_ns);
     /* C167CR UM 12.6: new data overwrites an unread receive buffer;
      * the flag latches even if the corresponding interrupt is disabled.
      * Related PMB7850 SSC candidate; other unmodeled errors unchanged. */
@@ -117,6 +125,9 @@ static void ssc_write(Ifx16Module *module,uint32_t offset,uint32_t value) {
          * mode writes configure instead of clearing a pending status. */
         if(s->con&SSC_EN)s->receive_error=value&SSC_RE;
         if(!(value&SSC_EN)) {
+            if(s->con&SSC_EN)for(unsigned i=0;i<16;i++)for(unsigned lb=0;lb<2;lb++)
+                if(s->transfer_completed[i][lb])
+                    qemu_log_mask(LOG_GUEST_ERROR,"egold-ssc-complete bits=%u loopback=%u count=%" PRIu64 " virtual_ns=%" PRId64 "\n",i+1,lb,s->transfer_completed[i][lb],qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
             if(s->framed_started) {
                 qemu_log_mask(LOG_GUEST_ERROR,"egold-ssc12-end started=%" PRIu64 " completed=%" PRIu64 " span_ns=%" PRId64 " busy=%u queued=%u\n",s->framed_started,s->framed_completed,s->framed_last_ns-s->framed_first_ns,(unsigned)s->busy,(unsigned)s->full);
                 s->framed_started=s->framed_completed=0;
@@ -156,6 +167,7 @@ static void ssc_reset(Object *obj,ResetType type) {
     timer_del(s->timer);s->con=s->br=s->tb=s->rb=s->shift=0;
     s->busy=s->full=s->rx_pending=false;s->receive_error=0;
     s->framed_started=s->framed_completed=0;
+    memset(s->transfer_completed,0,sizeof(s->transfer_completed));
     s->framed_first_ns=s->framed_last_ns=s->deadline_ns=0;
 }
 static void ssc_finalize(Object *obj) {
