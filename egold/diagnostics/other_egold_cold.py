@@ -397,7 +397,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     with debug.open('r',encoding='utf-8',errors='replace') as stream:
                         report['mmio_diff']['xbus_ram']=summarize_xbus_ram(stream,events)
                 from collections import Counter,deque
-                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];c55_cc7_marks=[];pcl_marks=[];protection_read_marks=[];ssc_control_marks=[];ssc_transmit_count=0;ssc_completion_marks=[];capcom2_access=Counter();compare_events=[];compare_programs=[];cc22_ic54_counts=Counter();hardware_access=Counter();hardware_group=Counter();undefined_autoselect=Counter();mc60_status_seen=False
+                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];c55_cc7_marks=[];pcl_marks=[];protection_read_marks=[];ssc_control_marks=[];ssc_transmit_count=0;ssc_completion_marks=[];capcom2_access=Counter();compare_events=[];compare_programs=[];cc22_ic54_counts=Counter();hardware_access=Counter();hardware_group=Counter();undefined_autoselect=Counter();mc60_status_seen=False;amd_autoselect_marks=[]
                 # Hypothetical P6.12 clock / P6.13 data. Decode only standard
                 # I2C device addresses and ACK flags; never emit data payloads.
                 latch=direction=0;pull=(p6_pulls&3)<<12;prev_bits=(pull>>12)&3
@@ -509,6 +509,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                         # Native autoselect fallback logs only a public flash
                         # register index, never the array or SecSi content.
                         if native_flash and chip=="amd":
+                            amd_mark=re.search(r"egold-amd-autoselect virtual_ns=(-?\d+) index=([0-9a-fA-F]{2})",line)
+                            if amd_mark and len(amd_autoselect_marks)<64 and int(amd_mark[2],16)<=15:
+                                amd_autoselect_marks.append({"virtual_ns":int(amd_mark[1]),"index":hex(int(amd_mark[2],16))})
                             undefined=re.search(r"\bautoselect read ([0-9a-fA-F]{2})\b",line)
                             if undefined:undefined_autoselect[(int(undefined[1],16),not mc60_status_seen)]+=1
                         for label in ("SecSi sector mode","read array mode","autoselect mode","egold-pcl-blocked-write"):
@@ -532,6 +535,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                         m=re.search(r"\bWR ([0-9a-fA-F]{2}) cd=1\b",line)
                         if m:counts["LCD command "+m.group(1).upper()]+=1
                 report["flash_undefined_autoselect_indices"]=[{"index":hex(index),"before_mc60_status":before,"count":n} for (index,before),n in undefined_autoselect.most_common(32)]
+                report["amd_autoselect_marks"]=amd_autoselect_marks
                 report["secsi_read_routes"]=[{"offset":a,"mapped":b,"backing":c,"count":n} for (a,b,c),n in secsi_routes.most_common(32)]
                 report["observed_p7_bits"]=[{"bit":int(bit),"level":int(level),"count":n} for (bit,level),n in p7_bits.items()]
                 report["observed_p7_inputs"]=dict(p7_inputs)
