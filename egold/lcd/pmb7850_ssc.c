@@ -68,7 +68,14 @@ static void ssc_complete(void *opaque) {
     uint16_t value=s->shift;
     uint16_t rx=0;
     unsigned route=2; /* unsupported/no bus dispatch */
-    if(s->con&SSC_LB){rx=value;route=0;}
+    bool lb = !!(s->con & SSC_LB);
+    /* C166S V1 SubSystem UM 11-6, LB connects receive to transmit output
+     * in half-duplex mode; 11-13 describes the shared external data line.
+     * Keep legacy behavior as the exact control until PMB7850 is verified.
+     * Opt-in candidate retains the original RX echo while forwarding the
+     * actual guest-programmed TX frame to the existing modeled SSI bus. */
+    bool half_duplex_tx = lb && g_strcmp0(g_getenv("EGOLD_SSC_HALF_DUPLEX_TX"), "1") == 0;
+    if(lb && !half_duplex_tx){rx=value;route=0;}
     else if(bits==12) {
         /* C60 uses 12 MSB-first clocks for one RGB444 pixel.
          * Preserve the frame width on the internal SSI bus; do not truncate,
@@ -88,6 +95,10 @@ static void ssc_complete(void *opaque) {
             for(unsigned i=0;i<bits;i+=8)
                 rx|=(ssi_transfer(s->bus,(value>>i)&255)&255)<<i;
         }
+    }
+    if (half_duplex_tx) {
+        rx = value;
+        if (route == 1) route = 3;
     }
     if (g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0)
         qemu_log_mask(LOG_GUEST_ERROR,"egold-ssc-dispatch route=%u bits=%u\n",route,bits);
@@ -141,7 +152,8 @@ static uint32_t ssc_read(Ifx16Module *module,uint32_t offset) {
 static void ssc_write(Ifx16Module *module,uint32_t offset,uint32_t value) {
     Pmb7850SSC *s=PMB7850_SSC(module);
     switch(offset) {
-    case SSC_CON:
+    case SSC_CON: {
+        bool old_en = !!(s->con & SSC_EN);
         /* Operational status flags are software writable; programming
          * mode writes configure instead of clearing a pending status. */
         if(s->con&SSC_EN)s->receive_error=value&SSC_RE;
@@ -164,7 +176,13 @@ static void ssc_write(Ifx16Module *module,uint32_t offset,uint32_t value) {
         } else {
             s->con=(s->con&0x3fff)|(value&0xc000);
         }
+        if (g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0)
+            qemu_log_mask(LOG_GUEST_ERROR,"egold-ssc-config old_en=%u en=%u master=%u lb=%u bits=%u virtual_ns=%" PRId64 "\n",
+                          old_en, !!(s->con & SSC_EN), !!(s->con & SSC_MS),
+                          !!(s->con & SSC_LB), (s->con & 15) + 1,
+                          qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
         break;
+    }
     case SSC_BR:s->br=value;break;
     case SSC_TB:
         if(s->full)qemu_irq_pulse(s->irq[2]);
