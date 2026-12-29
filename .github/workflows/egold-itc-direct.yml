@@ -1,4 +1,4 @@
-name: E-Gold ITC direct memory and native timing comparison
+name: E-Gold ITC exact physical RAM backing comparison
 on:
   push:
     branches: [egold-experimental]
@@ -29,9 +29,9 @@ jobs:
           if ((Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Archive SHA mismatch" }
           Expand-Archive "$name.zip" dist
           $root = "dist/$name"
-          python egold/diagnostics/test_itc_physical.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --direct-code --report itc-direct.json
+          python egold/diagnostics/test_itc_physical.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --physical-mirror-backing --report itc-direct.json
           $fixed = $LASTEXITCODE
-          python egold/diagnostics/test_itc_physical.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --direct-code --vcpu-timers --report itc-direct-vcpu.json
+          python egold/diagnostics/test_itc_physical.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --physical-mirror-backing --vcpu-timers --report itc-direct-vcpu.json
           $native = $LASTEXITCODE
           Write-Host "Direct fixed: $fixed; direct native: $native"
           if ($fixed -ne 0 -or $native -ne 0) { throw "ITC physical differences remain" }
