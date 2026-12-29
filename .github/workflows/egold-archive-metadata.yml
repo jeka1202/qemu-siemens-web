@@ -1,4 +1,4 @@
-name: E-Gold archived vendor links and catalog
+name: E-Gold targeted legacy support links
 on:
   push:
     branches: [egold-experimental]
@@ -11,56 +11,66 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Inspect archived public HTML links and metadata
+      - name: Inspect exact original document IDs and OAK tool pages
         shell: bash
         run: |
           python3 - <<'PY'
           import urllib.request,urllib.parse,json,concurrent.futures,re,html.parser
           class Links(html.parser.HTMLParser):
               def __init__(self):
-                  super().__init__();self.links=[];self.pending=None;self.text=[]
+                  super().__init__();self.links=[];self.pending=None;self.text=[];self.body=[]
               def handle_starttag(self,tag,attrs):
-                  if tag=="a":
-                      self.pending=dict(attrs).get("href");self.text=[]
+                  if tag=="a":self.pending=dict(attrs).get("href");self.text=[]
               def handle_data(self,data):
+                  self.body.append(data)
                   if self.pending is not None:self.text.append(data)
               def handle_endtag(self,tag):
                   if tag=="a" and self.pending is not None:
                       self.links.append((self.pending," ".join(" ".join(self.text).split())[:200]));self.pending=None
           jobs=[]
           for ts,url in [
-              ("20050227223627","http://www.infineon.com:80/cgi/ecrm.dll/ecrm/scripts/prod_ov.jsp?oid=30695"),
-              ("20050211105344","http://www.infineon.com:80/mobilesolutions/"),
-              ("20030223192810","http://www.dspg.com:80/prodtech/core/3rdparty.htm"),
-              ("20011225022243","http://www.dspg.com:80/prodtech/core/")]:
-              jobs.append(("html", "https://web.archive.org/web/"+ts+"id_/"+url))
-          for host in ("www.comneon.com/*","www.ceva-dsp.com/*","www.dspg.com/prodtech/core/*"):
-              p=[("url",host),("output","json"),("filter","statuscode:200"),("filter","original:.*(?i:oak|assyst|download|eval|sdk|tools|support|firmware|gsm|layer.1).*"),("from","1995"),("to","2010"),("fl","timestamp,original,mimetype"),("collapse","urlkey"),("limit","150")]
+              ("19970613210821","http://www.dspg.com:80/prodtech/core/oak.htm"),
+              ("19970702051921","http://www.dspg.com:80/prodtech/core/corefaqs.htm"),
+              ("20040417171005","http://www.ceva-dsp.com:80/products/cores/ceva-oak.php"),
+              ("20040224071915","http://www.ceva-dsp.com:80/products/tools/software/index.php"),
+              ("20041214080848","http://www.ceva-dsp.com:80/products/tools/software/index.php?page=dlls"),
+              ("20041214082742","http://www.ceva-dsp.com:80/products/tools/software/index.php?page=debugger"),
+              ("20041211092318","http://www.ceva-dsp.com:80/products/ordering_information/?page=tools"),
+              ("20010331184830","http://www.comneon.com:80/html/download.htm"),
+              ("20011217030202","http://www.comneon.com:80/pages/support_e.html"),
+              ("20051028044411","http://www.comneon.com:80/CDA/gsm_gprs_edge,202,0,,en.html")]:
+              jobs.append(("html","https://web.archive.org/web/"+ts+"id_/"+url))
+          for url in ["http://www.infineon.com/cgi/ecrm.dll/ecrm/scripts/public_download.jsp?oid=10074&parent_oid=30695","http://www.infineon.com/cgi/ecrm.dll/ecrm/scripts/public_download.jsp?oid=99103&parent_oid=30695"]:
+              jobs.append(("availability","https://archive.org/wayback/available?"+urllib.parse.urlencode({"url":url,"timestamp":"20050227"})))
+          # The archived product brief's OID maps to 099/103; try the analogous public directory prefix for 10074, not a guessed file.
+          for prefix in ("www.infineon.com/cmc_upload/documents/010/074/*",):
+              p={"url":prefix,"output":"json","filter":"statuscode:200","fl":"timestamp,original,mimetype","collapse":"urlkey","limit":"50"}
               jobs.append(("cdx","https://web.archive.org/cdx/search/cdx?"+urllib.parse.urlencode(p)))
-          p={"q":'("PMB7850" OR "E-GOLD+" OR "OakDSPCore" OR ("ASSYST" AND "DSP Group") OR "Comneon")',"fl[]":["identifier","title","year"],"rows":"100","output":"json"}
-          jobs.append(("ia-catalog","https://archive.org/advancedsearch.php?"+urllib.parse.urlencode(p,doseq=True)))
-          for path in ("components/","pdf/","bits/"):
+          for path in ("components/siemens/","pdf/siemens/"):
               jobs.append(("bitsavers","https://bitsavers.org/"+path))
+          jobs.append(("ia-metadata","https://archive.org/metadata/the-dumbphone-repository-no-firmware-april-2025a"))
           def visit(job):
               kind,url=job;row={"kind":kind,"url":url}
               try:
+                  # Catalog and public HTML only: never fetch executable/SDK directly.
                   with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"E-Gold reference research"}),timeout=35) as response:
-                      raw=response.read(2*1024*1024)
-                      row["status"]=response.status
+                      raw=response.read(8*1024*1024)
+                      row.update(status=response.status,content_type=response.headers.get("Content-Type"))
                   if kind in ("html","bitsavers"):
                       parser=Links();parser.feed(raw.decode("utf-8",errors="replace"))
                       row["links_total"]=len(parser.links)
-                      terms=r"infineon|siemens|lsi.logic|(^|/)lsi/|dsp.group|ceva|comneon" if kind=="bitsavers" else r"pmb|7850|egold|e-gold|oak|assyst|support|tools|eval|download|document|manual|firmware|developer|sdk|\.pdf|\.zip|\.exe"
-                      rows=[{"href":h,"label":t} for h,t in parser.links if re.search(terms,h+" "+t,re.I)]
-                      row["matches"]=rows[:100]
+                      terms=r"egold|e-gold|oak|assyst|support|tools|eval|download|document|manual|firmware|developer|sdk|\.pdf|\.zip|\.exe|lsi|166|7850"
+                      row["links"]=[{"href":h,"label":t} for h,t in parser.links if re.search(terms,h+" "+t,re.I)][:100]
+                      body=" ".join(parser.body)
+                      row["mentions"]={k:len(re.findall(re.escape(k),body,re.I)) for k in ("Oak","ASSYST","cycle accurate","C model","simulator","compiler","DLL","download","license","GSM","firmware","evaluation")}
                   else:
-                      result=json.loads(raw)
-                      if kind=="cdx":
-                          row["count"]=len(result)-1 if result else 0
-                          row["matches"]=result[1:101] if result else []
+                      data=json.loads(raw)
+                      if kind=="availability":row["snapshot"]=data.get("archived_snapshots",{}).get("closest")
+                      elif kind=="cdx":row["matches"]=data[1:] if data else []
                       else:
-                          row["count"]=result.get("response",{}).get("numFound")
-                          row["matches"]=result.get("response",{}).get("docs",[])
+                          files=data.get("files",[])
+                          row["files_total"]=len(files)
+                          row["matches"]=[{"name":f.get("name"),"size":f.get("size")} for f in files if re.search(r"siemens|infineon|egold|e-gold|pmb7850|oak|comneon",f.get("name",""),re.I)][:100]
               except Exception as exc:
                   row["error"]=type(exc).__name__;row["status"]=getattr(exc,"code",None)
               return row
