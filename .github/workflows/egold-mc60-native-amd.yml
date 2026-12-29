@@ -1,4 +1,4 @@
-name: E-Gold MC60 FW10 native AMD unchanged boot
+name: E-Gold MC60 FW10 native AMD autoselect observation
 on:
   push:
     branches: [egold-experimental]
@@ -12,6 +12,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -44,7 +45,7 @@ jobs:
             # Previously explored model-specific input hypothesis, unchanged
             # original flash. Official C60-derived I2C/PMIC and flash model;
             # no legacy read alias or additional protected-data inputs.
-            python "$root/egold/diagnostics/other_egold_cold.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" $img --model "MC60 FW10 native AMD candidate" --chip amd --p8-14-high --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --capcom2-start-reload --inspect-frame --tcg-cache-mib 32 --host-timeout 120 --report mc60-native-status.json
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" $img --model "MC60 FW10 native AMD candidate" --chip amd --p8-14-high --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --capcom2-start-reload --inspect-frame --tcg-cache-mib 32 --host-timeout 120 --report mc60-native-status.json
             if ($LASTEXITCODE -ne 0) { throw "MC60 observation failed" }
             if ((Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Original image changed" }
             $s=(Get-Content mc60-native-status.json -Raw | ConvertFrom-Json)[0]
