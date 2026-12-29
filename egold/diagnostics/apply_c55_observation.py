@@ -1293,15 +1293,31 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
     # Timestamp only AMD's public autoselect selector, not returned words,
     # raw physical addresses, sector protection values or SecSi contents.
     p=root/"hw/block/cfi-flash/amd.c";s=p.read_text()
+    a='#include "qemu/timer.h"'
+    s=once(s,a,a+""" 
+#include "system/tcg.h"
+#include "hw/core/cpu.h"
+#ifdef CONFIG_TCG
+#include "accel/tcg/cpu-loop.h"
+#endif
+""")
     a="""static uint16_t cfi_amd_read_autoselect(CFIAmdPart *ap, uint32_t offset) {
     CFIFlashPart *p = &ap->parent;
     CFIFlashState *flash = p->flash;
     uint16_t index = (offset >> 1) & CFI_INDEX_MASK;"""
     s=once(s,a,a+"""
     if (index <= 0x0f) {
+        uint64_t pc = 0, lr = 0;
+        bool has_pc = false;
+#ifdef CONFIG_TCG
+        if (tcg_enabled() && current_cpu) {
+            has_pc = cpu_get_io_context(current_cpu, &pc, &lr);
+        }
+#endif
         DEBUG_LOG(&flash->dbg,
-                  "egold-amd-autoselect virtual_ns=%" PRId64 " index=%02x\\n",
-                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), (unsigned)index);
+                  "egold-amd-autoselect virtual_ns=%" PRId64 " index=%02x pc_valid=%u pc=%" PRIx64 "\\n",
+                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), (unsigned)index,
+                  (unsigned)has_pc, has_pc ? pc : 0);
     }
 """)
     p.write_text(s)
