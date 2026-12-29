@@ -225,6 +225,75 @@ static void observe_xram_access(TCGv_i32 addr, bool is_byte, bool is_write) {
     s=once(s,a,a+"\n    observe_xram_access(addr, is_byte, true);")
     p.write_text(s)
 
+    # Recent executed TB entries before the already observed C55 CC7 B102
+    # write site. No guest stack, instruction bytes, operands, or RAM values.
+    # Static ring is appropriate for this single-vCPU diagnostic only.
+    p=root/"target/c166/helper.h";s=p.read_text()
+    a="DEF_HELPER_4(egold_xram_access, void, env, i32, i32, i32)"
+    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_1(egold_path_snapshot, void, i32)")
+    p.write_text(s)
+    p=root/"target/c166/op_helper.c";s=p.read_text()
+    a="#define MUL_STEPS 5"
+    s=once(s,a,"""
+#define EGOLD_PATH_CAP 128
+static struct {
+    uint32_t pc;
+    unsigned repeat;
+} egold_path[EGOLD_PATH_CAP];
+static unsigned egold_path_next, egold_path_used;
+
+void HELPER(egold_path_record)(uint32_t pc)
+{
+    unsigned last = (egold_path_next + EGOLD_PATH_CAP - 1) % EGOLD_PATH_CAP;
+    if (egold_path_used && egold_path[last].pc == pc) {
+        if (egold_path[last].repeat < UINT_MAX) {
+            ++egold_path[last].repeat;
+        }
+        return;
+    }
+    egold_path[egold_path_next].pc = pc;
+    egold_path[egold_path_next].repeat = 1;
+    egold_path_next = (egold_path_next + 1) % EGOLD_PATH_CAP;
+    if (egold_path_used < EGOLD_PATH_CAP) {
+        ++egold_path_used;
+    }
+}
+
+void HELPER(egold_path_snapshot)(uint32_t pc)
+{
+    static unsigned snapshots;
+    if (snapshots >= 8) {
+        return;
+    }
+    ++snapshots;
+    qemu_log_mask(LOG_GUEST_ERROR,
+        "egold-b102-path ns=%" PRId64 " snapshot=%u pc=%x entries=%u\\n",
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), snapshots, pc, egold_path_used);
+    for (unsigned i = 0; i < egold_path_used; ++i) {
+        unsigned j = (egold_path_next + EGOLD_PATH_CAP - egold_path_used + i) % EGOLD_PATH_CAP;
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-b102-path-entry snapshot=%u index=%u pc=%x repeat=%u\\n",
+            snapshots, i, egold_path[j].pc, egold_path[j].repeat);
+    }
+}
+"""+a)
+    p.write_text(s)
+    p=root/"target/c166/translate.c";s=p.read_text()
+    a="static void c166_tr_tb_start(DisasContextBase *base, CPUState *_cs) {"
+    s=once(s,a,a+"""
+    if (g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
+        gen_helper_egold_path_record(tcg_constant_i32(base->pc_first));
+    }
+""")
+    a="    tcg_gen_insn_start(base->pc_next, ctx->ext_state | pipeline_flags(ctx), 0);"
+    s=once(s,a,a+"""
+    if (base->pc_next == 0xdc9e6c &&
+        g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
+        gen_helper_egold_path_snapshot(tcg_constant_i32(base->pc_next));
+    }
+""")
+    p.write_text(s)
+
     # Replace upstream verbose Intel OTP read logging with category/time only
     # for this experiment. Device data and returned value remain unchanged.
     p=root/"hw/block/cfi-flash/intel.c";s=p.read_text()
