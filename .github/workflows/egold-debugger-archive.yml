@@ -1,0 +1,40 @@
+name: E-Gold legacy Hitex and PLS public archive index
+on:
+  push:
+    branches: [egold-experimental]
+    paths:
+      - .github/workflows/egold-debugger-archive.yml
+  workflow_dispatch:
+permissions: {}
+jobs:
+  lookup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Check public historical index for E-GOLD target or documentation names
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.parse,json,concurrent.futures
+          jobs=[
+              ("www.hitex.de/*",r"egold|e-gold|c166cbc|dprobe|eg.jt"),
+              ("www.hitex.com/*",r"egold|e-gold|c166cbc|dprobe|eg.jt"),
+              ("www.pls-mc.com/*",r"egold|e-gold|c166cbc|fast.view66|eg.jt"),
+              ("www.infineon.com/cmc_upload/documents/*",r"egold|e-gold|pmb7850|system.overview|rf.workbench"),
+              ("www.infineon.com/cmc_upload/documents/010/074/*",None)]
+          def visit(job):
+              prefix,pattern=job;row={"prefix":prefix,"pattern":pattern}
+              p=[("url",prefix),("output","json"),("filter","statuscode:200"),("from","1997"),("to","2010"),("fl","timestamp,original,mimetype"),("collapse","urlkey"),("limit","100")]
+              if pattern:p.append(("filter","original:.*(?i:"+pattern+").*"))
+              endpoint="https://web.archive.org/cdx/search/cdx?"+urllib.parse.urlencode(p)
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(endpoint,headers={"User-Agent":"E-Gold document archive research"}),timeout=55) as response:
+                      row["status"]=response.status
+                      result=json.loads(response.read(2*1024*1024))
+                  row["count"]=max(0,len(result)-1);row["matches"]=result[1:]
+              except Exception as exc:
+                  row["error"]=type(exc).__name__;row["status"]=getattr(exc,"code",None)
+              return row
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              for row in pool.map(visit,jobs):print(json.dumps(row))
+          PY
