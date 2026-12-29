@@ -8,6 +8,7 @@
  * CC7 retains previous data register; compare/capture and external
  * counter mode remain unimplemented. No synthetic IRQ injection. */
 #include "qemu/osdep.h"
+#include "qemu/log.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
@@ -23,6 +24,7 @@ struct Pmb7850Capcom1 {
     qemu_irq irq[2],compare_irq;
     QEMUTimer *compare_timer;
     bool cc22_mode0;
+    uint64_t compare_events,compare_programs;
     CapTimer timer[2];
     uint16_t cc7,con,ccm[2];
 };
@@ -86,8 +88,12 @@ static void cap_compare_schedule(Pmb7850Capcom1 *s) {
 static void cap_compare_fire(void *opaque) {
     Pmb7850Capcom1 *s=opaque;
     if(cap_compare_enabled(s) &&
-       s->timer[(s->ccm[1]>>11)&1].counter.is_running)
+       s->timer[(s->ccm[1]>>11)&1].counter.is_running) {
+        uint64_t n=++s->compare_events;
+        if(n<=128 || !(n&(n-1)))
+            qemu_log_mask(LOG_GUEST_ERROR,"egold-capcom2-match count=%" PRIu64 " virtual_ns=%" PRId64 "\n",n,qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
         qemu_irq_pulse(s->compare_irq);
+    }
     cap_compare_schedule(s);
 }
 static void cap_update(Pmb7850Capcom1 *s) {
@@ -142,6 +148,15 @@ static void cap_write(Ifx16Module *m,uint32_t offset,uint32_t value) {
     case CCM0:case CCM1:s->ccm[(offset-CCM0)/2]=value;break;
     }
     cap_compare_schedule(s);
+    if(offset==CC7 && s->cc22_mode0) {
+        uint64_t n=++s->compare_programs;
+        if(n<=128 || !(n&(n-1))) {
+            bool pending=timer_pending(s->compare_timer);
+            int64_t now=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+            int64_t delay=pending?timer_expire_time_ns(s->compare_timer)-now:-1;
+            qemu_log_mask(LOG_GUEST_ERROR,"egold-capcom2-program count=%" PRIu64 " virtual_ns=%" PRId64 " scheduled=%u delay_ns=%" PRId64 "\n",n,now,(unsigned)pending,delay);
+        }
+    }
 }
 static void cap_clock(void *opaque,ClockEvent e) {
     Pmb7850Capcom1 *s=opaque;
@@ -168,6 +183,7 @@ static void cap_init(Object *obj) {
 static void cap_reset(Object *obj,ResetType type) {
     Pmb7850Capcom1 *s=PMB7850_CAPCOM1(obj);
     timer_del(s->compare_timer);
+    s->compare_events=s->compare_programs=0;
     s->cc7=s->con=s->ccm[0]=s->ccm[1]=0;
     /* Stop counters before rebasing to cycle zero; restore reset values afterwards. */
     for(unsigned i=0;i<2;i++)ifx16_counter_configure(&s->timer[i].counter,8,false,false);
