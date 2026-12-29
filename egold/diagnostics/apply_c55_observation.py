@@ -230,7 +230,7 @@ static void observe_xram_access(TCGv_i32 addr, bool is_byte, bool is_write) {
     # Static ring is appropriate for this single-vCPU diagnostic only.
     p=root/"target/c166/helper.h";s=p.read_text()
     a="DEF_HELPER_4(egold_xram_access, void, env, i32, i32, i32)"
-    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)\nDEF_HELPER_5(egold_runtime_edge, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_runtime_flags, void, env, i32, i32)\nDEF_HELPER_5(egold_compare_source, void, env, i32, i32, i32, i32)")
+    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)\nDEF_HELPER_5(egold_runtime_edge, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_runtime_flags, void, env, i32, i32)\nDEF_HELPER_5(egold_compare_source, void, env, i32, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_write, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_compare, void, ptr, i32, i32, i32)")
     p.write_text(s)
     p=root/"target/c166/op_helper.c";s=p.read_text()
     a="#define MUL_STEPS 5"
@@ -267,6 +267,121 @@ static struct {
 static unsigned egold_vector_next, egold_vector_used;
 static uint64_t egold_vector_total;
 
+/* Inspect only the short, already observed caller window. The map keys are
+ * internal host backing addresses and never exported. No value is read.
+ * The actual translated GPR store path is covered, not arbitrary aliases,
+ * PEC, or any helper that accesses register backing memory directly. */
+#define EGOLD_GPR_CAP 1024
+static struct {
+    uintptr_t addr;
+    uint64_t write_id;
+    uint32_t pc;
+    unsigned phase;
+} egold_gpr_bytes[EGOLD_GPR_CAP];
+static struct {
+    bool valid;
+    uint64_t serial;
+    unsigned phase, width, mask, writer_phase;
+    uint32_t writer_pc;
+} egold_cmp_probe[2];
+static unsigned egold_gpr_phase, egold_gpr_writes;
+static uint64_t egold_gpr_start_serial;
+static bool egold_gpr_truncated;
+
+static void egold_gpr_window(uint32_t pc)
+{
+    if (pc == 0xdc9152) {
+        memset(egold_gpr_bytes, 0, sizeof(egold_gpr_bytes));
+        memset(egold_cmp_probe, 0, sizeof(egold_cmp_probe));
+        egold_gpr_phase = 1;
+        egold_gpr_writes = 0;
+        egold_gpr_truncated = false;
+        egold_gpr_start_serial = egold_tb_serial;
+    } else if (egold_gpr_phase == 1 && pc == 0xdc915e) {
+        egold_gpr_phase = 2;
+    } else if (egold_gpr_phase == 2 && pc == 0xdc9166) {
+        egold_gpr_phase = 3;
+    } else if (egold_gpr_phase == 3 && pc == 0xdc91c0) {
+        egold_gpr_phase = 4;
+    } else if (egold_gpr_phase == 4 && pc == 0xa4) {
+        egold_gpr_phase = 5;
+    } else if (egold_gpr_phase == 5 && pc == 0x91f55a) {
+        egold_gpr_phase = 6;
+    } else if (egold_gpr_phase == 6 && pc == 0xdc91c4) {
+        egold_gpr_phase = 7;
+    }
+}
+
+static unsigned egold_gpr_find(uintptr_t addr)
+{
+    unsigned first = (unsigned)((addr ^ (addr >> 10)) % EGOLD_GPR_CAP);
+    for (unsigned n = 0; n < EGOLD_GPR_CAP; ++n) {
+        unsigned i = (first + n) % EGOLD_GPR_CAP;
+        if (!egold_gpr_bytes[i].write_id || egold_gpr_bytes[i].addr == addr)
+            return i;
+    }
+    return EGOLD_GPR_CAP;
+}
+
+void HELPER(egold_gpr_write)(void *bank, uint32_t off, uint32_t width, uint32_t pc)
+{
+    if (!egold_gpr_phase || egold_gpr_truncated || !bank ||
+        (width != 1 && width != 2) || off + width > 32) return;
+    if (egold_gpr_writes >= 4096) {
+        egold_gpr_truncated = true;
+        return;
+    }
+    ++egold_gpr_writes;
+    for (unsigned b = 0; b < width; ++b) {
+        uintptr_t addr = (uintptr_t)bank + off + b;
+        unsigned i = egold_gpr_find(addr);
+        if (i == EGOLD_GPR_CAP) {
+            egold_gpr_truncated = true;
+            return;
+        }
+        egold_gpr_bytes[i].addr = addr;
+        egold_gpr_bytes[i].write_id = egold_gpr_writes;
+        egold_gpr_bytes[i].pc = pc;
+        egold_gpr_bytes[i].phase = egold_gpr_phase;
+    }
+}
+
+void HELPER(egold_gpr_compare)(void *bank, uint32_t off, uint32_t width, uint32_t pc)
+{
+    if (!egold_gpr_phase || !bank || (width != 1 && width != 2) ||
+        off + width > 32) return;
+    unsigned k = pc == 0xdc9168 ? 0 : 1;
+    egold_cmp_probe[k].valid = true;
+    egold_cmp_probe[k].serial = egold_tb_serial;
+    egold_cmp_probe[k].phase = egold_gpr_phase;
+    egold_cmp_probe[k].width = width;
+    egold_cmp_probe[k].mask = 0;
+    egold_cmp_probe[k].writer_phase = 0;
+    egold_cmp_probe[k].writer_pc = 0;
+    uint64_t first_id = 0;
+    bool same = true;
+    unsigned first_phase = 0;
+    uint32_t first_pc = 0;
+    for (unsigned b = 0; b < width; ++b) {
+        uintptr_t addr = (uintptr_t)bank + off + b;
+        unsigned i = egold_gpr_find(addr);
+        if (i == EGOLD_GPR_CAP || !egold_gpr_bytes[i].write_id) continue;
+        egold_cmp_probe[k].mask |= 1u << b;
+        if (!first_id) {
+            first_id = egold_gpr_bytes[i].write_id;
+            first_pc = egold_gpr_bytes[i].pc;
+            first_phase = egold_gpr_bytes[i].phase;
+        } else if (first_id != egold_gpr_bytes[i].write_id) {
+            same = false;
+        }
+    }
+    if (!egold_gpr_truncated && same &&
+        egold_cmp_probe[k].mask == (1u << width) - 1) {
+        egold_cmp_probe[k].writer_pc = first_pc;
+        egold_cmp_probe[k].writer_phase = first_phase;
+    }
+}
+
 static void egold_vector_record(uint32_t pc)
 {
     if (pc == 0xa4) {
@@ -300,6 +415,7 @@ static void egold_vector_record(uint32_t pc)
 void HELPER(egold_path_record)(uint32_t pc)
 {
     ++egold_tb_serial;
+    egold_gpr_window(pc);
     egold_vector_record(pc);
     egold_last_z_pc = egold_last_c_pc = 0;
     egold_cmp_pc = egold_cmp_left = egold_cmp_right = 0;
@@ -400,6 +516,22 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
         return;
     }
     ++snapshots;
+    qemu_log_mask(LOG_GUEST_ERROR,
+        "egold-gpr-window snapshot=%u start_serial=%" PRIu64 " phase=%u writes=%u truncated=%u\\n",
+        snapshots, egold_gpr_start_serial, egold_gpr_phase, egold_gpr_writes,
+        (unsigned)egold_gpr_truncated);
+    for (unsigned k = 0; k < ARRAY_SIZE(egold_cmp_probe); ++k) {
+        if (egold_cmp_probe[k].valid) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                "egold-gpr-source snapshot=%u pc=%x serial=%" PRIu64
+                " phase=%u width=%u mask=%u writer_pc=%x writer_phase=%u\\n",
+                snapshots, k == 0 ? 0xdc9168 : 0xdc91d4, egold_cmp_probe[k].serial,
+                egold_cmp_probe[k].phase, egold_cmp_probe[k].width,
+                egold_cmp_probe[k].mask, egold_cmp_probe[k].writer_pc,
+                egold_cmp_probe[k].writer_phase);
+        }
+    }
+    egold_gpr_phase = 0;
     unsigned used = MIN(egold_path_used, 64u);
     unsigned edge_used = MIN(egold_edges_used, 32u);
     qemu_log_mask(LOG_GUEST_ERROR,
