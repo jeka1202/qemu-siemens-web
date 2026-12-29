@@ -269,7 +269,7 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
     ++snapshots;
     unsigned used = MIN(egold_path_used, 16u);
     qemu_log_mask(LOG_GUEST_ERROR,
-        "egold-b102-path ns=%" PRId64 " snapshot=%u pc=%x entries=%u\\n",
+        "egold-b102-path ns=%" PRId64 " snapshot=%u expected_pc=%x entries=%u\\n",
         qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), snapshots, pc, used);
     for (unsigned i = 0; i < used; ++i) {
         unsigned j = (egold_path_next + EGOLD_PATH_CAP - used + i) % EGOLD_PATH_CAP;
