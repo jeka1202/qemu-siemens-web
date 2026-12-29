@@ -20,8 +20,8 @@ N=(0x00cc,);RETI=(0x00fb,)
 def ic(i):return 0xff78+2*i
 def control(level,group=0,pending=False):return 0x40|(level<<2)|group|(0x80 if pending else 0)
 
-def run(binary,board,kind,second_level):
-    out={"case":kind,"second_level":second_level,"checks":{}}
+def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False):
+    out={"case":kind,"second_level":second_level,"direct_code":direct_code,"vcpu_timers":vcpu_timers,"checks":{}}
     ports=set()
     while len(ports)<3:ports.add(port())
     qp,tp,gp=ports
@@ -29,7 +29,8 @@ def run(binary,board,kind,second_level):
          "-display","none","-serial","none","-monitor","none","-S","-nic","none",
          "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
          "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off","-qtest-log","NUL",
-         "-gdb",f"tcp:127.0.0.1:{gp}","-icount","shift=7,align=off,sleep=off"]
+         "-gdb",f"tcp:127.0.0.1:{gp}"]
+    cmd+=(["-accel","tcg,thread=single,vcpu-timers=on"] if vcpu_timers else ["-icount","shift=7,align=off,sleep=off"])
     with tempfile.TemporaryDirectory() as d,(pathlib.Path(d)/"log").open("w+b") as log:
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log)
         try:
@@ -48,11 +49,12 @@ def run(binary,board,kind,second_level):
                 ww(0xfe18,0x000a);ww(0xff14,0x0480);reg(0x21,0x9680)
                 reg(0x15,3);reg(0x19,0xfa00);reg(0x1a,0xfd60)
                 reg(0x1b,0xf600);reg(0x1c,0xfdfe);reg(0x11,0)
+                handler_base=0xf900 if direct_code else 0xf400
                 for i in range(3):
                     ww(ic(i),0)
                     for a in (0xfd00,0xfd10,0xfd20):ww(a+2*i,0xbeef)
                     # Native vector addresses from IC16..18. JMPS to local RAM handler.
-                    program(4*(16+i),(0x00fa,0xf400+0x40*i))
+                    program(4*(16+i),(0x00fa,handler_base+0x40*i))
                 out["initial_ic"]=[rw(ic(i)) for i in range(3)]
                 for i in range(3):
                     code=mov_out(4,0xfd00+2*i)+mov_in(5,0xff10)+mov_out(5,0xfd10+2*i)+mov_in(5,0xfe12)+mov_out(5,0xfd20+2*i)+RETI
@@ -60,7 +62,7 @@ def run(binary,board,kind,second_level):
                         code=mov_imm(6,1)+mov_in(5,0xfe12)+mov_out(5,0xfd20)+bitop(ic(1),7,True)+N*12+mov_imm(6,2)+RETI
                     if kind=="nesting" and i==1:
                         code=mov_out(6,0xfd02)+mov_in(5,0xff10)+mov_out(5,0xfd12)+mov_in(5,0xfe12)+mov_out(5,0xfd22)+RETI
-                    program(0xf400+0x40*i,code)
+                    program(handler_base+0x40*i,code)
                 if kind=="latency":
                     for i in range(3):ww(ic(i),control(5,i,True))
                 elif kind=="nesting":
@@ -74,7 +76,7 @@ def run(binary,board,kind,second_level):
                     main=mov_imm(4,0)+bitop(0xff10,11,True)+N*8+bitop(ic(0),7,True)
                     if kind=="cancel":main+=bitop(0xff10,11,False)+add_imm(4,1)*32+N*3
                     else:main+=add_imm(4,1)*32+bitop(0xff10,11,False)+N*3
-                start=0xf300;end=start+2*len(main)
+                start=0xf800 if direct_code else 0xf300;end=start+2*len(main)
                 program(start,main+N)
                 reg(0x10,start,4)
                 assert rsp(gs,f"Z0,{end:x},2")=="OK"
@@ -117,7 +119,7 @@ def run(binary,board,kind,second_level):
     return out
 
 if __name__=="__main__":
-    p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path);p.add_argument("--report",required=True,type=pathlib.Path);a=p.parse_args()
-    result=[run(a.qemu,a.board,k,0) for k in ("single_before","single_after","cancel","latency")]+[run(a.qemu,a.board,"nesting",x) for x in (6,5,4)]
+    p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path);p.add_argument("--report",required=True,type=pathlib.Path);p.add_argument("--direct-code",action="store_true");p.add_argument("--vcpu-timers",action="store_true");a=p.parse_args()
+    result=[run(a.qemu,a.board,k,0,a.direct_code,a.vcpu_timers) for k in ("single_before","single_after","cancel","latency")]+[run(a.qemu,a.board,"nesting",x,a.direct_code,a.vcpu_timers) for x in (6,5,4)]
     s=json.dumps(result,indent=2);a.report.write_text(s+"\n",encoding="utf-8");print(s)
     assert all(x["pass"] for x in result),"Interrupt controller physical expectations failed"
