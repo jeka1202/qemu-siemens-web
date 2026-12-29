@@ -28,7 +28,20 @@ def apply(root):
     # for the virtual CAPCOM1 device; only known CC7 diagnostic codes emitted.
     if s.count(a)!=1:raise RuntimeError("Existing hardware diagnostic anchor missing")
     at=s.index(a)
-    s=s[:at]+"""        if (physical == 0xf13e) {
+    s=s[:at]+"""        if (physical == 0xffb2) {
+            /* Public SSC control/status fields only, not serial payload. */
+            qemu_log_mask(LOG_GUEST_ERROR,
+                "egold-ssc-control virtual_ns=%" PRId64 " pc=%" PRIx64 " rw=%c en=%u master=%u busy=%u low=%u err=%u\\n",
+                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), pc, is_write ? 'W' : 'R',
+                (unsigned)((value >> 15) & 1), (unsigned)((value >> 14) & 1),
+                (unsigned)((value >> 12) & 1), (unsigned)(value & 15),
+                (unsigned)((value >> 8) & 15));
+        }
+        if (physical == 0xf0b0 && is_write) {
+            qemu_log_mask(LOG_GUEST_ERROR, "egold-ssc-transmit-event virtual_ns=%" PRId64 "\\n",
+                          qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+        }
+        if (physical == 0xf13e) {
             /* Public PMB7850 PCL_FLASHIN control fields only. No payload. */
             uint32_t flags = value & 0xff;
             qemu_log_mask(LOG_GUEST_ERROR,
