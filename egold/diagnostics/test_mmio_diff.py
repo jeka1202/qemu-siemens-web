@@ -1,5 +1,5 @@
 import unittest
-from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance
+from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions
 
 def line(ns,pc,addr,width,rw,value):
     return f"egold-mmio ns={ns} pc={pc:x} addr={addr:x} width={width} rw={rw} value={value:x}"
@@ -61,6 +61,23 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(r["routes"][0]["cpu_context"],0)
         self.assertEqual(r["routes"][1]["count"],2)
         self.assertEqual(r["routes"][1]["address"],"0x7fe806")
+    def test_transactions(self):
+        rows=[Access(0,1,0xf1b2,2,"W",0),Access(1,1,0xe806,2,"W",1),
+              Access(2,1,0xef3a,2,"W",1),Access(3,1,0xf1b2,2,"W",1),
+              Access(4,1,0xef3e,2,"R",1),Access(23,1,0xef3e,2,"R",0),
+              Access(24,1,0xe806,2,"R",0x8001),Access(25,1,0xf1b2,2,"W",0),
+              Access(26,1,0xe806,2,"W",0),Access(27,1,0xf1b2,2,"W",1),
+              Access(28,1,0xef3e,2,"R",0),Access(29,1,0xf1b2,2,"W",0)]
+        model={"model_transitions":[{"ns":3,"event":"accept"},{"ns":23,"event":"complete"},
+                                    {"ns":26,"event":"complete"}]}
+        result=summarize_transactions(rows,model)
+        self.assertEqual(result["requests"],2)
+        a,b=result["records"]
+        self.assertEqual((a["model_outcome"],a["model_completions"],a["completion_bit_reads"]),("accepted",1,1))
+        self.assertEqual(a["ambiguous_callbacks"],1)
+        self.assertEqual((b["command_flag_class"],b["model_outcome"]),("zero","no_callback"))
+        self.assertEqual(result["model_callbacks_in_windows"]["between_windows"],1)
+        self.assertNotIn("command_value",a)
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
