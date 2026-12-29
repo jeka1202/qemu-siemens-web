@@ -181,7 +181,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             if debug.exists():
                 from collections import Counter,deque
-                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter()
+                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];c55_cc7_marks=[]
                 # Hypothetical P6.12 clock / P6.13 data. Decode only standard
                 # I2C device addresses and ACK flags; never emit data payloads.
                 latch=direction=0;pull=(p6_pulls&3)<<12;prev_bits=(pull>>12)&3
@@ -192,6 +192,12 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                                              "acks":dict(ack_counts)})
                     ack_counts.clear()
                 for line in debug.open("r",encoding="utf-8",errors="replace"):
+                    wdog=re.search(r"egold-watchdog-edge virtual_ns=(-?\d+) interval_ns=(-?\d+) level=([01]) running=([01])",line)
+                    if wdog and len(watchdog_edges)<64:
+                        watchdog_edges.append(dict(zip(("virtual_ns","interval_ns","level","running"),map(int,wdog.groups()))))
+                    mark=re.search(r"egold-c55-cc7 virtual_ns=(-?\d+) pc=([0-9a-fA-F]+) code=([0-9a-fA-F]{4})",line)
+                    if mark and len(c55_cc7_marks)<64:
+                        c55_cc7_marks.append({"virtual_ns":int(mark[1]),"pc":mark[2],"code":mark[3]})
                     wire_address=re.search(r"GPIO I2C address ([0-9a-f]{2}) (read|write) (ACK|NACK)",line)
                     if wire_address:wire_address_counts[tuple(wire_address.groups())]+=1
                     if "GPIO D0950 shadow write register" in line:wire_writes+=1
@@ -248,6 +254,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                 report["observed_p7_bits"]=[{"bit":int(bit),"level":int(level),"count":n} for (bit,level),n in p7_bits.items()]
                 report["observed_p7_inputs"]=dict(p7_inputs)
                 report["event_counts"]=dict(counts)
+                report["watchdog_edges"]=watchdog_edges
+                report["c55_cc7_marks"]=c55_cc7_marks
                 report["trap_sites"]=[[list(k),v] for k,v in sites.most_common(16)]
                 report["last_hardware_io"]=list(last_io)
                 report["status_write_io"] = fault_accesses[-16:] if narrow_cc7_trace else fault_accesses[-3:]
