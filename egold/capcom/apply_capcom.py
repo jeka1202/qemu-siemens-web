@@ -12,6 +12,8 @@ def apply(root):
     a='{ "CAPCOM1", "pmb7850-capcom1", "", pmb7850_capcom1_mmio, ARRAY_SIZE(pmb7850_capcom1_mmio), NULL, 0 }'
     assert s.count(a)==1;s=s.replace(a,'{ "CAPCOM1", "pmb7850-capcom1", "FCPU", pmb7850_capcom1_mmio, ARRAY_SIZE(pmb7850_capcom1_mmio), pmb7850_capcom1_irqs, ARRAY_SIZE(pmb7850_capcom1_irqs) }')
     f.write_text(s)
-    (root/"hw/ifx16/capcom1/cc7.c").write_text(Path(__file__).with_name("pmb7850_capcom1.c").read_text())
+    header=(root/"include/hw/ifx16/mod.h").read_text()
+    source="pmb7850_capcom1_prescaler.c" if "typedef struct Ifx16Prescaler" in header else "pmb7850_capcom1.c"
+    (root/"hw/ifx16/capcom1/cc7.c").write_text(Path(__file__).with_name(source).read_text())
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("qemu",type=Path);apply(p.parse_args().qemu)
