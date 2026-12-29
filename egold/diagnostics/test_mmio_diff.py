@@ -1,5 +1,5 @@
 import unittest
-from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions
+from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram
 
 def line(ns,pc,addr,width,rw,value):
     return f"egold-mmio ns={ns} pc={pc:x} addr={addr:x} width={width} rw={rw} value={value:x}"
@@ -78,6 +78,15 @@ class TestDiff(unittest.TestCase):
         self.assertEqual((b["command_flag_class"],b["model_outcome"]),("zero","no_callback"))
         self.assertEqual(result["model_callbacks_in_windows"]["between_windows"],1)
         self.assertNotIn("command_value",a)
+    def test_xbus_ram(self):
+        events=[Access(0,1,0xf1b2,2,"W",0),Access(100,1,0xf1b2,2,"W",8),
+                Access(101,1,0xf1b2,2,"W",0),Access(200,1,0xf1b2,2,"W",8)]
+        r=summarize_xbus_ram(["egold-xbus-ram ns=50 off=10 width=2",
+             "egold-xbus-ram ns=150 off=11 width=1","egold-xbus-ram ns=160 off=400 width=2"],events)
+        self.assertEqual((r["writes"],r["unique_word_offsets"],r["bit3_pulses"]),(2,1,2))
+        self.assertEqual(r["writes_between_pulses"]["total"],1)
+        self.assertEqual(r["before_first_bit3"],1)
+        self.assertEqual(r["after_last_bit3"],0)
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
