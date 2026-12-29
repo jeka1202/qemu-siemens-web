@@ -28,7 +28,16 @@ def apply(root):
     # for the virtual CAPCOM1 device; only known CC7 diagnostic codes emitted.
     if s.count(a)!=1:raise RuntimeError("Existing hardware diagnostic anchor missing")
     at=s.index(a)
-    s=s[:at]+"""        if (physical == 0xfe8e && is_write) {
+    s=s[:at]+"""        if (physical == 0xf13e) {
+            /* Public PMB7850 PCL_FLASHIN control fields only. No payload. */
+            uint32_t flags = value & 0xff;
+            qemu_log_mask(LOG_GUEST_ERROR,
+                "egold-pcl-flashin virtual_ns=%" PRId64 " pc=%" PRIx64 " rw=%c cs0_enabled=%u cs1_enabled=%u\\n",
+                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), pc, is_write ? 'W' : 'R',
+                (unsigned)((flags & 0x0f) == 0x06),
+                (unsigned)((flags & 0xf0) == 0x60));
+        }
+        if (physical == 0xfe8e && is_write) {
             unsigned code = value & 0xffff;
             if (code == 0 || code == 1 || code == 0xa042 ||
                 code == 0x1bb3 || code == 0xff80 || code == 0xe002 ||
@@ -39,6 +48,15 @@ def apply(root):
             }
         }
 """+s[at:]
+    p.write_text(s)
+
+    # Replace upstream verbose Intel OTP read logging with category/time only
+    # for this experiment. Device data and returned value remain unchanged.
+    p=root/"hw/block/cfi-flash/intel.c";s=p.read_text()
+    for i in (0,1):
+        a=f'DEBUG_LOG(&flash->dbg, "<%d> OTP{i} %02X: %04X\\n", p->n, index - flash->otp{i}.addr, value);'
+        b=f'DEBUG_LOG(&flash->dbg, "egold-protection-region-read region={i} virtual_ns=%" PRId64 "\\n", qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));'
+        s=once(s,a,b)
     p.write_text(s)
 
 if __name__=="__main__":
