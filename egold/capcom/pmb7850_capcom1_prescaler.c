@@ -16,14 +16,14 @@
 #define TYPE_PMB7850_CAPCOM1 "pmb7850-capcom1"
 OBJECT_DECLARE_SIMPLE_TYPE(Pmb7850Capcom1, PMB7850_CAPCOM1)
 enum { CC7=0, T0=2, T1=4, T0REL=6, T1REL=8, T01CON=10, CCM0=12, CCM1=14 };
-typedef struct CapTimer { Ifx16Counter counter; Pmb7850Capcom1 *parent; uint16_t reload; unsigned index; } CapTimer;
+typedef struct CapTimer { Ifx16Counter counter; Pmb7850Capcom1 *parent; uint16_t reload; unsigned index; bool count_written,reload_written,has_started; } CapTimer;
 struct Pmb7850Capcom1 {
     Ifx16Module parent_obj;
     Clock *clock;
     Ifx16Prescaler prescaler;
     qemu_irq irq[2],compare_irq;
     QEMUTimer *compare_timer;
-    bool cc22_mode0;
+    bool cc22_mode0,capcom2_reload_on_first_start;
     uint64_t compare_events,compare_programs;
     uint16_t last_t8_read;
     int64_t last_t8_read_ns;
@@ -103,7 +103,18 @@ static void cap_update(Pmb7850Capcom1 *s) {
     for(unsigned i=0;i<2;i++) {
         cap_sync(&s->timer[i]);
         uint8_t ctrl=s->con>>(i*8);
-        ifx16_counter_configure(&s->timer[i].counter,8u<<(ctrl&7),!!(ctrl&0x40)&&!(ctrl&8),false);
+        CapTimer *t=&s->timer[i];
+        bool run=!!(ctrl&0x40)&&!(ctrl&8);
+        bool first=run&&!t->has_started;
+        ifx16_counter_configure(&t->counter,8u<<(ctrl&7),run,false);
+        /* Explicit opt-in PMB7850 CAPCOM2 hypothesis. The real C55 sets
+         * T8REL then starts T8 without an observed T8 write. Generic C167
+         * reloads on overflow; whether PMB7850 additionally preloads on
+         * first start is not measured. Never override explicit count writes. */
+        if(first && i==1 && s->cc22_mode0 && s->capcom2_reload_on_first_start &&
+           !t->count_written && t->reload_written)
+            ifx16_counter_set(&t->counter,t->reload);
+        if(run)t->has_started=true;
     }
 }
 static void cap_overflow(void *opaque) {
@@ -145,11 +156,11 @@ static void cap_write(Ifx16Module *m,uint32_t offset,uint32_t value) {
     case CC7:s->cc7=value;break;
     case T0:case T1: {
         CapTimer *t=&s->timer[(offset-T0)/2];cap_sync(t);
-        ifx16_counter_set(&t->counter,value);break;
+        t->count_written=true;ifx16_counter_set(&t->counter,value);break;
     }
     case T0REL:case T1REL: {
         CapTimer *t=&s->timer[(offset-T0REL)/2];cap_sync(t);
-        t->reload=value;break;
+        t->reload=value;t->reload_written=true;break;
     }
     case T01CON:s->con=value&0x4f4f;cap_update(s);break;
     case CCM0:case CCM1:s->ccm[(offset-CCM0)/2]=value;break;
@@ -203,11 +214,12 @@ static void cap_reset(Object *obj,ResetType type) {
     for(unsigned i=0;i<2;i++) {
         Ifx16Counter *c=&s->timer[i].counter;
         ifx16_counter_configure(c,8,false,false);
-        s->timer[i].reload=0;ifx16_counter_set(c,0);
+        s->timer[i].reload=0;s->timer[i].count_written=false;s->timer[i].reload_written=false;s->timer[i].has_started=false;ifx16_counter_set(c,0);
     }
 }
 static const Property cap_properties[]={
     DEFINE_PROP_BOOL("cc22-mode0",Pmb7850Capcom1,cc22_mode0,false),
+    DEFINE_PROP_BOOL("capcom2-reload-on-first-start",Pmb7850Capcom1,capcom2_reload_on_first_start,false),
 };
 static void cap_class_init(ObjectClass *oc,const void *unused) {
     Ifx16ModuleClass *mc=IFX16_MODULE_CLASS(oc);
