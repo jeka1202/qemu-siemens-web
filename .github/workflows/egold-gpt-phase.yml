@@ -1,4 +1,4 @@
-name: E-Gold GPT physical phase baseline fresh processes
+name: E-Gold GPT physical phase baseline guest-latched clock reference
 on:
   push:
     branches: [egold-experimental]
