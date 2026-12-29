@@ -489,7 +489,7 @@ void HELPER(egold_gpr_write)(void *bank, uint32_t off, uint32_t width, uint32_t 
     egold_reg_stores[egold_reg_next].pc = pc;
     egold_reg_stores[egold_reg_next].tb = egold_current_tb;
     egold_reg_stores[egold_reg_next].serial = egold_tb_serial;
-    if (egold_current_tb == 0x9219b2 && pc == 0x9219f4 &&
+    if (egold_current_tb == 0x9219b2 &&
         egold_mem_insn_pc == pc && egold_mem_insn_serial == egold_tb_serial) {
         EGoldOriginHop *hop = &egold_reg_stores[egold_reg_next].hop;
         hop->kind = egold_mem_insn_kind;
@@ -819,6 +819,34 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
             egold_input_origin.source_hop.region, egold_input_origin.source_hop.public_addr,
             egold_input_origin.source_hop.writer_pc, egold_input_origin.source_hop.writer_tb,
             egold_input_origin.source_hop.writer_serial);
+        /* Walk the retained same-TB GPR provenance, never the operand values.
+         * Stop at an ambiguous store, a different TB, or an unclassified source. */
+        uint32_t next_pc = egold_input_origin.src_pc;
+        uint64_t next_serial = egold_input_origin.src_serial;
+        for (unsigned depth = 0; depth < 16 && next_pc &&
+             next_serial == egold_input_origin.writer_serial; ++depth) {
+            unsigned found = EGOLD_REG_RING_CAP, matches = 0;
+            for (unsigned n = 0; n < egold_reg_used; ++n) {
+                unsigned i = (egold_reg_next + EGOLD_REG_RING_CAP - 1 - n) % EGOLD_REG_RING_CAP;
+                if (egold_reg_stores[i].pc == next_pc &&
+                    egold_reg_stores[i].tb == 0x9219b2 &&
+                    egold_reg_stores[i].serial == next_serial) {
+                    found = i;
+                    ++matches;
+                }
+            }
+            if (matches != 1 || !egold_reg_stores[found].hop.kind) break;
+            const EGoldOriginHop *h = &egold_reg_stores[found].hop;
+            qemu_log_mask(LOG_GUEST_ERROR,
+                "egold-origin-chain snapshot=%u depth=%u pc=%x serial=%" PRIu64
+                " kind=%u op=%u src=%u mask=%u region=%u public=%x writer_pc=%x writer_tb=%x writer_serial=%" PRIu64 "\\n",
+                snapshots, depth, next_pc, next_serial, h->kind, h->op,
+                h->source_kind, h->source_mask, h->region, h->public_addr,
+                h->writer_pc, h->writer_tb, h->writer_serial);
+            if (h->source_kind != 1 || !h->source_mask || h->writer_tb != 0x9219b2 ||
+                h->writer_pc >= next_pc || h->writer_serial != next_serial) break;
+            next_pc = h->writer_pc;
+        }
     }
     egold_gpr_phase = 0;
     unsigned used = MIN(egold_path_used, 64u);
