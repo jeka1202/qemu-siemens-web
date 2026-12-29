@@ -148,6 +148,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     q.call("cont");started=time.monotonic();next_clock_check=started
                     prior=None;released=False;rows=report.setdefault("live_cc7_sequence",[])
                     modes=report.setdefault("capcom2_mode_samples",[]);previous_mode=None
+                    timer_samples=report.setdefault("capcom2_reload_samples",[]);previous_reload=None
                     while time.monotonic()-started<(30 if virtual_key_hold else 12):
                         status=t("readw 0xfe8e")
                         if capcom2_live_mode and len(modes)<64:
@@ -160,6 +161,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                                     "ic55_enabled":bool(ic55&0x40),"ic55_pending":bool(ic55&0x80),"ic55_level":(ic55>>2)&15}
                             if fields!=previous_mode:
                                 modes.append({"wall_s":round(time.monotonic()-started,4),**fields});previous_mode=fields
+                                t8=public_word(0xf052);rel=public_word(0xf056)
+                                # Public timing relation only: no register payload is published.
+                                timer_samples.append({"wall_s":round(time.monotonic()-started,4),"running":fields["t8_run"],"reload_is_zero":rel==0,"reload_near_wrap":rel>=0xf000,"reload_minus_counter":rel-t8,"remaining_to_overflow":0x10000-t8})
                         if status!=prior:
                             rows.append({"wall_s":round(time.monotonic()-started,4),"cc7":status})
                             prior=status
