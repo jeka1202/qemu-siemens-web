@@ -1,0 +1,39 @@
+name: E-Gold SSC documented receive status baseline
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-ssc-status.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  ssc-status:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.50-c55-pcl-observe-win-x64
+          run-id: 52434777605
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pkg = "Siemens-EGold-0.50-c55-pcl-observe-win-x64"
+          $expected = (Get-Content "$pkg.zip.sha256").Split(' ')[0]
+          if ((Get-FileHash "$pkg.zip" -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "SHA mismatch" }
+          Expand-Archive "$pkg.zip" dist
+          $root = "dist/$pkg"
+          python egold/lcd/test_ssc_rx_error.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report ssc-rx-status.json
+          if ($LASTEXITCODE -ne 0) { throw "SSC documented receive-overrun behavior differs or invalid harness" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-SSC-receive-status-only
+          path: ssc-rx-status.json
+          retention-days: 14
