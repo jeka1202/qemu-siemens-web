@@ -42,6 +42,7 @@ def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True
             config=config.replace('CS1 = "CS_SRAM"','CS2 = "CS_SRAM"',1)
         if "pcf8812" in config:
             report["board_hypothesis"]="C60-derived experimental PCF8812 panel fixture; C55 wiring unverified"
+            report["rs_p76_hypothesis"]='P7_6 = "LCD_RS"' in config
         # Independent M55 board-input hypotheses. Default C60 profile remains unchanged.
         if p7_10_low:
             assert config.count("P7_10 = 1")==1
