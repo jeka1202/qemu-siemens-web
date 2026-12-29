@@ -2,7 +2,7 @@
 
 Цель: загрузка оригинальной прошивки Siemens C60 до изображения на LCD 101×80, затем работа кнопок, fullflash/VKP и файловой системы в Siemens Universal Web. Windows x64 первая целевая платформа; Linux после аппаратной проверки. Основная ветка S-Gold не изменяется.
 
-**Статус на 2026-12-29 00:55 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. M55 FW91 с экспериментальным входом P7.13=1 проходит 0362 и достигает E002, но без меню. Windows x64 0.42 собран, полная аппаратная регрессия пройдена в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
+**Статус на 2026-12-29 01:15 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. M55 FW91 с экспериментальным входом P7.13=1 проходит 0362 и достигает E002, но без меню. Windows x64 0.43 собран, полная аппаратная регрессия пройдена в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
 
 ## Источники и воспроизводимость
 
@@ -134,3 +134,5 @@ The upstream physical C60 reference egold-dev/unit/cpu-atomic/test.c and sequenc
 
 ### 0.43: CP / DPP pointer-use candidate
 [Native 0.42 baseline](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52421040864) compares five real C60 reference sequences from egold-dev/unit/cpu-memory/test.c and kernels.S with normal TCG execution. Old CP bank is expected for the first two instructions after a guest write; new bank at the third. Old DPP2 page is expected at the first instruction and new page at the second. The current core uses the new address immediately and fails precisely CP gaps 0,1 and DPP2 gap 0; both later samples pass. Candidate 0.43 stages guest pointer writes, applying them at the appropriate following instruction's addressing stage; direct debug writes remain immediate. Direct CSFR reads retain the programmed value (physical readback delay not established by these tests); intermediate write overlap and instruction-stage model are hypotheses to regress. C166S only; no firmware, watchdog or security changes. Native build in progress, no proven handset-screen improvement.
+
+[0.43 native build and full smoke](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52422505018) both succeeded. All five normal-TCG physical CP/DPP pointer-use samples now match; all previous hardware and IRQ/PEC regressions pass. Actual unchanged M55 still reaches E002 with experimental P7.13 high, control 0362; uniform LCD. No actual improvement to the handset menu yet. Broad prior physical CPU golden parity is now rechecked on 0.43.
