@@ -385,6 +385,8 @@ INSN_PATTERN=re.compile(r"egold-mmio-insn pc=([0-9a-fA-F]+) kind=([A-Za-z0-9_]+)
 IO_ADDRESS_PATTERN=re.compile(r"egold-io-address pc=([0-9a-f]+) addr=([0-9a-f]+) rw=([RW])",re.I)
 CC7_PATTERN=re.compile(r"egold-c55-cc7 virtual_ns=(\d+) pc=([0-9a-f]+) code=([0-9a-f]+)",re.I)
 DOMINANT_IC={0xff9c:"IC32",0xff60:"IC34",0xff6c:"IC42"}
+PATH_HEADER=re.compile(r"egold-b102-path ns=(\d+) snapshot=(\d+) pc=([0-9a-f]+) entries=(\d+)",re.I)
+PATH_ENTRY=re.compile(r"egold-b102-path-entry snapshot=(\d+) index=(\d+) pc=([0-9a-f]+) repeat=(\d+)",re.I)
 
 def summarize_provenance(lines, events):
     """IRQ service and decoder metadata; not real-silicon observations."""
@@ -399,13 +401,28 @@ def summarize_provenance(lines, events):
     last_ic_site=None
     ic_streak=0
     phase="pre-status"
+    b102_ns=[]
+    paths={}
     truncated=False
     for line in lines:
         status=CC7_PATTERN.search(line)
         if status:
             phase=status[3].lower()
+            if phase=="b102":b102_ns.append(int(status[1]))
             last_ic_site=None
             ic_streak=0
+        header=PATH_HEADER.search(line)
+        if header:
+            ns,ordinal,pc,entries=header.groups()
+            if int(pc,16)==0xdc9e6c and 1<=int(ordinal)<=8 and 0<=int(entries)<=128:
+                paths[int(ordinal)]={"ns":int(ns),"expected_entries":int(entries),"entries":[]}
+        entry=PATH_ENTRY.search(line)
+        if entry:
+            ordinal,index,pc,repeat=entry.groups()
+            record=paths.get(int(ordinal))
+            if record is not None and int(index)<128 and int(pc,16)<=0xffffff and 0<int(repeat)<=0xffffffff:
+                if len(record["entries"])<128:
+                    record["entries"].append((int(index),int(pc,16),int(repeat)))
         io=IO_ADDRESS_PATTERN.search(line)
         if io:
             pc,address,rw=io.groups()
@@ -442,7 +459,21 @@ def summarize_provenance(lines, events):
             pc,mask=int(pc,16),int(mask)
             if pc in (0x9775da,0x9775de,0x973fcc) and pc in seen_pcs and -1<=mask<=65535:
                 annotations[(pc,kind,mask)]+=1
+    linked=[]
+    for marker in b102_ns:
+        candidates=[(record["ns"],ordinal,record) for ordinal,record in paths.items()
+            if 0<=marker-record["ns"]<=100000]
+        if not candidates:continue
+        _,ordinal,record=max(candidates,key=lambda row:row[0])
+        entries=record["entries"]
+        complete=(len(entries)==record["expected_entries"] and
+                  [i for i,_,_ in entries]==list(range(len(entries))))
+        linked.append({"snapshot":ordinal,"before_cc7_ns":marker-record["ns"],
+            "complete":complete,"entries":len(entries),"distinct_pcs":len({pc for _,pc,_ in entries}),
+            "last_blocks":[{"pc":hex(pc),"consecutive_tb_entries":n} for _,pc,n in entries[-16:]] if complete else []})
     return {"source":"emulated ITC callbacks; decoder categories paired with observed CPU MMIO PCs",
+            "b102_path":{"source":"bounded executed translation-block entries before known PC; not a stack trace or instruction bytes",
+                "snapshots":len(paths),"b102_markers":len(b102_ns),"linked":linked},
             "truncated":truncated,
             "mailbox_routes":{"events":sum(routes.values()),"truncated":route_truncated,
                 "routes":[{"address":hex(addr),"offset":off,"width":width,"rw":rw,
