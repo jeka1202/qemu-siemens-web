@@ -1088,6 +1088,30 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
         gen_set_label(skip_snapshot);
     }
 """)
+
+    # store_data is a translator helper, not a decoder: thread the actual
+    # DisasContext from every pinned caller, including stack and MAC helpers.
+    # This supplies the instruction PC without adding guest-visible state.
+    for old,new in (
+        ("static void store_data(TCGv_i32 addr,", "static void store_data(DisasContext *ctx, TCGv_i32 addr,"),
+        ("store_data(addr, value, is_byte);", "store_data(ctx, addr, value, is_byte);"),
+        ("store_data(tcg_constant_i32(addr), value, false);", "store_data(ctx, tcg_constant_i32(addr), value, false);"),
+        ("store_data(tcg_constant_i32(addr), value, true);", "store_data(ctx, tcg_constant_i32(addr), value, true);"),
+        ("static void push(TCGv_i32 value)", "static void push(DisasContext *ctx, TCGv_i32 value)"),
+        ("store_data(stack_address(sp), value, false);", "store_data(ctx, stack_address(sp), value, false);"),
+        ("push(ip);", "push(ctx, ip);"),
+        ("push(load_short(ctx, operand));", "push(ctx, load_short(ctx, operand));"),
+        ("push(segment);", "push(ctx, segment);"),
+        ("static void move_mac_data(TCGv_i32 idx,", "static void move_mac_data(DisasContext *ctx, TCGv_i32 idx,"),
+        ("store_data(make_idx_address(target), value, false);", "store_data(ctx, make_idx_address(target), value, false);"),
+        ("move_mac_data(idx, idx_mode, op1);", "move_mac_data(ctx, idx, idx_mode, op1);"),
+        ("store_data(make_idx_address(idx), value, false);", "store_data(ctx, make_idx_address(idx), value, false);"),
+        ("store_data(extend_pointer(ctx, pointer), load_mac_store_value(a), false);", "store_data(ctx, extend_pointer(ctx, pointer), load_mac_store_value(a), false);"),
+    ):
+        s=once(s,old,new)
+    if s.count("push(value);") != 2:
+        raise RuntimeError("unexpected push call count")
+    s=s.replace("push(value);","push(ctx, value);")
     p.write_text(s)
 
     # Replace upstream verbose Intel OTP read logging with category/time only
