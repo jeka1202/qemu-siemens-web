@@ -52,7 +52,10 @@ static void draw_byte(LCDState *lcd, unsigned page, unsigned x)
         unsigned y = page * 8 + b;
         if (y >= PCF_ROWS)
             break;
-        lcd->gram[y * lcd->gram_width + x] = pixel(s, data & (1u << b));
+        /* PCF8812 product specification Fig. 4: MSB is top of each
+         * 8-row bank. Bank 8 has only its LSB (Table 3, note 1). */
+        unsigned bit = page == 8 ? 0 : 7 - b;
+        lcd->gram[y * lcd->gram_width + x] = pixel(s, data & (1u << bit));
         if (x >= lcd->width || y >= lcd->height)
             continue;
         lcd->dirty.x1 = MIN(lcd->dirty.x1, x);
