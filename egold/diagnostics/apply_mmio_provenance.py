@@ -162,12 +162,10 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
     for a,mask in [
         ("    tcg_gen_mov_i32(cc_e, e);",3),
         ("    tcg_gen_mov_i32(cc_e, test_end_of_table(value, is_byte));",1),
-        ("    tcg_gen_movi_i32(cc_e, 1);",1),
-        ("            gen_helper_write_csfr(tcg_env, tcg_constant_i32(reg), value);",3)]:
-        extra="\n    egold_b102_flag_writer(ctx, %d);"%mask
-        if "write_csfr" in a:
-            extra="\n            if (reg == C166_PSW) egold_b102_flag_writer(ctx, 3);"
-        s=once(s,a,a+extra)
+        ("    tcg_gen_movi_i32(cc_e, 1);",1)]:
+        # Deferred PSW writes and helper-only flag changes are deliberately
+        # excluded: they need separate provenance, not a direct-setter claim.
+        s=once(s,a,a+"\n    egold_b102_flag_writer(ctx, %d);"%mask)
     a="    ctx->pc = ctx->next_pc;"
     s=once(s,a,a+"\n    ctx->egold_flag_kind = NULL;\n    ctx->egold_flag_op = -1;")
     def flag_annotate(m):
