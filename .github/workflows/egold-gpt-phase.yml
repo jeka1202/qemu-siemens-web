@@ -1,4 +1,4 @@
-name: E-Gold GPT physical phase baseline
+name: E-Gold GPT physical phase baseline continuous fixture
 on:
   push:
     branches: [egold-experimental]
