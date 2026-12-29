@@ -4,7 +4,7 @@ No identity recovery, no flash alteration, no physical/network use, no frame pub
 Board/LCD and flash-chip variants remain hypotheses for other phone models.
 """
 import argparse,hashlib,json,os,pathlib,re,subprocess,tempfile,time
-from mmio_diff import parse as parse_mmio, summary as summarize_mmio, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram
+from mmio_diff import parse as parse_mmio, summary as summarize_mmio, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram, summarize_pcf8812
 from c60_identity_boot import QMP,qtest,connect_tcp,port,rsp,keypad_path
 def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False,gpio_i2c=False,p8_14_high=False,poll_status_live=False,secsi_alias=False,p7_10_low=False,p7_12_high=False,p7_13_high=False,c55_bus_break=False,c55_sram_cs2=False,narrow_cc7_trace=False,c55_peripheral_trace=False,c55_pcl_gate=False,vcpu_timers=False,live_frame_summary=False,capcom2_live_mode=False,virtual_key_hold=False,capcom2_itc_trace=False,capcom2_start_reload=False,hardware_aggregate=False,mmio_diff=False,b102_path=False,builtin_b102_path=False):
     original=flash.read_bytes()
@@ -167,6 +167,17 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     builtin_active=False;next_builtin_check=started
                     modes=report.setdefault("capcom2_mode_samples",[]);previous_mode=None
                     timer_samples=report.setdefault("capcom2_reload_samples",[]);previous_reload=None
+                    def sample_live_frame(status,trigger):
+                        frame=root/"screen.ppm"
+                        row={"cc7":status,"trigger":trigger}
+                        try:
+                            q.call("screendump",{"filename":str(frame),"format":"ppm"})
+                            hdr=frame.read_bytes().split(b"\n",3)
+                            w,h=map(int,hdr[1].split())
+                            row["size"]=[w,h];row["colors"]=len(set(hdr[3][i:i+3] for i in range(0,len(hdr[3]),3)))
+                        except Exception:row["frame_unavailable"]=True
+                        finally:frame.unlink(missing_ok=True)
+                        return row
                     while time.monotonic()-started<(30 if virtual_key_hold else 12):
                         status=t("readw 0xfe8e")
                         if capcom2_live_mode and len(modes)<64:
@@ -186,16 +197,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                             rows.append({"wall_s":round(time.monotonic()-started,4),"cc7":status})
                             prior=status
                             if live_frame_summary and len(report["frames"])<12:
-                                frame=root/"screen.ppm"
-                                row={"cc7":status}
-                                try:
-                                    q.call("screendump",{"filename":str(frame),"format":"ppm"})
-                                    hdr=frame.read_bytes().split(b"\n",3)
-                                    w,h=map(int,hdr[1].split())
-                                    row["size"]=[w,h];row["colors"]=len(set(hdr[3][i:i+3] for i in range(0,len(hdr[3]),3)))
-                                except Exception:row["frame_unavailable"]=True
-                                finally:frame.unlink(missing_ok=True)
-                                report["frames"].append(row)
+                                report["frames"].append(sample_live_frame(status,"cc7_change"))
                         now=time.monotonic()
                         if not released and virtual_key_hold and now>=next_clock_check:
                             next_clock_check=now+.02
@@ -223,6 +225,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                             builtin_b102_path=False
                         if len(rows)>=64:break
                         time.sleep(.003)
+                    if live_frame_summary:
+                        report["final_frame"]=sample_live_frame(status,"end_of_poll")
                     q.call("quit")
                     return report
                 if status_break:
@@ -291,6 +295,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                 report['host_stderr_categories']=[label for label,terms in categories.items() if any(term in tail for term in terms)]
                 report['host_stderr_bytes']=size
             if debug.exists():
+                with debug.open('r',encoding='utf-8',errors='replace') as stream:
+                    report['pcf8812_ddram']=summarize_pcf8812(stream)
                 if mmio_diff:
                     with debug.open('r',encoding='utf-8',errors='replace') as stream:
                         events,lost=parse_mmio(stream)
