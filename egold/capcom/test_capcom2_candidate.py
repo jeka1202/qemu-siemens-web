@@ -6,7 +6,7 @@ derivative addresses are a board hypothesis, not a physical PMB7850 proof.
 import argparse,json,pathlib,subprocess,tempfile,sys
 base=pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(base/"diagnostics"))
-from test_itc_physical import QMP,connect_tcp,port,qtest,rsp,bitop,N
+from test_itc_physical import QMP,connect_tcp,port,qtest,rsp,bitop,mov_in,mov_out,mov_imm,N
 
 def verify(binary,board):
     out={"synthetic":True,"checks":{}}
@@ -48,6 +48,30 @@ def verify(binary,board):
                 check("both timers advance",c1>0 and c2>0,True)
                 check("identical divider counts agree",abs(c1-c2)<16,True)
                 check("both stopped",rw(0xff50)&0x4000==0 and rw(0xff20)&0x4000==0,True)
+                assert rsp(gs,f"z0,{end:x},2")=="OK"
+                # Compare mode0 is interrupt-only and latches the request even
+                # with its node interrupt disabled. No software request is
+                # written by this test; only clear operations are issued.
+                def compare_case(mode,run):
+                    ww(0xff20,0);ww(0xf052,0);ww(0xf056,0);ww(0xfe6c,1000)
+                    ww(0xff24,(mode<<8)|0x0800);ww(0xf16c,0)
+                    for a in (0xf740,0xf742,0xf744):ww(a,0xbeef)
+                    w=bitop(0xff20,14,True) if run else N
+                    w+=N*1000+mov_in(4,0xf16c)+mov_out(4,0xf740)
+                    w+=N*3000+mov_in(4,0xf16c)+mov_out(4,0xf742)
+                    w+=mov_imm(4,0)+mov_out(4,0xf16c)+N*1000+mov_in(4,0xf16c)+mov_out(4,0xf744)
+                    w+=bitop(0xff20,14,False)
+                    begin=0x43000;finish=begin+2*len(w)
+                    b=b"".join(x.to_bytes(2,"little") for x in w+N)
+                    for idx in range(0,len(b),512):
+                        part=b[idx:idx+512];assert t(f"write 0x{begin+idx:x} {len(part)} 0x{part.hex()}")=="OK"
+                    reg(0x10,begin,4);assert rsp(gs,f"Z0,{finish:x},2")=="OK";rsp(gs,"c")
+                    if int.from_bytes(bytes.fromhex(rsp(gs,"p10")),"little")!=finish:raise RuntimeError("compare fixture did not retire")
+                    assert rsp(gs,f"z0,{finish:x},2")=="OK"
+                    return [rw(a)&0x80 for a in (0xf740,0xf742,0xf744)]
+                check("mode0 match latches one request with IE clear",compare_case(4,True),[0,0x80,0])
+                check("disabled compare no request",compare_case(0,True),[0,0,0])
+                check("stopped timer no request",compare_case(4,False),[0,0,0])
                 try:q.call("quit")
                 except (ConnectionResetError,EOFError):
                     if p.wait(timeout=5)!=0:raise
