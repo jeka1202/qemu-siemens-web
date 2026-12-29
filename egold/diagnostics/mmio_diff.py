@@ -396,7 +396,7 @@ VECTOR_SUMMARY=re.compile(r"egold-vector-summary snapshot=(\d+) total=(\d+) reta
 VECTOR_WINDOW=re.compile(r"egold-vector-window snapshot=(\d+) index=(\d+) ns=(\d+) serial=(\d+) entries=(\d+) capped=([01])(?: edges=(\d+))?",re.I)
 VECTOR_ENTRY=re.compile(r"egold-vector-entry snapshot=(\d+) window=(\d+) index=(\d+) pc=([0-9a-f]+) repeat=(\d+)",re.I)
 VECTOR_EDGE=re.compile(r"egold-vector-edge snapshot=(\d+) window=(\d+) index=(\d+) serial=(\d+) tb=([0-9a-f]+) pc=([0-9a-f]+) slot=([012345]) target=([0-9a-f]+) zpc=([0-9a-f]+) cpc=([0-9a-f]+)",re.I)
-B102_CALLER_SELECTED=frozenset((0xdc9152,0xdc915e,0x86b202,0xdc9166,0xdc91c0,0x86b06c,0x91f53a,0x91f548,0x973fcc,0x973fce,0x91f554,0x91f556,0x91f558))
+B102_CALLER_SELECTED=frozenset((0x86b0be,0x86b0c4,0x86b0ca,0x86b0d0,0x86b0d6,0x86b0dc,0x86b0e2,0x86b0e8,0x86b0ee,0x86b0f6,0x86b0fe,0x86b106,0x86b10e,0x86b116,0x86b11e,0xdc9152,0xdc915e,0x86b202,0xdc9166,0xdc91c0,0x86b06c,0x91f53a,0x91f548,0x973fcc,0x973fce,0x91f554,0x91f556,0x91f558))
 B102_SELECTED=B102_CALLER_SELECTED | frozenset((0x91ef82,0x91ef8a,0x91ef92,0x91ef9a,0x91efa2,0x91f506,0x977b1c,0x977b1e,0x977b2a,0x977b2e,0x91f55a,0xdc91c4,0xdc9376,0xdc938a,0xdc9e62,0xdc9e66,0xdc9e6c))
 B102_KINDS=frozenset(("JB","JNB","JBC","JNBS","JMPR","JMPA","JMPS","JMPI","CALLA","CALLR","CALLS","CALLI","PCALL","TRAP","RET","RETS","RETP","RETI"))
 
@@ -569,27 +569,35 @@ def summarize_vector_windows(record, ack_times, marker, decoders=None, condition
     return result
 
 GPR_WINDOW_PATTERN=re.compile(r"egold-gpr-window snapshot=(\d+) start_serial=(\d+) phase=(\d+) writes=(\d+) truncated=([01])")
+FIRST_INPUT_PATTERN=re.compile(r"egold-first-input snapshot=(\d+) pc=([0-9a-f]+) serial=(\d+) width=([12]) region=([1-5]) public_addr=([0-9a-f]+)")
 GPR_SOURCE_PATTERN=re.compile(r"egold-gpr-source snapshot=(\d+) pc=([0-9a-f]+) serial=(\d+) phase=(\d+) width=([12]) mask=([0-3]) writer_pc=([0-9a-f]+) writer_phase=(\d+)")
 
-def summarize_gpr_window(record, window, sources):
+def summarize_gpr_window(record, window, sources, first_input=None):
     """Selected actual translated GPR stores only, not complete memory provenance."""
     if not window:return None
     start,phase,writes,truncated=window
     serials=record["entry_serials"]
     starts=[serials.get(i) for i,pc,n in record["entries"] if pc==0xdc9152 and n==1]
-    linked=(phase==7 and not truncated and start in starts and len(sources)==2)
+    linked=(phase==7 and not truncated and start in starts and 2<=len(sources)<=4 and {0xdc9168,0xdc91d4}.issubset({r[0] for r in sources}))
     rows=[]
     for pc,serial,stage,width,mask,writer,writer_phase in sources:
-        expected_tb,expected_stage={0xdc9168:(0xdc9166,3),0xdc91d4:(0xdc91c4,7)}.get(pc,(0,0))
+        expected_tb,expected_stage={0xdc9166:(0xdc9166,3),0xdc9168:(0xdc9166,3),0xdc91d4:(0xdc91c4,7)}.get(pc,(0x86b0be,2) if 0x86b0be<=pc<0x86b0c4 else (0,0))
         matches=[i for i,tb,n in record["entries"] if tb==expected_tb and n==1 and serials.get(i)==serial]
         source_link=bool(linked and len(matches)==1 and stage==expected_stage)
         full=source_link and mask==(1<<width)-1 and bool(writer) and 1<=writer_phase<=stage
-        rows.append({"compare_pc":hex(pc),"serial_linked":source_link,"width":width,
+        rows.append({"compare_pc":hex(pc),"probe_kind":"move_source" if pc==0xdc9166 else "first_call_compare" if 0x86b0be<=pc<0x86b0c4 else "compare","serial_linked":source_link,"width":width,
             "observed_store_bytes":mask.bit_count(),"single_observed_writer":full,
             "writer_pc":hex(writer) if full else None,
             "writer_phase":("unknown","before_first_call","first_call","between_calls","second_call",
                 "interrupt_handler","after_reti","resumed_caller")[writer_phase] if full else None})
-    return {"complete":linked and all(r["serial_linked"] for r in rows) and len({r["compare_pc"] for r in rows})==2,
+    input_row=None
+    if first_input:
+        pc,serial,width,region,addr=first_input
+        input_linked=bool(linked and pc==0xdc915e and any(tb==pc and n==1 and serials.get(i)==serial for i,tb,n in record["entries"]))
+        input_row={"pc":hex(pc),"serial_linked":input_linked,"width":width,
+            "region":("unknown","internal_ram","xbus_ram","selected_public_mmio","sfr_window","other_memory")[region],
+            "public_mmio_address":hex(addr) if region==3 and addr else None}
+    return {"complete":linked and all(r["serial_linked"] for r in rows) and len({r["compare_pc"] for r in rows})==len(rows),"first_call_input":input_row,
         "writes":writes,"truncated":bool(truncated),"sources":rows,
         "warning":"Last observed translated GPR store to the same backing bytes only. Direct memory aliases, PEC and helper writes are not covered; no guest values or host addresses."}
 
@@ -642,6 +650,7 @@ def summarize_provenance(lines, events):
     context_truncated=False
     gpr_windows={}
     gpr_sources={}
+    first_inputs={}
     paths={}
     branch_edges=set()
     branch_decoders={}
@@ -655,13 +664,19 @@ def summarize_provenance(lines, events):
             ordinal,start,phase,writes,loss=map(int,gw.groups())
             if 1<=ordinal<=8 and 0<=phase<=7 and writes<=4096:
                 gpr_windows[ordinal]=(start,phase,writes,bool(loss))
+        fi=FIRST_INPUT_PATTERN.search(line)
+        if fi:
+            ordinal,pc,serial,width,region,addr=fi.groups()
+            ordinal,pc,serial,width,region,addr=int(ordinal),int(pc,16),int(serial),int(width),int(region),int(addr,16)
+            if 1<=ordinal<=8 and pc==0xdc915e and (addr in ADDRESSES or addr in (0xff9a,0xf052,0xfe6c,0xf16c) or addr==0):
+                first_inputs[ordinal]=(pc,serial,width,region,addr)
         gs=GPR_SOURCE_PATTERN.search(line)
         if gs:
             ordinal,pc,serial,phase,width,mask,writer,writer_phase=gs.groups()
             ordinal,pc,serial,phase,width,mask,writer,writer_phase=int(ordinal),int(pc,16),int(serial),int(phase),int(width),int(mask),int(writer,16),int(writer_phase)
-            if 1<=ordinal<=8 and pc in (0xdc9168,0xdc91d4) and 0<=phase<=7 and writer<=0xffffff and 0<=writer_phase<=7:
+            if 1<=ordinal<=8 and (pc in (0xdc9166,0xdc9168,0xdc91d4) or 0x86b0be<=pc<0x86b0c4) and 0<=phase<=7 and writer<=0xffffff and 0<=writer_phase<=7:
                 rows=gpr_sources.setdefault(ordinal,[])
-                if len(rows)<3:rows.append((pc,serial,phase,width,mask,writer,writer_phase))
+                if len(rows)<5:rows.append((pc,serial,phase,width,mask,writer,writer_phase))
         context=IC41_CONTEXT_PATTERN.search(line)
         if context:
             if len(context_records)<8192:context_records.append(tuple(map(int,context.groups())))
@@ -692,7 +707,7 @@ def summarize_provenance(lines, events):
             ordinal,index,serial,tb,pc,slot,target,zpc,cpc,cmppc,cmpleft,cmpright=rt.groups()
             record=paths.get(int(ordinal))
             tb,pc,slot,target=int(tb,16),int(pc,16),int(slot),int(target,16)
-            if record is not None and tb in B102_SELECTED and pc<=0xffffff and target<=0xffffff and int(index)<32 and len(record["edge_records"])<32:
+            if record is not None and tb in B102_SELECTED and pc<=0xffffff and target<=0xffffff and int(index)<64 and len(record["edge_records"])<64:
                 record["edge_records"].append((int(index),int(serial),tb,pc,slot,target))
                 if zpc is not None and int(zpc,16)<=0xffffff and int(cpc,16)<=0xffffff:
                     record["edge_flags"][int(index)]=(int(zpc,16),int(cpc,16))
@@ -806,7 +821,7 @@ def summarize_provenance(lines, events):
             "caller_associations":associate_caller_edges(record,branch_decoders,branch_conditions,flag_writers) if complete else None,
             "vector_prefix_comparison":summarize_vector_windows(record,ack_times,marker,branch_decoders,branch_conditions,flag_writers) if complete else None,
             "ic41_context":summarize_ic41_context(context_records,ack_times,marker,context_truncated),
-            "gpr_provenance":summarize_gpr_window(record,gpr_windows.get(ordinal),gpr_sources.get(ordinal,[]))})
+            "gpr_provenance":summarize_gpr_window(record,gpr_windows.get(ordinal),gpr_sources.get(ordinal,[]),first_inputs.get(ordinal))})
     return {"source":"emulated ITC callbacks; decoder categories paired with observed CPU MMIO PCs",
             "b102_path":{"source":"bounded executed translation-block history linked to observed CC7 marker; not stack trace or instruction bytes",
                 "snapshots":len(paths),"b102_markers":len(b102_ns),"linked":linked,
