@@ -171,7 +171,8 @@ XRAM_CPU_PATTERN=re.compile(r"egold-xbus-cpu ns=(\d+) off=([0-9a-f]+) width=(\d+
 def summarize_xbus_ram(lines, events):
     """Actual emulator XBUS RAM write callbacks, no payload or CPU attribution.
 
-    Reads/other access paths are not measured; a zero count is inconclusive.
+    Separate ordinary CPU data accesses are also measured when available.
+    Odd-word helpers and other access paths remain outside CPU coverage.
     The physical mapping to DSP shared RAM remains an unverified hypothesis.
     """
     writes=[]
@@ -243,12 +244,34 @@ def summarize_xbus_ram(lines, events):
     read_before=[bisect_left(reads,ns)-bisect_left(reads,max(0,ns-100000)) for ns in rises]
     read_after=[bisect_right(reads,ns+100000)-bisect_right(reads,ns) for ns in rises]
     intervals=[b-a for a,b in zip(rises,rises[1:])]
+    cpu_accesses.sort(key=lambda item:item[0])
+    cpu_times=[n for n,_,_,_ in cpu_accesses]
+    cpu_signatures=Counter()
+    adjacent_pairs=Counter()
+    pair_delays={}
+    for i,ns in enumerate(rises):
+        start=max(ns-100000,rises[i-1]+1) if i else max(0,ns-100000)
+        near=cpu_accesses[bisect_left(cpu_times,start):bisect_left(cpu_times,ns)]
+        sig=tuple((rw,off,width) for _,off,width,rw in near)
+        cpu_signatures[sig]+=1
+        for a,b in zip(near,near[1:]):
+            if a[3]=="R" and b[3]=="W" and a[1:3]==b[1:3]:
+                k=a[1:3];adjacent_pairs[k]+=1
+                delay=b[0]-a[0]
+                bound=pair_delays.setdefault(k,[delay,delay])
+                bound[0]=min(bound[0],delay);bound[1]=max(bound[1],delay)
+    callback_counts=Counter((off,width) for _,off,width in writes)
+    cpu_write_counts=Counter((off,width) for _,off,width,rw in cpu_accesses if rw=="W")
     from statistics import median
     cpu_report={"source":"ordinary translated CPU data accesses, excludes odd-word helpers and other masters",
         "events":len(cpu_accesses),"truncated":cpu_truncated,"rw_counts":dict(cpu_rw),
         "top_offsets":[{"rw":rw,"offset":off,"width":width,"count":n}
             for (rw,off,width),n in cpu_counts.most_common(32)],
-        "read_100us_before_pulse":stats(read_before),"read_100us_after_pulse":stats(read_after)}
+        "read_100us_before_pulse":stats(read_before),"read_100us_after_pulse":stats(read_after),
+        "write_offset_count_match":cpu_write_counts==callback_counts,
+        "preceding_signature_count":len(cpu_signatures),
+        "preceding_signatures":[{"sequence":[{"rw":rw,"offset":off,"width":width} for rw,off,width in sig[:24]],"length":len(sig),"count":n} for sig,n in cpu_signatures.most_common(32)],
+        "adjacent_read_write_pairs":[{"offset":off,"width":width,"count":n,"delay_ns":pair_delays[(off,width)]} for (off,width),n in adjacent_pairs.most_common(32)]}
     pulse_intervals={"count":len(intervals),"min_ns":min(intervals) if intervals else None,
         "median_ns":median(intervals) if intervals else None,"max_ns":max(intervals) if intervals else None,
         "rounded_100us_histogram":[{"bin_ns":n*100000,"count":c} for n,c in
@@ -266,7 +289,7 @@ def summarize_xbus_ram(lines, events):
         "writes_in_100us_before_pulse":stats(near100),
         "before_first_bit3":bisect_left(times,rises[0]) if rises else None,
         "after_last_bit3":len(times)-bisect_right(times,rises[-1]) if rises else None,
-        "warning":"Not shared-RAM mapping proof; no payload, no reads, no assertion of causation."}
+        "warning":"Not shared-RAM mapping proof; no payload or assertion of causation."}
 
 def summarize_transactions(events, model_summary):
     """Compare observed CPU pulse windows to provisional model callbacks.
@@ -359,6 +382,10 @@ def summarize_transactions(events, model_summary):
 IRQ_PATTERN=re.compile(r"egold-itc41 ns=(\d+) event=(ack|pec|gpio-high|register-write) enabled=([01]) pending=([01]) level=(\d+) group=(\d+) pec=([01]) result=(-?\d+)")
 ROUTE_PATTERN=re.compile(r"egold-mbox-route ns=(\d+) addr=([0-9a-f]+) off=([0-9a-f]+) width=(\d+) rw=([RW]) ctx=([01]) unspecified=([01])", re.I)
 INSN_PATTERN=re.compile(r"egold-mmio-insn pc=([0-9a-fA-F]+) kind=([A-Za-z0-9_]+) mask=(-?\d+)")
+IO_ADDRESS_PATTERN=re.compile(r"egold-io-address pc=([0-9a-f]+) addr=([0-9a-f]+) rw=([RW])",re.I)
+CC7_PATTERN=re.compile(r"egold-c55-cc7 virtual_ns=(\d+) pc=([0-9a-f]+) code=([0-9a-f]+)",re.I)
+DOMINANT_IC={0xff9c:"IC32",0xff60:"IC34",0xff6c:"IC42"}
+
 def summarize_provenance(lines, events):
     """IRQ service and decoder metadata; not real-silicon observations."""
     counts=Counter()
@@ -367,8 +394,31 @@ def summarize_provenance(lines, events):
     routes=Counter()
     route_truncated=False
     seen_pcs={e.pc for e in events}
+    ic_sites=Counter()
+    ic_streaks={}
+    last_ic_site=None
+    ic_streak=0
+    phase="pre-status"
     truncated=False
     for line in lines:
+        status=CC7_PATTERN.search(line)
+        if status:
+            phase=status[3].lower()
+            last_ic_site=None
+            ic_streak=0
+        io=IO_ADDRESS_PATTERN.search(line)
+        if io:
+            pc,address,rw=io.groups()
+            addr=int(address,16)
+            if addr in DOMINANT_IC:
+                key=(phase,DOMINANT_IC[addr],hex(int(pc,16)),rw.upper())
+                ic_sites[key]+=1
+                ic_streak=ic_streak+1 if key==last_ic_site else 1
+                ic_streaks[key]=max(ic_streaks.get(key,0),ic_streak)
+                last_ic_site=key
+            else:
+                last_ic_site=None
+                ic_streak=0
         if "egold-itc41 truncated" in line:
             truncated=True
         if "egold-mbox-route truncated" in line:
@@ -399,6 +449,8 @@ def summarize_provenance(lines, events):
                     "cpu_context":ctx,"attrs_unspecified":unspec,"count":n}
                     for (addr,off,width,rw,ctx,unspec),n in sorted(routes.items())],
                 "warning":"Context absent does not prove debugger access; this is the MemoryRegion route, not a physical trace."},
+            "dominant_ic_sites":{"source":"existing selected hardware address marker; not complete CPU instruction trace",
+                "sites":[{"phase":phase,"register":reg,"pc":pc,"rw":rw,"count":n,"max_consecutive_hardware_markers":ic_streaks[(phase,reg,pc,rw)]} for (phase,reg,pc,rw),n in ic_sites.most_common(64)],"site_count":len(ic_sites)},
             "ic41_service":[{"event":e,"enabled":en,"pending":p,"level":l,"group":g,
                 "pec":pec,"result":res,"count":n,"first_ns":first_last[k][0],"last_ns":first_last[k][1]}
                 for k,n in sorted(counts.items()) for (e,en,p,l,g,pec,res) in (k,)],
