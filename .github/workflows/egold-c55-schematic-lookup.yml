@@ -1,4 +1,4 @@
-name: E-Gold C55 public schematic lookup
+name: E-Gold C55 public schematic download review
 on:
   push:
     branches: [egold-experimental]
@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      - name: Fetch public catalog links and inspect schematic PDFs only
+      - name: Inspect publicly linked C55 diagram archives without sign-in
         shell: bash
         run: |
           set -eu
@@ -19,56 +19,28 @@ jobs:
           trap 'rm -rf "$tmp"' EXIT
           cd "$tmp"
           python3 - <<'PY'
-          import urllib.request, urllib.parse, re, html, pathlib
-          from html.parser import HTMLParser
-          urls=[
-            "https://www.eserviceinfo.com/downloadsm/16444/Siemens_C55.html",
-            "https://www.mobilephone-manualsonline.com/siemens/",
-            "https://en.ddrservice.info/GSM/Siemens/C55.rar.html",
-          ]
-          class Links(HTMLParser):
-            def __init__(self): super().__init__();self.links=[];self.cur=None
-            def handle_starttag(self,tag,attrs):
-              if tag=="a":self.cur=[dict(attrs).get("href",""),""]
-            def handle_data(self,data):
-              if self.cur:self.cur[1]+=data
-            def handle_endtag(self,tag):
-              if tag=="a" and self.cur:self.links.append(self.cur);self.cur=None
-          def fetch(url):
-            req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0"})
-            with urllib.request.urlopen(req,timeout=20) as r:
-              return r.geturl(),r.headers.get("Content-Type",""),r.read(10*1024*1024+1)
-          found=0
-          for url in urls:
+          import urllib.request, pathlib
+          # Exact publicly linked archive IDs from the catalog, verified run52609112280.
+          docs={
+            "A52-A55-C55":"1w9CI5ATTr9XWkSXQAVjf17XyvjSfPLmE",
+            "A55-C55":"1C94PrXGTOM9uyABTP7HiVpScIePYBDa0",
+            "C55":"1ciPpO_Tz9DNpWT2UpjxAUYg7F-SLCkOi",
+          }
+          for name,id in docs.items():
+            url="https://drive.google.com/uc?export=download&id="+id
             try:
-              actual,ctype,data=fetch(url)
-              print("catalog",url,"type",ctype,"bytes",len(data))
-              if len(data)>10*1024*1024:continue
-              p=Links();p.feed(data.decode("utf-8","replace"))
-              for link,label in p.links:
-                link=urllib.parse.urljoin(actual,link)
-                if urllib.parse.urlparse(link).scheme not in ("http","https"):continue
-                text=urllib.parse.unquote(link+" "+label)
-                relevant=("eserviceinfo" in url and "download document" in label.lower()) or ("c55" in text.lower() and ("rar" in text.lower() or "schematic" in text.lower()))
-                if not relevant:continue
-                print("public candidate",link[:500],label.strip()[:120])
-                if found>=5:break
-                try:
-                  final,t,b=fetch(link)
-                  print("result type",t,"bytes",len(b))
-                  if len(b)>10*1024*1024:continue
-                  magic=b[:8]
-                  suffix=".rar" if magic.startswith(b"Rar!") else ".zip" if magic.startswith(b"PK") else ".pdf" if magic.startswith(b"%PDF") else None
-                  if suffix:
-                    found+=1;pathlib.Path(f"reference-{found}"+suffix).write_bytes(b)
-                  # Do not follow forms, sign-in, CAPTCHA, or access gates.
-                except Exception as e:print("candidate unavailable",type(e).__name__)
-            except Exception as e:print("catalog unavailable",type(e).__name__)
-          print("recognized documents",found)
+              req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0"})
+              with urllib.request.urlopen(req,timeout=30) as r:
+                b=r.read(10*1024*1024+1)
+                print(name,"type",r.headers.get("Content-Type",""),"bytes",len(b))
+              if len(b)>10*1024*1024:continue
+              magic=b[:8]
+              ext=".rar" if magic.startswith(b"Rar!") else ".zip" if magic.startswith(b"PK") else ".pdf" if magic.startswith(b"%PDF") else None
+              if ext:pathlib.Path(name+ext).write_bytes(b)
+              else:print(name,"not a direct public file; stop")
+            except Exception as e:print(name,"unavailable",type(e).__name__)
           PY
-          command -v 7z || true
-          command -v pdftotext || true
-          for f in reference-*.rar reference-*.zip; do
+          for f in *.rar *.zip; do
             [ -f "$f" ] || continue
             echo "archive $f"
             7z l "$f" | grep -Ei 'pdf|rar|zip' | head -60 || true
@@ -76,7 +48,7 @@ jobs:
             7z e -y "-o${f}.pdfs" "$f" '*.pdf' >/dev/null || true
           done
           find . -type f -iname '*.pdf' -print0 | while IFS= read -r -d '' pdf; do
-            echo "PDF: $(basename "$pdf")"
+            echo "PDF: $pdf"
             pdftotext -layout "$pdf" "$pdf.txt" || continue
-            grep -inE 'LCD[ _-]?(RS|CS|RESET|DAT|CLK)|REG[ _-]?SELECT' "$pdf.txt" | head -45 || true
+            grep -inE -C3 'LCD[ _-]?(RS|CS|RESET|DAT|CLK)|REG[ _-]?SELECT' "$pdf.txt" | head -90 || true
           done
