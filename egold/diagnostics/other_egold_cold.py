@@ -185,7 +185,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             if debug.exists():
                 from collections import Counter,deque
-                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];c55_cc7_marks=[]
+                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];c55_cc7_marks=[];pcl_marks=[];protection_read_marks=[]
                 # Hypothetical P6.12 clock / P6.13 data. Decode only standard
                 # I2C device addresses and ACK flags; never emit data payloads.
                 latch=direction=0;pull=(p6_pulls&3)<<12;prev_bits=(pull>>12)&3
@@ -199,6 +199,14 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     wdog=re.search(r"egold-watchdog-edge virtual_ns=(-?\d+) interval_ns=(-?\d+) level=([01]) running=([01])",line)
                     if wdog and len(watchdog_edges)<64:
                         watchdog_edges.append(dict(zip(("virtual_ns","interval_ns","level","running"),map(int,wdog.groups()))))
+                    pcl=re.search(r"egold-pcl-flashin virtual_ns=(-?\d+) pc=([0-9a-fA-F]+) rw=([RW]) cs0_enabled=([01]) cs1_enabled=([01])",line)
+                    if pcl and len(pcl_marks)<64:
+                        pcl_marks.append({"virtual_ns":int(pcl[1]),"pc":pcl[2],"rw":pcl[3],"cs0_enabled":bool(int(pcl[4])),"cs1_enabled":bool(int(pcl[5]))})
+                    protection=re.search(r"egold-protection-region-read region=([01]) virtual_ns=(-?\d+)",line)
+                    if protection:
+                        counts["FLASH Intel protection region "+protection[1]+" read"]+=1
+                        if len(protection_read_marks)<64:
+                            protection_read_marks.append({"region":int(protection[1]),"virtual_ns":int(protection[2])})
                     mark=re.search(r"egold-c55-cc7 virtual_ns=(-?\d+) pc=([0-9a-fA-F]+) code=([0-9a-fA-F]{4})",line)
                     if mark and len(c55_cc7_marks)<64:
                         c55_cc7_marks.append({"virtual_ns":int(mark[1]),"pc":mark[2],"code":mark[3]})
@@ -275,6 +283,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                 report["event_counts"]=dict(counts)
                 report["watchdog_edges"]=watchdog_edges
                 report["c55_cc7_marks"]=c55_cc7_marks
+                report["pcl_marks"]=pcl_marks
+                report["protection_read_marks"]=protection_read_marks
                 report["trap_sites"]=[[list(k),v] for k,v in sites.most_common(16)]
                 report["last_hardware_io"]=list(last_io)
                 report["status_write_io"] = fault_accesses[-16:] if narrow_cc7_trace or c55_peripheral_trace else fault_accesses[-3:]
