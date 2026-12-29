@@ -201,6 +201,18 @@ class TestDiff(unittest.TestCase):
         rows[-1]=rows[-1].replace("cpc=91ef8c","cpc=0")
         edge=summarize_provenance(rows,[])["b102_path"]["linked"][0]["runtime_associations"][0]
         self.assertIsNone(edge["same_tb_flag_writers"]["C"]["pc"])
+    def test_compare_source_requires_same_serial_writer(self):
+        rows=["egold-b102-flag-writer tb=91efa2 pc=91efb4 kind=ALU_rm op=4 mask=3",
+              "egold-c55-cc7 virtual_ns=150 pc=dc9e6c code=b102",
+              "egold-b102-path ns=150 snapshot=1 expected_pc=dc9e6c entries=2 edges=1",
+              "egold-b102-path-entry snapshot=1 index=0 pc=91efa2 repeat=1 serial=100",
+              "egold-b102-path-entry snapshot=1 index=1 pc=91f506 repeat=1 serial=101",
+              "egold-b102-runtime-edge snapshot=1 index=0 serial=100 tb=91efa2 pc=91efb8 slot=0 target=91f506 zpc=91efb4 cpc=91efb4 cmp_pc=91efb4 cmp_left=1 cmp_right=2"]
+        edge=summarize_provenance(rows,[])["b102_path"]["linked"][0]["runtime_associations"][0]
+        self.assertEqual(edge["compare_source"],{"pc":"0x91efb4","left":"general_register","right":"internal_ram_address"})
+        rows[-1]=rows[-1].replace("zpc=91efb4 cpc=91efb4","zpc=0 cpc=0")
+        edge=summarize_provenance(rows,[])["b102_path"]["linked"][0]["runtime_associations"][0]
+        self.assertNotIn("compare_source",edge)
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
