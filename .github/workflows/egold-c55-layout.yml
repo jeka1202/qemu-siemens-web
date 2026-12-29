@@ -1,0 +1,28 @@
+name: E-Gold C55 8 MiB archive layout metadata
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-layout.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: bash
+        run: |
+          trap 'rm -f c55-test.bin' EXIT
+          curl -fLsS --retry 1 --max-time 60 -o c55-test.bin 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
+          python egold/diagnostics/check_8m_archive_layout.py c55-test.bin --report c55-layout.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-C55-layout-metadata-only
+          path: c55-layout.json
+          retention-days: 14
