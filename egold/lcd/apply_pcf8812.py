@@ -50,6 +50,18 @@ static uint32_t lcd_transfer(SSITarget *target, uint32_t data) {
     LCDState *lcd = LCD(OBJECT(target));
     egold_pcf_route(lcd, count, 2);''')
     p.write_text(text)
+    # Log real GPIO latch/direction/function at the model pin application,
+    # so the stock C55 traffic can be correlated with public signal states.
+    # No mapping guess, no guest payload and no pin is driven by this probe.
+    p=root/"hw/ifx16/port/port.c";text=p.read_text()
+    once('#include "qemu/osdep.h"','#include "qemu/osdep.h"\n#include "qemu/log.h"\n#include "qemu/timer.h"')
+    once('''    qemu_set_irq(p->first_functions[pin], function == 1);''','''    qemu_set_irq(p->first_functions[pin], function == 1);
+    if (g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0)
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-gpio-state virtual_ns=%" PRId64 " port=%u bit=%u func=%u dir=%u level=%u\\n",
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), index, bit, function,
+            extract32(port->direction, bit, 1), extract32(port->data, bit, 1));''')
+    p.write_text(text)
     source=board.with_name("siemens-c60-epson.toml").read_text()
     anchor='type = "s1d15g14"'
     if source.count(anchor)!=1:raise RuntimeError("Synthetic LCD fixture anchor missing")
