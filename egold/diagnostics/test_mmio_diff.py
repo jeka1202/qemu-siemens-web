@@ -400,6 +400,15 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(older["tb"],"0x9210f0")
         self.assertEqual(older["source_kind"],"short_sfr")
         self.assertEqual(older["public_mmio_address"],"0xff9a")
+        # A linked write is not proof of unchanged data. Expose only a
+        # comparison outcome, never the values or backing addresses.
+        old_gpr=(1,0x9210f2,2,4,0,1,3,0,0,0x923372,0x923334,1,2)
+        old_reg=(1,0x923372,1,23,0,0,0,0,0,0,0,0,0)
+        older2=row([first+(1,),second+(1,),last_load+(1,),old_gpr,old_reg])["memory_parent"]["memory_parent"]["register_parent"]["memory_parent"]
+        self.assertFalse(older2["source_matches_observed_store"])
+        self.assertEqual(older2["register_parent"]["source_kind"],"immediate")
+        self.assertNotIn("source_matches_observed_store",older2["register_parent"])
+
 
 
     def test_empty(self):
