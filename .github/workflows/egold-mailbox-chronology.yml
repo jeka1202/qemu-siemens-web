@@ -1,4 +1,4 @@
-name: E-Gold 0.73 exact artifact XBUS and IRQ phase chronology
+name: E-Gold 0.74 exact artifact B102 trace A/B
 on:
   push:
     branches: [egold-experimental]
@@ -12,12 +12,16 @@ jobs:
   observe:
     runs-on: windows-2025
     timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [control, path]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.73-new-upstream-win-x64
-          run-id: 52516478181
+          name: Siemens-EGold-0.74-new-upstream-win-x64
+          run-id: 52519784043
           github-token: ${{ github.token }}
       - uses: actions/setup-python@v5
         with:
@@ -27,17 +31,19 @@ jobs:
           $ErrorActionPreference = "Stop"
           python egold/diagnostics/test_mmio_diff.py
           if ($LASTEXITCODE -ne 0) { throw "Parser tests failed" }
-          $expected = (Get-Content Siemens-EGold-0.73-new-upstream-win-x64.zip.sha256).Split(' ')[0]
-          $actual = (Get-FileHash Siemens-EGold-0.73-new-upstream-win-x64.zip -Algorithm SHA256).Hash.ToLower()
+          $expected = (Get-Content Siemens-EGold-0.74-new-upstream-win-x64.zip.sha256).Split(' ')[0]
+          $actual = (Get-FileHash Siemens-EGold-0.74-new-upstream-win-x64.zip -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $expected) { throw "Archive SHA mismatch" }
-          Expand-Archive Siemens-EGold-0.73-new-upstream-win-x64.zip dist
-          $root = "dist/Siemens-EGold-0.73-new-upstream-win-x64"
+          Expand-Archive Siemens-EGold-0.74-new-upstream-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.74-new-upstream-win-x64"
           try {
             curl.exe -fLsS --retry 1 --max-time 60 -o c55-test.bin 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
             if ($LASTEXITCODE -ne 0) { throw "C55 archive unavailable" }
             $hash = "e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f"
             if ((Get-Item c55-test.bin).Length -ne 8388608 -or (Get-FileHash c55-test.bin -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "C55 image mismatch" }
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-synthetic.toml" c55-test.bin --model "C55 FW24 PCF candidate" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --c55-peripheral-trace --poll-status-live --vcpu-timers --live-frame-summary --capcom2-live-mode --virtual-key-hold --capcom2-itc-trace --capcom2-start-reload --hardware-aggregate --mmio-diff --report c55-chronology.json
+            $extra = @()
+            if ("${{ matrix.mode }}" -eq "path") { $extra += "--b102-path" }
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-synthetic.toml" c55-test.bin --model "C55 FW24 PCF candidate" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --c55-peripheral-trace --poll-status-live --vcpu-timers --live-frame-summary --capcom2-live-mode --virtual-key-hold --capcom2-itc-trace --capcom2-start-reload --hardware-aggregate --mmio-diff --report c55-chronology.json @extra
             if ($LASTEXITCODE -ne 0) { throw "C55 read-only observation failed" }
             $diff = (Get-Content -Raw c55-chronology.json | ConvertFrom-Json)[0].mmio_diff
             if ($null -eq $diff -or $diff.truncated -or -not $diff.time_order_valid -or $diff.model_events.truncated -or $diff.transactions.requests -eq 0 -or $diff.transactions.requests -ne $diff.candidate_request_rising_edges) { throw "Chronology coverage failed" }
@@ -55,6 +61,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EGold-0.73-mailbox-chronology-status-only
+          name: EGold-0.74-B102-${{ matrix.mode }}-status-only
           path: c55-chronology.json
           if-no-files-found: ignore
