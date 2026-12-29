@@ -1,5 +1,5 @@
 import unittest
-from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram, vector_edge_associations, summarize_ic41_context, associate_caller_edges, summarize_gpr_window
+from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram, vector_edge_associations, summarize_ic41_context, associate_caller_edges, summarize_gpr_window, summarize_pcf8812
 
 def line(ns,pc,addr,width,rw,value):
     return f"egold-mmio ns={ns} pc={pc:x} addr={addr:x} width={width} rw={rw} value={value:x}"
@@ -411,6 +411,19 @@ class TestDiff(unittest.TestCase):
 
 
 
+    def test_pcf8812_aggregate_reset(self):
+        report=summarize_pcf8812(["egold-pcf8812-reset","egold-pcf8812-aggregate bytes=3",
+                                  "egold-pcf8812-aggregate bytes=7","egold-pcf8812-reset",
+                                  "egold-pcf8812-aggregate bytes=2","egold-pcf8812-aggregate bytes=2",
+                                  "egold-pcf8812-aggregate bytes=1","egold-pcf8812-reset"])
+        self.assertEqual(report["accepted_bytes_observed"],10)
+        self.assertEqual(report["max_bytes_per_observed_epoch"],7)
+        self.assertEqual(report["final_epoch_bytes"],0)
+        self.assertEqual(report["reset_events"],3)
+        self.assertEqual(report["implicit_counter_resets"],1)
+        self.assertTrue(report["trace_observed"])
+        self.assertFalse(summarize_pcf8812([])["trace_observed"])
+        self.assertEqual(summarize_pcf8812(["egold-pcf8812-reset"])["accepted_bytes_observed"],0)
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
