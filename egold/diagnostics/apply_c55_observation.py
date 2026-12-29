@@ -352,6 +352,13 @@ typedef struct {
 static EGoldSramByte *egold_sram_pages[EGOLD_SRAM_MAX_PAGES];
 static uint64_t egold_sram_store_id;
 static bool egold_sram_out_of_range;
+/* Selected earlier store provenance is retained independently of the short
+ * store ring; exact canonical store ID, not a guessed old instruction. */
+#define EGOLD_OLD_STORE_CAP 4096
+static struct { uint64_t id; EGoldOriginHop hop; EGoldAncestry ancestry; }
+    egold_old_stores[EGOLD_OLD_STORE_CAP];
+static unsigned egold_old_next, egold_old_used;
+
 
 static EGoldSramByte *egold_sram_byte(hwaddr offset, bool allocate)
 {
@@ -375,6 +382,29 @@ static void egold_record_local_sram(CPUC166State *env, uint32_t addr, uint32_t w
         addr & C166_ADDR_MASK, &xlat, &len, true, MEMTXATTRS_UNSPECIFIED);
     if (mr != cpu->local_memory || !mr || len < width) return;
     ++egold_sram_store_id;
+    if (pc == 0x92304e && egold_current_tb == 0x923008 &&
+        egold_mem_insn_serial == egold_tb_serial && egold_mem_insn_pc == pc) {
+        unsigned i = egold_old_next;
+        memset(&egold_old_stores[i], 0, sizeof(egold_old_stores[i]));
+        egold_old_stores[i].id = egold_sram_store_id;
+        EGoldOriginHop *h = &egold_old_stores[i].hop;
+        h->kind = egold_mem_insn_kind;
+        h->op = egold_mem_insn_op;
+        if (egold_pending_source.serial == egold_tb_serial &&
+            egold_pending_source.pc == pc) {
+            h->source_kind = egold_pending_source.kind;
+            h->source_mask = egold_pending_source.mask;
+            h->equality = egold_pending_source.equality;
+            h->region = egold_pending_source.region;
+            h->public_addr = egold_pending_source.public_addr;
+            h->writer_pc = egold_pending_source.writer_pc;
+            h->writer_tb = egold_pending_source.writer_tb;
+            h->writer_serial = egold_pending_source.writer_serial;
+            egold_old_stores[i].ancestry = egold_pending_source.ancestry;
+        }
+        egold_old_next = (i + 1) % EGOLD_OLD_STORE_CAP;
+        if (egold_old_used < EGOLD_OLD_STORE_CAP) ++egold_old_used;
+    }
     for (unsigned b = 0; b < width; ++b) {
         EGoldSramByte *byte = egold_sram_byte(xlat + b, true);
         if (!byte) continue;
@@ -572,6 +602,16 @@ void HELPER(egold_mem_source_address)(CPUC166State *env, uint32_t addr, uint32_t
             egold_pending_source.writer_tb = first_byte->tb;
             egold_pending_source.writer_serial = first_byte->serial;
             egold_pending_source.equality = equal ? 1 : 2;
+            if (first_byte->pc == 0x92304e && first_byte->tb == 0x923008) {
+                for (unsigned n = 0; n < egold_old_used; ++n) {
+                    unsigned i = (egold_old_next + EGOLD_OLD_STORE_CAP - 1 - n) % EGOLD_OLD_STORE_CAP;
+                    if (egold_old_stores[i].id == first_byte->id) {
+                        egold_ancestry_prepend(&egold_pending_source.ancestry,
+                            &egold_old_stores[i].hop, &egold_old_stores[i].ancestry);
+                        break;
+                    }
+                }
+            }
         }
     }
 }
