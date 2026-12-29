@@ -5,7 +5,7 @@ expects class-B ILLOPA, actual transfer to the even destination, and recovery.
 """
 import argparse,json,pathlib,subprocess,tempfile
 from test_itc_physical import (QMP,connect_tcp,port,qtest,rsp,mov_imm,mov_out,
-    bitop,add_imm,N,RETI,control,ic)
+    bitop,add_imm,mov_in,N,RETI,control,ic)
 
 def run(binary,board,kind):
     out={"case":kind,"checks":{}}
@@ -13,7 +13,7 @@ def run(binary,board,kind):
     while len(ports)<3:ports.add(port())
     qp,tp,gp=ports
     cmd=[str(binary.resolve()),"-M","generic-board,board="+str(board.resolve()),
-         "-display","none","-serial","none","-monitor","none","-S","-nic","none",
+         "-display","none","-serial","none","-monitor","none","-S","-nic","none","-d","int",
          "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
          "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off","-qtest-log","NUL",
          "-gdb",f"tcp:127.0.0.1:{gp}","-icount","shift=7,align=off,sleep=off"]
@@ -42,35 +42,34 @@ def run(binary,board,kind):
                 ww(0xfec0,0x101 if kind=="odd_byte" else 2 if kind=="odd_target_partial" else 0x4001 if kind=="odd_target_eop" else 1)
                 program(4*16,(0x00fa,0xf500));program(0xf500,add_imm(6,1)+RETI)
                 program(4*10,(0x00fa,trap))
-                program(trap,add_imm(7,1)+mov_out(5,tfr)+RETI)
+                ww(0xfd00,0xbeef)
+                program(trap,add_imm(7,1)+mov_in(4,tfr)+mov_out(4,0xfd00)+mov_out(5,tfr)+RETI)
                 main=mov_imm(5,0)+mov_imm(6,0)+mov_imm(7,0)+bitop(0xff10,11,True)+N*8
                 main+=bitop(ic(0),7,True)+N*24+bitop(0xff10,11,False)+N*3
                 start=0xf300;end=start+2*len(main);program(start,main+N);reg(0x10,start,4)
-                assert rsp(gs,f"Z0,{end:x},2")=="OK";assert rsp(gs,f"Z0,{trap:x},2")=="OK"
-                out["first_stop"]=rsp(gs,"c")[:32]
+                assert rsp(gs,f"Z0,{end:x},2")=="OK"
+                # Run through the complete handler under normal TCG, not stopping
+                # at a trap entry. Record the actual TFR in guest synthetic RAM.
+                try:
+                    out["run_stop"]=rsp(gs,"c")[:32]
+                except TimeoutError as e:
+                    out["run_timeout"]=repr(e)
+                    qs.settimeout(4);ts.settimeout(4)
+                    try:
+                        q.call("stop")
+                        out["timeout_observation"]={"registers":q.hmp("info registers")[-3000:],
+                            "saved_tfr":rw(0xfd00),"tfr":rw(tfr),"word":rw(dst),
+                            "count":rw(0xfec0)&0xff,"request_pending":bool(rw(ic(0))&0x80)}
+                    except Exception as ex:out["timeout_snapshot_error"]=repr(ex)
+                    raise
                 pc=get(0x10);flags=rw(tfr);word=rw(dst)
                 odd=kind in ("odd_source","odd_target","odd_target_partial","odd_target_eop")
-                out["first_observed"]={"pc":pc,"tfr":flags,"destination_word":word,"next_word":rw(dst+2),
-                    "count":rw(0xfec0)&0xff,"request_pending":bool(rw(ic(0))&0x80)}
-                check("class B entry for unaligned word only",pc,trap if odd else end)
-                check("ILLOPA flag for odd word",flags&4,4 if odd else 0)
+                check("handler captured ILLOPA or stayed untouched",rw(0xfd00),4 if odd else 0xbeef)
+                check("handler cleared TFR",flags,0)
                 if kind!="odd_source":
                     # Physical corpus asserts word at even destination for odd target.
                     check("destination data",word,0x11ff if kind=="odd_byte" else 0x1102)
                 check("adjacent destination word unaffected",rw(dst+2),0xabcd)
-                if pc==trap:
-                    # Continue to the RETI under normal TCG rather than debugger
-                    # single stepping, then re-arm trap entry to catch a repeat.
-                    reti_at=trap+2*len(add_imm(7,1)+mov_out(5,tfr))
-                    assert rsp(gs,f"z0,{trap:x},2")=="OK"
-                    assert rsp(gs,f"Z0,{reti_at:x},2")=="OK"
-                    out["handler_stop"]=rsp(gs,"c")[:32]
-                    check("trap handler clears flag before return",rw(tfr),0)
-                    check("trap handler reaches RETI",get(0x10),reti_at)
-                    assert rsp(gs,f"z0,{reti_at:x},2")=="OK"
-                    assert rsp(gs,f"Z0,{trap:x},2")=="OK"
-                    out["second_stop"]=rsp(gs,"c")[:32]
-                    pc=get(0x10)
                 check("returns from single trap to main",pc,end)
                 check("physical trap invocation count",get(7),1 if odd else 0)
                 check("stack restored",get(0x1a),0xfd60)
@@ -93,7 +92,7 @@ def run(binary,board,kind):
                 p.terminate()
                 try:p.wait(3)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
-            log.seek(0);out["log_tail"]=log.read()[-500:].decode(errors="replace")
+            log.seek(0);out["log_tail"]=log.read()[-1500:].decode(errors="replace")
     out["pass"]=bool(out["checks"]) and all(c["pass"] for c in out["checks"].values()) and "harness_error" not in out
     return out
 
