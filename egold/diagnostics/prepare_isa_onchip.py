@@ -6,7 +6,7 @@ Input/output, expected golden results, and original scripts stay unchanged.
 """
 from pathlib import Path
 base=Path(__file__).parent
-for name in ("test_isa_golden_rr.py","test_isa_golden_arith.py"):
+for name in ("test_isa_golden_rr.py","test_isa_golden_arith.py","test_isa_golden_move.py"):
     s=(base/name).read_text()
     assert s.count("0xf300+4*i")==1
     assert s.count("assert max(addresses.values())+4<0xfa00")==1
