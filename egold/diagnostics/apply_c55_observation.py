@@ -143,6 +143,31 @@ def apply(root):
 """+s[at:]
     p.write_text(s)
 
+    # PMB7850 hwdb records an unknown 1 KiB XBUS RAM at E800. The
+    # service manual describes a 512x16 dual-port DSP buffer, but does not
+    # establish that address mapping. Capture actual model RAM writes only;
+    # direct reads and any bypassed accesses remain outside this source.
+    p=root/"hw/ifx16/soc/soc.c";s=p.read_text()
+    a='#include "qemu/osdep.h"'
+    s=once(s,a,a+'\\n#include "qemu/log.h"\\n#include "qemu/timer.h"'.replace("\\n","\n"))
+    a="    hwaddr word_offset = offset & ~1;"
+    s=once(s,a,a+"""
+    if (g_strcmp0(g_getenv("EGOLD_MMIO_TRACE"), "1") == 0 &&
+        offset < 0x400 && (size == 1 || size == 2)) {
+        static unsigned ram_count;
+        if (ram_count < 65536) {
+            ++ram_count;
+            qemu_log_mask(LOG_GUEST_ERROR,
+                "egold-xbus-ram ns=%" PRId64 " off=%" PRIx64 " width=%u\\n",
+                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), (uint64_t)offset, size);
+        } else if (ram_count == 65536) {
+            ++ram_count;
+            qemu_log_mask(LOG_GUEST_ERROR, "egold-xbus-ram truncated\\n");
+        }
+    }
+""")
+    p.write_text(s)
+
     # Replace upstream verbose Intel OTP read logging with category/time only
     # for this experiment. Device data and returned value remain unchanged.
     p=root/"hw/block/cfi-flash/intel.c";s=p.read_text()
