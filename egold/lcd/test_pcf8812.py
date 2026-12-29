@@ -9,8 +9,8 @@ from probe_c60_fullflash import rsp
 sys.path.insert(0,str(base/"diagnostics"))
 from mmio_diff import summarize_pcf8812
 
-def verify(binary,board,half_duplex_tx=False,rs_p76=False):
-    report={"synthetic":True,"menu_verified":False,"half_duplex_tx_hypothesis":half_duplex_tx,"rs_p76_hypothesis":rs_p76,"checks":{}}
+def verify(binary,board,half_duplex_tx=False,rs_p76=False,native_supply=False):
+    report={"synthetic":True,"menu_verified":False,"half_duplex_tx_hypothesis":half_duplex_tx,"rs_p76_hypothesis":rs_p76,"native_supply":native_supply,"checks":{}}
     ports=set()
     while len(ports)<3:ports.add(port())
     qp,tp,gp=ports
@@ -127,6 +127,25 @@ def verify(binary,board,half_duplex_tx=False,rs_p76=False):
                     send(0xff,True)
                     _,_,after=frame("deselected")
                     check("deselected transfer preserves visible frame",after==pixels,True)
+                    if native_supply:
+                        # The powered board fixture must obey upstream
+                        # power input gating: no guest firmware involved.
+                        vdd="/machine/peripheral/LCD_VDDIO"
+                        vci="/machine/peripheral/LCD_VCI"
+                        check("nominal VDDIO rail",q.call("qom-get",{"path":vdd,"property":"voltage"}),2900)
+                        check("nominal VCI rail",q.call("qom-get",{"path":vci,"property":"voltage"}),2650)
+                        q.call("qom-set",{"path":vci,"property":"voltage","value":0})
+                        bit(0xffc4,11,False)
+                        _,_,off_before=frame("power-off")
+                        send(0xff,True)
+                        _,_,off_after=frame("power-off-after-transfer")
+                        check("unpowered LCD ignores transfer",off_after==off_before,True)
+                        q.call("qom-set",{"path":vci,"property":"voltage","value":2650})
+                        bit(0xffc8,2,False);run();bit(0xffc8,2,True);run()
+                        command(0x20);command(0x0c);command(0x80);command(0x40)
+                        send(0x80,True)
+                        w,h,pixels=frame("power-restored")
+                        check("powered LCD resumes actual writes",sample(pixels,w,0,0),ON)
                     if half_duplex_tx:check("half duplex RX echo on transmitted bytes",echo_ok,True)
                     report["pass"]=all(x["pass"] for x in report["checks"].values())
                     q.call("quit")
@@ -148,6 +167,6 @@ def verify(binary,board,half_duplex_tx=False,rs_p76=False):
     return report
 if __name__=="__main__":
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("qemu",type=pathlib.Path);ap.add_argument("board",type=pathlib.Path)
-    ap.add_argument("--report",type=pathlib.Path,required=True);ap.add_argument("--half-duplex-tx",action="store_true");ap.add_argument("--rs-p76",action="store_true");a=ap.parse_args()
-    r=verify(a.qemu,a.board,a.half_duplex_tx,a.rs_p76);out=json.dumps(r,indent=2);print(out);a.report.write_text(out+"\n")
+    ap.add_argument("--report",type=pathlib.Path,required=True);ap.add_argument("--half-duplex-tx",action="store_true");ap.add_argument("--rs-p76",action="store_true");ap.add_argument("--native-supply",action="store_true");a=ap.parse_args()
+    r=verify(a.qemu,a.board,a.half_duplex_tx,a.rs_p76,a.native_supply);out=json.dumps(r,indent=2);print(out);a.report.write_text(out+"\n")
     assert r.get("pass"),"PCF8812 synthetic SSC/LCD test failed"
