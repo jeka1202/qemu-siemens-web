@@ -388,6 +388,36 @@ DOMINANT_IC={0xff9c:"IC32",0xff60:"IC34",0xff6c:"IC42"}
 PATH_HEADER=re.compile(r"egold-b102-path ns=(\d+) snapshot=(\d+) (?:pc|expected_pc)=([0-9a-f]+) entries=(\d+)",re.I)
 PATH_ENTRY=re.compile(r"egold-b102-path-entry snapshot=(\d+) index=(\d+) pc=([0-9a-f]+) repeat=(\d+)",re.I)
 
+B102_DECODER=re.compile(r"egold-b102-decoder tb=([0-9a-f]+) pc=([0-9a-f]+) kind=([A-Z]+)",re.I)
+B102_EDGE=re.compile(r"egold-b102-edge tb=([0-9a-f]+) pc=([0-9a-f]+) slot=([012]) target=([0-9a-f]+)",re.I)
+B102_SELECTED=frozenset((0x91ef8a,0x91ef92,0x91ef9a,0x91efa2,0x91f506,0x977b1c,0x977b1e,0x977b2a,0x977b2e,0x91f55a,0xdc91c4,0xdc9376,0xdc938a,0xdc9e62,0xdc9e66,0xdc9e6c))
+B102_KINDS=frozenset(("JB","JNB","JBC","JNBS","JMPR","JMPA","JMPS","JMPI","CALLA","CALLR","CALLS","CALLI","PCALL","TRAP","RET","RETS","RETP","RETI"))
+
+def associate_path_edges(entries, edges, decoders):
+    """Match observed consecutive TB entries with translated candidate edges.
+
+    This is not a retired branch trace or proof of absence of an intervening
+    interrupt. Multiple translation variants remain explicitly ambiguous.
+    """
+    result=[]
+    for (_,src,_),(_,dst,_) in zip(entries,entries[1:]):
+        direct=sorted((pc,slot) for tb,pc,slot,target in edges if tb==src and slot in (0,1) and target==dst)
+        indirect=sorted(pc for tb,pc,slot,_ in edges if tb==src and slot==2)
+        if direct:
+            candidates=[{"instruction_pc":hex(pc),"slot":slot,
+                         "decoder_kinds":sorted(decoders.get((src,pc),set()))}
+                        for pc,slot in direct]
+            outcome="unique_direct_match" if len(direct)==1 and not indirect else "ambiguous_direct"
+        elif indirect:
+            candidates=[{"instruction_pc":hex(pc),"decoder_kinds":sorted(decoders.get((src,pc),set()))}
+                        for pc in indirect]
+            outcome="indirect_candidate"
+        else:
+            candidates=[];outcome="unclassified"
+        result.append({"from_tb":hex(src),"next_tb":hex(dst),"association":outcome,
+                       "candidates":candidates[:8],"candidate_count":len(candidates)})
+    return result
+
 def summarize_provenance(lines, events):
     """IRQ service and decoder metadata; not real-silicon observations."""
     counts=Counter()
@@ -403,6 +433,9 @@ def summarize_provenance(lines, events):
     phase="pre-status"
     b102_ns=[]
     paths={}
+    branch_edges=set()
+    branch_decoders={}
+    branch_metadata_truncated=False
     truncated=False
     for line in lines:
         status=CC7_PATTERN.search(line)
@@ -423,6 +456,21 @@ def summarize_provenance(lines, events):
             if record is not None and int(index)<128 and int(pc,16)<=0xffffff and 0<int(repeat)<=0xffffffff:
                 if len(record["entries"])<128:
                     record["entries"].append((int(index),int(pc,16),int(repeat)))
+        if "egold-b102-flow truncated" in line:
+            branch_metadata_truncated=True
+        decoder=B102_DECODER.search(line)
+        if decoder:
+            tb,pc,kind=decoder.groups()
+            tb,pc,kind=int(tb,16),int(pc,16),kind.upper()
+            if tb in B102_SELECTED and pc<=0xffffff and kind in B102_KINDS:
+                branch_decoders.setdefault((tb,pc),set()).add(kind)
+        edge=B102_EDGE.search(line)
+        if edge:
+            tb,pc,slot,dst=edge.groups()
+            tb,pc,slot,dst=int(tb,16),int(pc,16),int(slot),int(dst,16)
+            if tb in B102_SELECTED and pc<=0xffffff and dst<=0xffffff and (slot!=2 or dst==0):
+                if len(branch_edges)>=2048:branch_metadata_truncated=True
+                else:branch_edges.add((tb,pc,slot,dst))
         io=IO_ADDRESS_PATTERN.search(line)
         if io:
             pc,address,rw=io.groups()
@@ -470,10 +518,14 @@ def summarize_provenance(lines, events):
                   [i for i,_,_ in entries]==list(range(len(entries))))
         linked.append({"snapshot":ordinal,"before_cc7_ns":marker-record["ns"],"relative_to_cc7_ns":record["ns"]-marker,
             "complete":complete,"entries":len(entries),"distinct_pcs":len({pc for _,pc,_ in entries}),
-            "last_blocks":[{"pc":hex(pc),"consecutive_tb_entries":n} for _,pc,n in entries[-16:]] if complete else []})
+            "last_blocks":[{"pc":hex(pc),"consecutive_tb_entries":n} for _,pc,n in entries[-16:]] if complete else [],
+            "edge_associations":associate_path_edges(entries[-16:],branch_edges,branch_decoders) if complete else []})
     return {"source":"emulated ITC callbacks; decoder categories paired with observed CPU MMIO PCs",
             "b102_path":{"source":"bounded executed translation-block history linked to observed CC7 marker; not stack trace or instruction bytes",
-                "snapshots":len(paths),"b102_markers":len(b102_ns),"linked":linked},
+                "snapshots":len(paths),"b102_markers":len(b102_ns),"linked":linked,
+                "translated_edge_count":len(branch_edges),"decoder_site_count":len(branch_decoders),
+                "translation_metadata_truncated":branch_metadata_truncated,
+                "edge_warning":"Translated candidates matched to consecutive executed TB entries; not a retired branch trace."},
             "truncated":truncated,
             "mailbox_routes":{"events":sum(routes.values()),"truncated":route_truncated,
                 "routes":[{"address":hex(addr),"offset":off,"width":width,"rw":rw,
