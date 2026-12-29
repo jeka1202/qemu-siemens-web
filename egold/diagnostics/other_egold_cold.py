@@ -509,9 +509,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                         # Native autoselect fallback logs only a public flash
                         # register index, never the array or SecSi content.
                         if native_flash and chip=="amd":
-                            amd_mark=re.search(r"egold-amd-autoselect virtual_ns=(-?\d+) index=([0-9a-fA-F]{2})",line)
+                            amd_mark=re.search(r"egold-amd-autoselect virtual_ns=(-?\d+) index=([0-9a-fA-F]{2})(?: pc_valid=([01]) pc=([0-9a-fA-F]+))?",line)
                             if amd_mark and len(amd_autoselect_marks)<64 and int(amd_mark[2],16)<=15:
-                                amd_autoselect_marks.append({"virtual_ns":int(amd_mark[1]),"index":hex(int(amd_mark[2],16))})
+                                amd_autoselect_marks.append({"virtual_ns":int(amd_mark[1]),"index":hex(int(amd_mark[2],16)),"pc":hex(int(amd_mark[4],16)) if amd_mark[3]=="1" else None})
                             undefined=re.search(r"\bautoselect read ([0-9a-fA-F]{2})\b",line)
                             if undefined:undefined_autoselect[(int(undefined[1],16),not mc60_status_seen)]+=1
                         for label in ("SecSi sector mode","read array mode","autoselect mode","egold-pcl-blocked-write"):
