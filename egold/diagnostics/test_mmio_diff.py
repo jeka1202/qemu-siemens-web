@@ -353,6 +353,22 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(h["operand_mapping"],"soc_local_sram")
         self.assertEqual(h["operand_writer_tb"],"0xdbbfa8")
         self.assertEqual(h["operand_writer_distance"],1)
+    def test_bounded_primary_chain(self):
+        record={"entries":[(0,0x9219b2,1),(1,0xdc9152,1),(2,0xdc915e,1),(3,0xdc9166,1),(4,0xdc91c4,1)],
+                "entry_serials":{0:8,1:10,2:11,3:20,4:30}}
+        src=[(0xdc9168,20,3,2,3,0xdc9166,3),(0xdc91d4,30,7,2,3,0xdc9166,3)]
+        origin=(2,120,3,1,0x9219b2,8,0x9219fa,2,1,3,0x9219f4,0x9219b2,8,
+                32,7,1,3,0,0,0x9219f2,0x9219b2,8)
+        chain=[(0,0x9219f4,8,32,7,1,3,0,0,0x9219f2,0x9219b2,8),
+               (1,0x9219f2,8,39,0,1,3,0,0,0x9219ee,0x9219b2,8),
+               (2,0x9219ee,8,25,0,2,0,3,0,0,0,0)]
+        def result(rows):
+            return summarize_gpr_window(record,(10,7,38,False),src,(0xdc915e,11,2,5,0),origin,rows)["input_origin"]["writer_instruction"]["primary_operand_chain"]
+        self.assertEqual([r["kind"] for r in result(chain)],["ALU_ri","SHR_i","MOV_rm"])
+        self.assertEqual(result(chain)[-1]["operand_mapping"],"xbus_ram")
+        wrong=list(chain)
+        wrong[1]=(1,0x9219f2,9,*chain[1][3:])
+        self.assertEqual(len(result(wrong)),1)
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
