@@ -186,6 +186,7 @@ static bool egold_b102_selected_tb(DisasContext *ctx) {
     case 0x91f506: case 0x977b1c: case 0x977b1e: case 0x977b2a:
     case 0x977b2e: case 0x91f55a: case 0xdc91c4: case 0xdc9376:
     case 0xdc938a: case 0xdc9e62: case 0xdc9e66: case 0xdc9e6c:
+    case 0xdc9e74: case 0x86b282: case 0x86b28c: case 0x86b2be:
         return true;
     default: return false;
     }
@@ -487,6 +488,16 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
         gen_helper_egold_mem_source_address(tcg_env, addr, tcg_constant_i32(a->byte ? 1 : 2),
             tcg_constant_i32(ctx->pc), value);
     }''')
+    # Compare only the actually executed selected decision operand across
+    # the early path and B102. Keep bytes private and publish equality only.
+    a="static bool trans_ALU_rd(DisasContext *ctx, arg_ALU_rd *a) {"
+    s=once(s,a,a+r'''
+    if (ctx->pc == 0xdc9e62 && a->op == ALU_CMP &&
+        g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0)
+        gen_helper_egold_decision_operand(ctx->write_bank,
+            tcg_constant_i32(a->byte ? a->n : a->n * 2),
+            tcg_constant_i32(a->byte ? 1 : 2));
+''')
     # Runtime source class for eight already confirmed CMPs, not operand
     # addresses, values or register indices. No second data access.
     a="static bool trans_ALU_rd(DisasContext *ctx, arg_ALU_rd *a) {"
