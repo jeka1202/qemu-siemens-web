@@ -1,4 +1,4 @@
-name: E-Gold C55 narrow CC7 status trace
+name: E-Gold C55 flash transaction types only
 on:
   push:
     branches: [egold-experimental]
@@ -43,6 +43,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EGold-C55-CC7-hardware-status-only
+          name: EGold-C55-flash-categories-status-only
           path: c55-cc7-sites.json
           retention-days: 14
