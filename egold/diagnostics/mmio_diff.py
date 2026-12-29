@@ -11,6 +11,30 @@ import json
 import re
 from pathlib import Path
 
+def summarize_pcf8812(lines):
+    """Payload-free accepted DDRAM byte count across observed reset epochs."""
+    explicit_resets=implicit_resets=samples=total=max_epoch=current=0
+    for line in lines:
+        if re.search(r"\begold-pcf8812-reset\b",line):
+            explicit_resets+=1
+            current=0
+            continue
+        match=re.search(r"\begold-pcf8812-aggregate bytes=(\d+)\b",line)
+        if not match:continue
+        count=int(match[1])
+        samples+=1
+        if count<current:
+            implicit_resets+=1
+            current=0
+        total+=count-current
+        current=count
+        max_epoch=max(max_epoch,count)
+    return {"reset_events":explicit_resets,"implicit_counter_resets":implicit_resets,
+            "aggregate_samples":samples,"accepted_bytes_observed":total,
+            "max_bytes_per_observed_epoch":max_epoch,"final_epoch_bytes":current,
+            "trace_observed":bool(explicit_resets or samples),
+            "note":"Counts accepted by the emulated panel; not physical hardware or a recognizable frame."}
+
 ADDRESSES = frozenset((0xe806, 0xef3a, 0xef3e, 0xf1b2, 0xffd8, 0xf1d4, 0xff9a))
 STATUS_BITS = {0xe806: 0x8000, 0xef3a: 1, 0xef3e: 1, 0xf1b2: 1, 0xff9a: 0xc0}
 LIMIT = 65536
