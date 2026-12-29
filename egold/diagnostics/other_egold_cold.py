@@ -4,7 +4,7 @@ No identity recovery, no flash alteration, no physical/network use, no frame pub
 Board/LCD and flash-chip variants remain hypotheses for other phone models.
 """
 import argparse,hashlib,json,os,pathlib,re,subprocess,tempfile,time
-from mmio_diff import parse as parse_mmio, summary as summarize_mmio, summarize_model, summarize_provenance
+from mmio_diff import parse as parse_mmio, summary as summarize_mmio, summarize_model, summarize_provenance, summarize_transactions
 from c60_identity_boot import QMP,qtest,connect_tcp,port,rsp,keypad_path
 def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False,gpio_i2c=False,p8_14_high=False,poll_status_live=False,secsi_alias=False,p7_10_low=False,p7_12_high=False,p7_13_high=False,c55_bus_break=False,c55_sram_cs2=False,narrow_cc7_trace=False,c55_peripheral_trace=False,c55_pcl_gate=False,vcpu_timers=False,live_frame_summary=False,capcom2_live_mode=False,virtual_key_hold=False,capcom2_itc_trace=False,capcom2_start_reload=False,hardware_aggregate=False,mmio_diff=False):
     original=flash.read_bytes()
@@ -251,6 +251,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     report['mmio_diff']=summarize_mmio(events,lost)
                     with debug.open('r',encoding='utf-8',errors='replace') as stream:
                         report['mmio_diff']['model_events']=summarize_model(stream)
+                    report['mmio_diff']['transactions']=summarize_transactions(events,report['mmio_diff']['model_events'])
                     with debug.open('r',encoding='utf-8',errors='replace') as stream:
                         report['mmio_diff']['provenance']=summarize_provenance(stream,events)
                 from collections import Counter,deque
