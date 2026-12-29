@@ -550,6 +550,36 @@ def summarize_vector_windows(record, ack_times, marker, decoders=None, condition
                 if common<max(len(earlier),len(final_prefix)) else None})
     return result
 
+IC41_CONTEXT_PATTERN = re.compile(
+    r"egold-ic41-context entry_ns=(\d+) return_ns=(\d+) pc_equal=([01]) "
+    r"sp_equal=([01]) cp_equal=([01]) psw_equal=([01]) entry_class=([012]) return_class=([012])")
+
+def summarize_ic41_context(records, ack_times, marker, truncated):
+    """Link successful RETI context-equality checks to unique preceding IC41 ACKs."""
+    before=[r for r in records if r[0]<=r[1]<=marker]
+    counts=Counter(tuple(r[2:6]) for r in before)
+    linked=[]
+    for ack in sorted(set(t for t in ack_times if t<=marker))[-4:]:
+        candidates=[r for r in before if abs(r[0]-ack)<=100000]
+        reverse_unique=(len(candidates)==1 and
+            sum(abs(candidates[0][0]-a)<=100000 for a in ack_times if a<=marker)==1)
+        row={"ack_to_marker_ns":marker-ack,"candidate_count":len(candidates),
+             "unique_link":reverse_unique}
+        if reverse_unique:
+            r=candidates[0]
+            row.update({"entry_to_return_ns":r[1]-r[0],
+                "return_to_marker_ns":marker-r[1],
+                "pc_equal":bool(r[2]),"sp_equal":bool(r[3]),
+                "cp_equal":bool(r[4]),"saved_psw_equal":bool(r[5]),
+                "entry_class":("other","0x91f55a","0x91f52c")[r[6]],
+                "return_class":("other","0x91f55a","0x91f52c")[r[7]]})
+        linked.append(row)
+    return {"completed_before_marker":len(before),"truncated":truncated,
+        "equality_groups":[{"pc_equal":bool(p),"sp_equal":bool(s),"cp_equal":bool(c),
+            "saved_psw_equal":bool(w),"count":n} for (p,s,c,w),n in sorted(counts.items())],
+        "recent_ack_links":linked,
+        "warning":"A task scheduler may intentionally replace the return frame; a difference is not proof of CPU corruption. Equality checks do not establish physical correctness."}
+
 def summarize_provenance(lines, events):
     """IRQ service and decoder metadata; not real-silicon observations."""
     counts=Counter()
@@ -565,6 +595,8 @@ def summarize_provenance(lines, events):
     phase="pre-status"
     b102_ns=[]
     ack_times=[]
+    context_records=[]
+    context_truncated=False
     paths={}
     branch_edges=set()
     branch_decoders={}
@@ -573,6 +605,11 @@ def summarize_provenance(lines, events):
     branch_metadata_truncated=False
     truncated=False
     for line in lines:
+        context=IC41_CONTEXT_PATTERN.search(line)
+        if context:
+            if len(context_records)<8192:context_records.append(tuple(map(int,context.groups())))
+            else:context_truncated=True
+        if 'egold-ic41-context truncated' in line:context_truncated=True
         status=CC7_PATTERN.search(line)
         if status:
             phase=status[3].lower()
@@ -709,7 +746,8 @@ def summarize_provenance(lines, events):
             "last_blocks":[{"pc":hex(pc),"consecutive_tb_entries":n} for _,pc,n in entries[-16:]] if complete else [],
             "edge_associations":associate_path_edges(entries[-16:],branch_edges,branch_decoders) if complete else [],
             "runtime_edges_complete":runtime_complete,"runtime_associations":runtime_assoc,
-            "vector_prefix_comparison":summarize_vector_windows(record,ack_times,marker,branch_decoders,branch_conditions,flag_writers) if complete else None})
+            "vector_prefix_comparison":summarize_vector_windows(record,ack_times,marker,branch_decoders,branch_conditions,flag_writers) if complete else None,
+            "ic41_context":summarize_ic41_context(context_records,ack_times,marker,context_truncated)})
     return {"source":"emulated ITC callbacks; decoder categories paired with observed CPU MMIO PCs",
             "b102_path":{"source":"bounded executed translation-block history linked to observed CC7 marker; not stack trace or instruction bytes",
                 "snapshots":len(paths),"b102_markers":len(b102_ns),"linked":linked,
