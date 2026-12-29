@@ -19,9 +19,9 @@ def qtest(sock):
         return reply
     return call
 
-def verify(binary, board, mib, pid):
+def verify(binary, board, mib, pid, wide_commands=False):
     report = {"mib": mib, "pid": hex(pid), "synthetic": True,
-              "upper_address_line_strapped_low": True}
+              "upper_address_line_strapped_low": True,"wide_commands":wide_commands}
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         config = root / "nor-test.toml"
@@ -87,6 +87,24 @@ pins = {{
                     assert report["density"] == ("0x17" if mib == 8 else "0x18")
                     assert report["pri"] == ["0x50","0x52","0x49"]
                     assert report["erase_geometry"] == ["0x1","0x3f","0x0","0x0","0x2"]
+                    if wide_commands:
+                        # Intel 290667-011 Table 4 note 6: D15:8 are
+                        # don't-care for x16 command writes only. All
+                        # addresses/data here are synthetic public commands.
+                        writew(base,0xa590)
+                        report["wide_id"]=[hex(readw(base)),hex(readw(base+2))]
+                        writew(base,0x00ff) # ordinary recovery for independent checks
+                        writew(base+0xaa,0x5a98)
+                        report["wide_qry"]=[hex(readw(base+n*2)) for n in (0x10,0x11,0x12)]
+                        writew(base+0xaa,0x0098)
+                        writew(base,0xccff)
+                        report["wide_array"]=[hex(readw(base+0x100)),hex(readw(base+0x102))]
+                        writew(base,0x00ff)
+                        report["wide_pass"]=(report["wide_id"]==["0x89",hex(pid)] and
+                            report["wide_qry"]==["0x51","0x52","0x59"] and
+                            report["wide_array"]==["0x1234","0x5678"])
+                        if not report["wide_pass"]:
+                            raise AssertionError("J3A wide command decoding differs from Table 4")
                     report["pass"] = True
                     q.call("quit")
             except Exception as e:
@@ -105,8 +123,9 @@ if __name__ == "__main__":
     parser.add_argument("qemu", type=pathlib.Path)
     parser.add_argument("board", type=pathlib.Path)
     parser.add_argument("--report", type=pathlib.Path, required=True)
+    parser.add_argument("--wide-commands",action="store_true")
     a = parser.parse_args()
-    results = [verify(a.qemu, a.board, m, pid) for m,pid in ((8,0x0017),)]
+    results = [verify(a.qemu, a.board, m, pid,a.wide_commands) for m,pid in ((8,0x0017),)]
     s=json.dumps(results,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8")
     print(s)
