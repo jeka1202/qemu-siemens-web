@@ -230,7 +230,7 @@ static void observe_xram_access(TCGv_i32 addr, bool is_byte, bool is_write) {
     # Static ring is appropriate for this single-vCPU diagnostic only.
     p=root/"target/c166/helper.h";s=p.read_text()
     a="DEF_HELPER_4(egold_xram_access, void, env, i32, i32, i32)"
-    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)\nDEF_HELPER_5(egold_runtime_edge, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_runtime_flags, void, env, i32, i32)\nDEF_HELPER_5(egold_compare_source, void, env, i32, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_write, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_compare, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_first_input, void, env, i32, i32, i32)\nDEF_HELPER_2(egold_mem_store, void, i32, i32)\nDEF_HELPER_3(egold_mem_insn_begin, void, i32, i32, i32)\nDEF_HELPER_4(egold_mem_source_gpr, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_mem_source_address, void, env, i32, i32, i32)\nDEF_HELPER_1(egold_mem_source_sfr, void, i32)")
+    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)\nDEF_HELPER_5(egold_runtime_edge, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_runtime_flags, void, env, i32, i32)\nDEF_HELPER_5(egold_compare_source, void, env, i32, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_write, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_compare, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_first_input, void, env, i32, i32, i32)\nDEF_HELPER_2(egold_mem_store, void, i32, i32)\nDEF_HELPER_3(egold_mem_insn_begin, void, i32, i32, i32)\nDEF_HELPER_4(egold_mem_source_gpr, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_mem_source_address, void, env, i32, i32, i32)\nDEF_HELPER_2(egold_mem_source_sfr, void, i32, i32)")
     p.write_text(s)
     p=root/"target/c166/op_helper.c";s=p.read_text()
     a="#define MUL_STEPS 5"
@@ -291,7 +291,7 @@ static struct { bool valid; uint64_t serial; uint32_t pc, width, region, public_
 #define EGOLD_MEM_RING_CAP 16384
 /* One additional observed source hop, not a full data-flow graph. */
 typedef struct { uint32_t kind, op, source_kind, source_mask, region, public_addr, writer_pc, writer_tb; uint64_t writer_serial; } EGoldOriginHop;
-#define EGOLD_ANCESTRY_CAP 6
+#define EGOLD_ANCESTRY_CAP 12
 typedef struct { unsigned used; EGoldOriginHop rows[EGOLD_ANCESTRY_CAP]; } EGoldAncestry;
 
 static void egold_ancestry_prepend(EGoldAncestry *dest, const EGoldOriginHop *head,
@@ -305,7 +305,7 @@ static void egold_ancestry_prepend(EGoldAncestry *dest, const EGoldOriginHop *he
 }
 static bool egold_selected_source_tb(uint32_t tb)
 {
-    return tb == 0x9219b2 || tb == 0xdbbfae || tb == 0x92110c;
+    return tb == 0x9219b2 || tb == 0xdbbfae || (tb >= 0x921000 && tb < 0x921200);
 }
 /* Exclude architectural pointer updates in postincrement/predecrement
  * instructions: the data source is not the source of those GPR stores. */
@@ -386,9 +386,19 @@ static void egold_source_start(uint32_t pc, unsigned kind)
     egold_pending_source.serial = egold_tb_serial;
 }
 
-void HELPER(egold_mem_source_sfr)(uint32_t pc)
+static uint32_t egold_source_public_address(uint32_t addr)
 {
-    if (egold_selected_source_tb(egold_current_tb)) egold_source_start(pc, 3);
+    if (addr == 0xe806 || addr == 0xef3a || addr == 0xef3e ||
+        addr == 0xf1b2 || addr == 0xffd8 || addr == 0xf1d4 ||
+        addr == 0xff9a || addr == 0xf052 || addr == 0xfe6c ||
+        addr == 0xf16c) return addr;
+    return 0;
+}
+void HELPER(egold_mem_source_sfr)(uint32_t pc, uint32_t addr)
+{
+    if (!egold_selected_source_tb(egold_current_tb)) return;
+    egold_source_start(pc, 3);
+    egold_pending_source.public_addr = egold_source_public_address(addr);
 }
 
 void HELPER(egold_mem_source_gpr)(void *bank, uint32_t off, uint32_t width, uint32_t pc)
@@ -443,10 +453,7 @@ void HELPER(egold_mem_source_address)(CPUC166State *env, uint32_t addr, uint32_t
         else if (memory_region_is_ram(mr)) egold_pending_source.region = 6;
         else egold_pending_source.region = 7;
     }
-    if (physical == 0xe806 || physical == 0xef3a || physical == 0xef3e ||
-        physical == 0xf1b2 || physical == 0xffd8 || physical == 0xf1d4 ||
-        physical == 0xff9a || physical == 0xf052 || physical == 0xfe6c ||
-        physical == 0xf16c) egold_pending_source.public_addr = physical;
+    egold_pending_source.public_addr = egold_source_public_address(physical);
 
     unsigned first = EGOLD_MEM_RING_CAP;
     bool same = true;
