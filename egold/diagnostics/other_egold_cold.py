@@ -148,7 +148,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     q.call("cont");started=time.monotonic();next_clock_check=started
                     prior=None;released=False;rows=report.setdefault("live_cc7_sequence",[])
                     modes=report.setdefault("capcom2_mode_samples",[]);previous_mode=None
-                    while time.monotonic()-started<12:
+                    while time.monotonic()-started<(30 if virtual_key_hold else 12):
                         status=t("readw 0xfe8e")
                         if capcom2_live_mode and len(modes)<64:
                             def public_word(a):return int(t(f"readw 0x{a:x}").split()[1],16)
