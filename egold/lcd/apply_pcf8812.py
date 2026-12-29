@@ -17,6 +17,39 @@ def apply(root,board):
     p.write_text(s.replace(anchor,anchor+"\n    select PCF8812",1))
     dst=root/"hw/lcd/pcf8812/pcf8812.c";dst.parent.mkdir(parents=True,exist_ok=True)
     dst.write_text(Path(__file__).with_name("pcf8812.c").read_text())
+    # Payload-free endpoint routing diagnostics, only for the candidate PCF.
+    p=root/"hw/lcd/lcd.c";text=p.read_text()
+    def once(old,new):
+        nonlocal text
+        if text.count(old)!=1:raise RuntimeError("LCD route observation anchor missing")
+        text=text.replace(old,new,1)
+    once('#include "qemu/error-report.h"','#include "qemu/error-report.h"\n#include "qemu/log.h"')
+    once('''static void lcd_handle_cs(void *opaque, int _n, int level) {
+    LCD(opaque)->selected = level == 0;
+}''','''static void lcd_handle_cs(void *opaque, int _n, int level) {
+    LCDState *lcd = LCD(opaque);
+    bool selected = level == 0;
+    if (lcd->selected != selected && object_dynamic_cast(OBJECT(lcd), "pcf8812"))
+        qemu_log_mask(LOG_GUEST_ERROR, "egold-pcf8812-select selected=%u\\n", selected);
+    lcd->selected = selected;
+}''')
+    once('''    lcd_set_cd(lcd, new_cd);''','''    lcd_set_cd(lcd, new_cd);
+    if (object_dynamic_cast(OBJECT(lcd), "pcf8812"))
+        qemu_log_mask(LOG_GUEST_ERROR, "egold-pcf8812-cd command=%u\\n", new_cd);''')
+    once('''static uint32_t lcd_transfer(SSITarget *target, uint32_t data) {
+    LCDState *lcd = LCD(OBJECT(target));''','''static void egold_pcf_route(LCDState *lcd, size_t count, unsigned framed) {
+    if (object_dynamic_cast(OBJECT(lcd), "pcf8812"))
+        qemu_log_mask(LOG_GUEST_ERROR, "egold-pcf8812-route selected=%u command=%u reset=%u framed=%u words=%zu\\n",
+                      lcd->selected, lcd->cd, lcd->reset_active, framed, count);
+}
+static uint32_t lcd_transfer(SSITarget *target, uint32_t data) {
+    LCDState *lcd = LCD(OBJECT(target));
+    egold_pcf_route(lcd, 1, SSI_IS_FRAMED_WORD(data) ? 1 : 0);''')
+    once('''static void lcd_transfer_block(SSITarget *target, const uint32_t *tx, uint32_t *rx, size_t count) {
+    LCDState *lcd = LCD(OBJECT(target));''','''static void lcd_transfer_block(SSITarget *target, const uint32_t *tx, uint32_t *rx, size_t count) {
+    LCDState *lcd = LCD(OBJECT(target));
+    egold_pcf_route(lcd, count, 2);''')
+    p.write_text(text)
     source=board.with_name("siemens-c60-epson.toml").read_text()
     anchor='type = "s1d15g14"'
     if source.count(anchor)!=1:raise RuntimeError("Synthetic LCD fixture anchor missing")
