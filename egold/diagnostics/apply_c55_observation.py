@@ -32,7 +32,8 @@ def apply(root):
          * local/temporary. Never include it in a public CI artifact. */
         if ((physical == 0xe806 || physical == 0xef3a ||
              physical == 0xef3e || physical == 0xf1b2 ||
-             physical == 0xffd8 || physical == 0xf1d4) &&
+             physical == 0xffd8 || physical == 0xf1d4 ||
+             physical == 0xff9a) &&
             (size == 1 || size == 2 || size == 4) &&
             g_strcmp0(g_getenv("EGOLD_MMIO_TRACE"), "1") == 0) {
             static unsigned mmio_count;
