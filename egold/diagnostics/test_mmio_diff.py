@@ -423,6 +423,17 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(history["source_sram_history"],"no_ordinary_store_observed")
         self.assertEqual(history["sram_history_store_count"],123456)
         self.assertNotIn("source_writer_pc",history)
+        early_first=(1,0xdbbfae,9,7,0,2,3,2,0,0x92110e,0x92110c,5)
+        early_second=(1,0x92110e,5,2,0,1,3,0,0,0x92110c,0x92110c,5)
+        early_load=(1,0x92110c,5,25,0,2,3,2,0,0x9210f2,0x9210f0,4)
+        early_store=(1,0x9210f2,4,4,0,1,3,0,0,0x923372,0x923334,3,1)
+        early_bit=(1,0x923372,3,18,0,1,3,0,0,0x92336e,0x923334,3,1)
+        historic_load=(1,0x92336e,3,28,0,2,3,2,0,0x92304e,0x923008,1,1,2,123456)
+        historic_store=(1,0x92304e,1,1,0,3,0,0,0xff9a,0,0,0)
+        old=row([early_first,early_second,early_load,early_store,early_bit,historic_load,historic_store])["memory_parent"]["memory_parent"]["register_parent"]["memory_parent"]["register_parent"]["register_parent"]["memory_parent"]
+        self.assertEqual(old["pc"],"0x92304e")
+        self.assertEqual(old["source_kind"],"short_sfr")
+
 
 
 
@@ -451,6 +462,14 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(routing["deselected_words"],2)
         self.assertEqual(routing["selected_reset_words"],1)
         self.assertEqual(routing["selected_framed_words"],1)
+        dispatch=summarize_pcf8812(["egold-ssc-dispatch route=0 bits=8",
+            "egold-ssc-dispatch route=0 bits=8","egold-ssc-dispatch route=1 bits=16",
+            "egold-ssc-dispatch route=2 bits=12"])["ssc_dispatch"]
+        self.assertEqual(dispatch["completed"],4)
+        self.assertEqual(dispatch["categories"],[
+            {"route":"loopback","bits":8,"count":2},{"route":"external_bus","bits":16,"count":1},
+            {"route":"unsupported","bits":12,"count":1}])
+
 
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
