@@ -89,7 +89,6 @@ def apply(root):
     assert kcfg.count(select_anchor) == 1
     assert "flash_0089_8854_cfi" not in original
     assert "flash_0089_8856_cfi" not in original
-    assert "select CFI_FLASH" not in kcfg
     arrays, rows = [], []
     for mib, pid in ((8, 0x8854), (16, 0x8856)):
         cfi, pri = tables(mib)
@@ -112,8 +111,9 @@ def apply(root):
     replacement = ("/* Intel W30 top parameter devices; datasheet 290702-011 */\n"
                    + "".join(arrays) + anchor + "\n" + "".join(rows))
     tables_src.write_text(original.replace(anchor, replacement, 1), encoding="utf-8")
-    kconfig.write_text(kcfg.replace(select_anchor, select_anchor + "    select CFI_FLASH if C166\n", 1),
-                       encoding="utf-8")
+    if "select CFI_FLASH" not in kcfg:
+        kconfig.write_text(kcfg.replace(select_anchor, select_anchor + "    select CFI_FLASH if C166\n", 1),
+                           encoding="utf-8")
     print("Applied W30 chip definitions and enabled CFI_FLASH for generic C166 board")
 
 if __name__ == "__main__":
