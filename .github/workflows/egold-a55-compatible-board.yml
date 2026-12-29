@@ -1,4 +1,4 @@
-name: E-Gold A55 FW09 independent board compatibility test
+name: E-Gold A55 FW09 native I2C board comparison
 on:
   push:
     branches: [egold-experimental]
@@ -20,8 +20,8 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.104-new-upstream-win-x64
-          run-id: 52622931071
+          name: Siemens-EGold-0.105-new-upstream-win-x64
+          run-id: 52625996502
           github-token: ${{ github.token }}
       - name: Optional OCR
         continue-on-error: true
@@ -30,11 +30,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $zip = "Siemens-EGold-0.104-new-upstream-win-x64.zip"
+          $zip = "Siemens-EGold-0.105-new-upstream-win-x64.zip"
           $expected = (Get-Content "$zip.sha256").Split(' ')[0]
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Artifact checksum mismatch" }
           Expand-Archive $zip dist
-          $root = "dist/Siemens-EGold-0.104-new-upstream-win-x64"
+          $root = "dist/Siemens-EGold-0.105-new-upstream-win-x64"
           $image = "a55-fw09-test.fls"
           try {
             curl.exe -fLsS --retry 2 --max-time 90 -o $image 'https://firmware.center/firmware/Siemens/A55%20%28Piranha%29/Flash%20Files/v.09/ff/SIEMENS%20A55%20LG7%20V9%20-%2000800000.FLS'
@@ -43,7 +43,7 @@ jobs:
             # A55/C55 share 512 KiB SRAM, 8 MiB 16-bit flash per Siemens
             # service manual p.25. C55 CS2/PCF/P7.6 and J3A are separately
             # labeled trial hypotheses, not confirmed A55 wiring/flash.
-            python "$root/egold/diagnostics/other_egold_cold.py" "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $image --model "A55 FW09 C55-derived board candidate" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --c55-peripheral-trace --poll-status-live --vcpu-timers --live-frame-summary --capcom2-live-mode --virtual-key-hold --capcom2-itc-trace --capcom2-start-reload --hardware-aggregate --ssc-half-duplex-tx --inspect-frame --tcg-cache-mib 32 --host-timeout 120 --report a55-status.json
+            python "$root/egold/diagnostics/other_egold_cold.py" "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $image --model "A55 FW09 C55-derived board candidate" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --c55-peripheral-trace --native-i2c --poll-status-live --vcpu-timers --live-frame-summary --capcom2-live-mode --virtual-key-hold --capcom2-itc-trace --capcom2-start-reload --hardware-aggregate --ssc-half-duplex-tx --inspect-frame --tcg-cache-mib 32 --host-timeout 120 --report a55-status.json
             if ($LASTEXITCODE -ne 0) { throw "A55 observation failed" }
             if ((Get-FileHash $image -Algorithm SHA256).Hash.ToLower() -ne $before) { throw "Original image changed" }
             $state=(Get-Content a55-status.json -Raw | ConvertFrom-Json)[0]
