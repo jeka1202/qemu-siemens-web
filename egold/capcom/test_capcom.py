@@ -23,7 +23,7 @@ def keypad_path(q):
             queue.append(child)
     raise RuntimeError("PMB7850 keypad QOM object not found")
 
-def verify(binary,board):
+def verify(binary,board,native_i2c=False):
     report={"reference":"egold-dev unit/ram-map/test.c","checks":{}}
     ports=set()
     while len(ports)<3: ports.add(port())
@@ -175,21 +175,40 @@ def verify(binary,board):
                     writew(0xef3a,1);writew(0xf1b2,1);writew(0xf1b2,0)
                     q.call("cont");time.sleep(.025);q.call("stop")
                     check("unsupported command is not faked",readw(0xe806),0x1234)
-                    # Original C60 firmware programs XBUS window3 at EC00.
-                    writew(0xf01a,0x0ec1);writew(0xf11a,0x14bf)
-                    writew(0xec80,0x162);writew(0xec82,3);writew(0xec84,0x32)
-                    writew(0xec14,2);writew(0xec12,1)
-                    check("TWI busy before transaction",readw(0xec12)&1,1)
-                    q.call("cont");time.sleep(.02);q.call("stop")
-                    check("TWI successful completion",readw(0xec12)&0xb,2)
-                    writew(0xec12,0);writew(0xec80,0x162);writew(0xec82,3)
-                    writew(0xec84,0x163);writew(0xec14,2);writew(0xec12,1)
-                    q.call("cont");time.sleep(.02);q.call("stop")
-                    check("TWI repeated-start read via DATA",readw(0xec16),0x32)
-                    check("TWI repeats complete",readw(0xec12)&0xb,2)
-                    writew(0xec12,0);writew(0xec80,0x166);writew(0xec14,1);writew(0xec12,1)
-                    q.call("cont");time.sleep(.02);q.call("stop")
-                    check("TWI unknown slave NACK",readw(0xec12)&0xb,0xa)
+                    # Exercise the same mapped native I2C controller with
+                    # the real D0950 identification read rather than the
+                    # removed shadow register fixture.
+                    if native_i2c:
+                        writew(0xf01a,0x0ec1);writew(0xf11a,0x14bf)
+                        writew(0xf09c,readw(0xf09c)|0x40)
+                        writew(0xec10,0x0700);writew(0xec18,0x10)
+                        writew(0xec80,0x162);writew(0xec82,0);writew(0xec84,0x163)
+                        writew(0xec14,2);writew(0xec12,1)
+                        check("native I2C busy before transaction",readw(0xec12)&1,1)
+                        q.call("cont");time.sleep(.03);q.call("stop")
+                        check("native I2C successful completion and RXRDY",readw(0xec12)&0xf,6)
+                        check("native I2C repeated-start D0950 ID",readw(0xec16)&0xff,0x91)
+                        writew(0xec12,0);writew(0xec80,0x166);writew(0xec14,0);writew(0xec12,1)
+                        q.call("cont");time.sleep(.03);q.call("stop")
+                        check("native I2C unknown slave NACK",readw(0xec12)&0xf,0xa)
+                        writew(0xec10,0x0780)
+                        check("native I2C reset clears status",readw(0xec12)&0xf,0)
+                    else:
+                        # Original C60 firmware programs XBUS window3 at EC00.
+                        writew(0xf01a,0x0ec1);writew(0xf11a,0x14bf)
+                        writew(0xec80,0x162);writew(0xec82,3);writew(0xec84,0x32)
+                        writew(0xec14,2);writew(0xec12,1)
+                        check("TWI busy before transaction",readw(0xec12)&1,1)
+                        q.call("cont");time.sleep(.02);q.call("stop")
+                        check("TWI successful completion",readw(0xec12)&0xb,2)
+                        writew(0xec12,0);writew(0xec80,0x162);writew(0xec82,3)
+                        writew(0xec84,0x163);writew(0xec14,2);writew(0xec12,1)
+                        q.call("cont");time.sleep(.02);q.call("stop")
+                        check("TWI repeated-start read via DATA",readw(0xec16),0x32)
+                        check("TWI repeats complete",readw(0xec12)&0xb,2)
+                        writew(0xec12,0);writew(0xec80,0x166);writew(0xec14,1);writew(0xec12,1)
+                        q.call("cont");time.sleep(.02);q.call("stop")
+                        check("TWI unknown slave NACK",readw(0xec12)&0xb,0xa)
                     path=keypad_path(q)
                     check("C60 idle keyboard pullups",readw(0xef1a),0xf)
                     q.call("qom-set",{"path":path,"property":"power-key","value":True})
@@ -232,6 +251,6 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path)
     p.add_argument("--report",type=pathlib.Path,required=True)
-    a=p.parse_args();r=verify(a.qemu,a.board);s=json.dumps(r,indent=2)
+    p.add_argument("--native-i2c",action="store_true");a=p.parse_args();r=verify(a.qemu,a.board,a.native_i2c);s=json.dumps(r,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
     assert r.get("pass"),"hardware SRAM overlay regression test failed"
