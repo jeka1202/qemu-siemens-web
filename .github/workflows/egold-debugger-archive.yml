@@ -1,4 +1,4 @@
-name: E-Gold legacy Hitex and PLS public archive index
+name: E-Gold historical public debugger documentation review
 on:
   push:
     branches: [egold-experimental]
@@ -7,34 +7,69 @@ on:
   workflow_dispatch:
 permissions: {}
 jobs:
-  lookup:
+  review:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
-      - name: Check public historical index for E-GOLD target or documentation names
+      - name: Review specific archived public documentation
         shell: bash
         run: |
           python3 - <<'PY'
-          import urllib.request,urllib.parse,json,concurrent.futures
-          jobs=[
-              ("www.hitex.de/*",r"egold|e-gold|c166cbc|dprobe|eg.jt"),
-              ("www.hitex.com/*",r"egold|e-gold|c166cbc|dprobe|eg.jt"),
-              ("www.pls-mc.com/*",r"egold|e-gold|c166cbc|fast.view66|eg.jt"),
-              ("www.infineon.com/cmc_upload/documents/*",r"egold|e-gold|pmb7850|system.overview|rf.workbench"),
-              ("www.infineon.com/cmc_upload/documents/010/074/*",None)]
-          def visit(job):
-              prefix,pattern=job;row={"prefix":prefix,"pattern":pattern}
-              p=[("url",prefix),("output","json"),("filter","statuscode:200"),("from","1997"),("to","2010"),("fl","timestamp,original,mimetype"),("collapse","urlkey"),("limit","100")]
-              if pattern:p.append(("filter","original:.*(?i:"+pattern+").*"))
-              endpoint="https://web.archive.org/cdx/search/cdx?"+urllib.parse.urlencode(p)
+          import urllib.request, re, tempfile, pathlib, subprocess, shutil, json, concurrent.futures
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin
+          docs=[
+              ("Hitex C166CBC","20040905074818","http://www.hitex.de:80/pdf/c2-c166cbc.pdf"),
+              ("PLS debugger","20051018155616","http://www.pls-mc.com:80/deliveringsolutions/a_debugger_ude_c166cbc.htm"),
+              ("PLS architecture","20051001120929","http://www.pls-mc.com:80/howdoesitwork/a_architecture_c166cbc.htm"),
+              ("PLS architecture 2002","20020820030942","http://www.pls-mc.com:80/howdoesitwork/mainarchitecture_c166cbc.htm"),
+              ("Fast-view66 2.5","20030429103851","http://www.pls-mc.com:80/files/fast-view66_25.pdf"),
+              ("Fast-view66 2.6","20030824213318","http://www.pls-mc.com:80/files/fast-view66_26.pdf"),
+              ("Fast-view66 tech","20030429221025","http://www.pls-mc.com:80/files/fast-view66_tech.pdf"),
+              ("PLS migration","20051221110101","http://www.pls-mc.com:80/manuals/ude_migration_from_fast-view66.pdf")]
+          terms={"egold":r"e[- ]?gold","pmb7850":r"pmb\s*7850","c166cbc":r"c166\s*cbc",
+              "oak":r"\boak\b","dsp":r"\bdsp\b","mailbox":r"mail\s*box",
+              "xbus":r"\bxbus\b","sfr":r"\bsfr\b","register":r"register",
+              "register_files":r"register.{0,25}(?:file|definition)|(?:file|definition).{0,25}register",
+              "peripheral":r"peripheral","target_config":r"target.{0,25}config",
+              "download":r"download","egjt":r"eg[- ]?jt","hw_addresses":r"\b(?:e806|ef3a|ef3e|f1b2|e8a4)\b"}
+          class HTML(HTMLParser):
+              def __init__(self):
+                  super().__init__();self.words=[];self.links=[]
+              def handle_data(self,data):self.words.append(data)
+              def handle_starttag(self,tag,attrs):
+                  if tag=="a":
+                      href=dict(attrs).get("href","")
+                      if re.search(r"e[-_]?gold|pmb7850|c166cbc|sfr|register|download|fast.view66|eg.jt",href,re.I):
+                          self.links.append(href)
+          def inspect(item):
+              label,stamp,original=item
+              url="https://web.archive.org/web/"+stamp+"id_/"+original
+              row={"label":label,"url":url}
               try:
-                  with urllib.request.urlopen(urllib.request.Request(endpoint,headers={"User-Agent":"E-Gold document archive research"}),timeout=55) as response:
-                      row["status"]=response.status
-                      result=json.loads(response.read(2*1024*1024))
-                  row["count"]=max(0,len(result)-1);row["matches"]=result[1:]
+                  req=urllib.request.Request(url,headers={"User-Agent":"Historical public document research"})
+                  with urllib.request.urlopen(req,timeout=40) as response:
+                      row["status"]=response.status;row["final_url"]=response.url
+                      content=response.read(12*1024*1024+1)
+                  if len(content)>12*1024*1024:raise ValueError("document limit")
+                  row["bytes"]=len(content)
+                  if content.startswith(b"%PDF"):
+                      if not shutil.which("pdftotext"):
+                          row["error"]="pdftotext unavailable";return row
+                      with tempfile.TemporaryDirectory() as td:
+                          p=pathlib.Path(td)/"doc.pdf";p.write_bytes(content)
+                          result=subprocess.run(["pdftotext","-layout",str(p),"-"],capture_output=True,timeout=30,check=True)
+                          doc=result.stdout.decode("utf-8","replace")
+                  elif original.endswith(".pdf"):
+                      row["error"]="not a PDF";return row
+                  else:
+                      parser=HTML();parser.feed(content.decode("utf-8","replace"));doc=" ".join(parser.words)
+                      row["candidate_links"]=list(dict.fromkeys(urljoin(original,l) for l in parser.links))[:20]
+                  row["text_chars"]=len(doc)
+                  row["terms"]={k:len(re.findall(v,doc,re.I)) for k,v in terms.items()}
               except Exception as exc:
-                  row["error"]=type(exc).__name__;row["status"]=getattr(exc,"code",None)
+                  row["error"]=type(exc).__name__;row["http_error"]=getattr(exc,"code",None)
               return row
           with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-              for row in pool.map(visit,jobs):print(json.dumps(row))
+              for row in pool.map(inspect,docs):print(json.dumps(row))
           PY
