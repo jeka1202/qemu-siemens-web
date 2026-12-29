@@ -662,21 +662,33 @@ def summarize_gpr_window(record, window, sources, first_input=None, input_origin
                                         "operand_writer_tb":hex(htb),"operand_writer_distance":serial-hserial})
                         # The load's matched memory store was selected by
                         # effective address at runtime, not by guessed PC.
-                        parents=[r for r in origin_parents if r[:3]==(depth,hpc,hserial)]
-                        if hs==2 and htb==0xdbbfae and hm and hpc and 0<hserial<=serial and len(parents)==1:
-                            _,mp,ms,mk,mo,mks,mm,mr,mpub,mw,mt,mtserial=parents[0]
-                            if 0<mk<len(kinds):
-                                parent={"pc":hex(mp),"tb":hex(htb),"kind":kinds[mk],
+                        container=row
+                        curpc,curtb,curserial=pc,tb,serial
+                        lsrc,lmask,lp,lt,ls=hs,hm,hpc,htb,hserial
+                        if hs==2:
+                            for _ in range(6):
+                                if (lsrc not in (1,2) or not lmask or not lp or lt not in (0x9219b2,0xdbbfae,0x92110c) or
+                                    not 0<ls<=curserial or (ls==curserial and (lt!=curtb or lp>=curpc))):
+                                    break
+                                parents=[r for r in origin_parents if r[:3]==(depth,lp,ls)]
+                                if len(parents)!=1:break
+                                _,mp,ms,mk,mo,mks,mm,mr,mpub,mw,mt,mtserial=parents[0]
+                                if not 0<mk<len(kinds):break
+                                parent={"pc":hex(mp),"tb":hex(lt),"kind":kinds[mk],
                                         "alu_op":("ADD","ADDC","SUB","SUBC","CMP","XOR","AND","OR")[mo-1] if mo else None,
                                         "source_kind":("unknown","gpr_backing","memory_address","short_sfr")[mks],
                                         "source_observed_store_bytes":mm.bit_count()}
+                                if kinds[mk] in ("MOV_rd","MOV_ri"):parent["source_kind"]="immediate"
                                 if mks==2:
                                     parent["source_mapping"]=("unknown_or_split","core_iram","soc_local_sram","xbus_ram","readonly_rom","rom_device_direct","other_ram","io_or_unassigned")[mr]
                                     parent["public_mmio_address"]=hex(mpub) if mpub else None
                                 if mks in (1,2) and mt and mm and 0<mtserial<=ms:
                                     parent.update({"source_writer_pc":hex(mw) if mw else None,
                                                    "source_writer_tb":hex(mt),"source_writer_distance":ms-mtserial})
-                                row["memory_parent"]=parent
+                                container["memory_parent" if lsrc==2 else "register_parent"]=parent
+                                container=parent
+                                curpc,curtb,curserial=mp,lt,ms
+                                lsrc,lmask,lp,lt,ls=mks,mm,mw,mt,mtserial
                         chain.append(row)
                         if not (hs==1 and hm and htb==tb and hserial==serial and tb<=hpc<pc):break
                         expected=hpc
