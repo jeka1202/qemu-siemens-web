@@ -26,17 +26,38 @@ static const DebugReg mbox_reg[]={
 static const DebugRegs mbox_regs={
     .regs=mbox_reg,.count=ARRAY_SIZE(mbox_reg),.reg_size=2,.addr_digits=4,
 };
+/* Separate model observation: includes debugger/device access, not a
+ * physical device capture or proof of a CPU-side transaction. */
+static void mbox_obs(Pmb7850Mailbox *s, const char *event, unsigned offset) {
+    static unsigned count;
+    if (g_strcmp0(g_getenv("EGOLD_MMIO_TRACE"), "1") != 0) {
+        return;
+    }
+    if (count < 16384) {
+        ++count;
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-mbox-device ns=%" PRId64 " event=%s off=%u select=%u busy=%u done=%u pulse=%u\n",
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), event, offset,
+            (unsigned)(s->select & 1), (unsigned)(s->busy & 1),
+            (unsigned)((s->command >> 15) & 1), (unsigned)(s->pulse & 1));
+    } else if (count == 16384) {
+        ++count;
+        qemu_log_mask(LOG_GUEST_ERROR, "egold-mbox-device truncated\n");
+    }
+}
 static void mbox_update(Pmb7850Mailbox *s) {
     if(s->ready_ns && qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)>=s->ready_ns) {
         s->ready_ns=0;
         s->busy &=~1;
         s->command|=0x8000;
         DEBUG_LOG(&s->parent_obj.dbg,"startup mailbox completion %04x\n",s->command);
+        mbox_obs(s,"complete",MBOX_COMMAND);
     }
 }
 static uint32_t mbox_read(Ifx16Module *module,uint32_t offset) {
     Pmb7850Mailbox *s=PMB7850_MAILBOX(module);
     mbox_update(s);
+    mbox_obs(s,"read",offset);
     switch(offset) {
     case MBOX_COMMAND:return s->command;
     case MBOX_SELECT:return s->select;
@@ -70,13 +91,16 @@ static void mbox_write(Ifx16Module *module,uint32_t offset,uint32_t value) {
                 s->busy|=1;
                 s->ready_ns=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)+20000;
                 DEBUG_LOG(&s->parent_obj.dbg,"startup mailbox command %04x\n",s->command);
+                mbox_obs(s,"accept",MBOX_COMMAND);
             } else if(s->command && !(s->command&0x8000)) {
                 qemu_log_mask(LOG_UNIMP,"pmb7850-mailbox: unimplemented DSP command %04x\n",s->command);
+                mbox_obs(s,"unsupported",MBOX_COMMAND);
             }
         }
         s->pulse=value;
         break;
     }
+    mbox_obs(s,"write",offset);
 }
 static void mbox_reset(Object *obj,ResetType type) {
     Pmb7850Mailbox *s=PMB7850_MAILBOX(obj);
