@@ -20,11 +20,11 @@ N=(0x00cc,);RETI=(0x00fb,)
 def ic(i):return 0xff78+2*i
 def control(level,group=0,pending=False):return 0x40|(level<<2)|group|(0x80 if pending else 0)
 
-def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physical_mirror_backing=False,marker_base=0xfd00,main_address=None,handler_address=None):
+def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physical_mirror_backing=False,marker_base=0xfd00,main_address=None,handler_address=None,drain_cp_delay=False):
     if marker_base not in (0xfd00,0xf700):raise ValueError("unsupported diagnostic marker page")
     if main_address is not None and main_address not in (0xf800,0xfb00):raise ValueError("unsupported main address")
     if handler_address is not None and handler_address not in (0xf900,0xfc00,0xfc02,0xfc04,0xfc08,0xfc10,0xfc20):raise ValueError("unsupported handler address")
-    out={"marker_base":hex(marker_base),"case":kind,"second_level":second_level,"direct_code":direct_code,"physical_mirror_backing":physical_mirror_backing,"vcpu_timers":vcpu_timers,"checks":{}}
+    out={"drain_cp_delay":drain_cp_delay,"marker_base":hex(marker_base),"case":kind,"second_level":second_level,"direct_code":direct_code,"physical_mirror_backing":physical_mirror_backing,"vcpu_timers":vcpu_timers,"checks":{}}
     ports=set()
     while len(ports)<3:ports.add(port())
     qp,tp,gp=ports
@@ -60,6 +60,7 @@ def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physi
                     # Native vector addresses from IC16..18. JMPS to local RAM handler.
                     program(4*(16+i),(0x00fa,handler_base+0x40*i))
                 out["initial_ic"]=[rw(ic(i)) for i in range(3)]
+                saved_handler_words={}
                 for i in range(3):
                     code=mov_out(4,marker_base+2*i)+mov_in(5,0xff10)+mov_out(5,(marker_base+0x10)+2*i)+mov_in(5,0xfe12)+mov_out(5,(marker_base+0x20)+2*i)+RETI
                     if kind=="nesting" and i==0:
@@ -67,6 +68,7 @@ def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physi
                     if kind=="nesting" and i==1:
                         code=mov_out(6,(marker_base+2))+mov_in(5,0xff10)+mov_out(5,(marker_base+0x12))+mov_in(5,0xfe12)+mov_out(5,(marker_base+0x22))+RETI
                     program(handler_base+0x40*i,code)
+                    saved_handler_words.update({handler_base+0x40*i+2*j:w for j,w in enumerate(code)})
                 if kind=="latency":
                     for i in range(3):ww(ic(i),control(5,i,True))
                 elif kind=="nesting":
@@ -80,6 +82,7 @@ def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physi
                     main=mov_imm(4,0)+bitop(0xff10,11,True)+N*8+bitop(ic(0),7,True)
                     if kind=="cancel":main+=bitop(0xff10,11,False)+add_imm(4,1)*32+N*3
                     else:main+=add_imm(4,1)*32+bitop(0xff10,11,False)+N*3
+                if drain_cp_delay:main=N*2+main
                 start=main_address if main_address is not None else (0xfb00 if physical_mirror_backing else 0xf800 if direct_code else 0xf300)
                 out['main_address']=hex(start);end=start+2*len(main)
                 program(start,main+N)
@@ -92,6 +95,8 @@ def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physi
                 out["handler_psw"]=[rw((marker_base+0x10)+2*i) for i in range(3)]
                 out["handler_sp"]=[rw((marker_base+0x20)+2*i) for i in range(3)]
                 out["pending_after"]=[rw(ic(i)) for i in range(3)]
+                out["handler_code_changes"]=[{"address":hex(addr),"expected":word,"actual":actual}
+                    for addr,word in saved_handler_words.items() if (actual:=rw(addr))!=word]
                 check("executed all main instructions",out["pc"],end)
                 check("main R4 finished",get(4),32)
                 check("system stack restored",out["sp"],0xfd60)
