@@ -1,0 +1,62 @@
+name: E-Gold 0.59 corrected physical tests and official timing boot
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-059-physical-vcpu.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52443655113
+          github-token: ${{ github.token }}
+          name: Siemens-EGold-0.59-new-upstream-win-x64
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $expected = (Get-Content Siemens-EGold-0.59-new-upstream-win-x64.zip.sha256).Split(' ')[0]
+          if ((Get-FileHash Siemens-EGold-0.59-new-upstream-win-x64.zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Archive SHA mismatch" }
+          Expand-Archive Siemens-EGold-0.59-new-upstream-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.59-new-upstream-win-x64"
+          $qemu = "$root/qemu/qemu-system-c166.exe"
+          python egold/diagnostics/test_itc_physical.py $qemu "$root/siemens-c60.toml" --report itc059.json
+          $itc = $LASTEXITCODE
+          python egold/diagnostics/test_pec_physical.py $qemu "$root/siemens-c60.toml" --report pec059.json
+          $pec = $LASTEXITCODE
+          python egold/diagnostics/test_pec_odd.py $qemu "$root/siemens-c60.toml" --report odd059.json
+          $odd = $LASTEXITCODE
+          python egold/diagnostics/test_core_clock.py $qemu "$root/siemens-c60.toml" --vcpu-timers --report clock059.json
+          $clock = $LASTEXITCODE
+          try {
+            curl.exe -fLsS --retry 1 --max-time 60 -o c55-test.bin 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
+            if ($LASTEXITCODE -ne 0) { throw "C55 archive unavailable" }
+            $hash = "e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f"
+            if ((Get-Item c55-test.bin).Length -ne 8388608 -or (Get-FileHash c55-test.bin -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "C55 image mismatch" }
+            python egold/diagnostics/other_egold_cold.py $qemu "$root/pcf8812-synthetic.toml" c55-test.bin --model "C55 FW24 PCF candidate vCPU timing" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --c55-peripheral-trace --poll-status-live --vcpu-timers --report c55-059-vcpu.json
+            if ($LASTEXITCODE -ne 0) { throw "C55 read-only observation failed" }
+            if ((Get-FileHash c55-test.bin -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Original image changed" }
+          } finally {
+            Remove-Item c55-test.bin -Force -ErrorAction SilentlyContinue
+          }
+          Write-Host "ITC: $itc PEC: $pec odd: $odd clock: $clock"
+          if ($itc -ne 0 -or $pec -ne 0 -or $odd -ne 0 -or $clock -ne 0) { throw "Physical regression remains" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-059-status-only
+          path: |
+            itc059.json
+            pec059.json
+            odd059.json
+            clock059.json
+            c55-059-vcpu.json
