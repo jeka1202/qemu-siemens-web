@@ -415,6 +415,15 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(leaf["kind"],"CMPX_i")
         self.assertEqual(leaf["source_kind"],"unknown")
         self.assertNotIn("source_writer_pc",leaf)
+        # A full canonical local-SRAM history extends beyond the 16K ring.
+        bit=(1,0x923372,1,18,0,1,3,0,0,0x92336e,0x923334,1,1)
+        old_load=(1,0x92336e,1,28,0,2,0,2,0,0,0,0,0,1,123456)
+        old_gpr_later=(1,0x9210f2,2,4,0,1,3,0,0,0x923372,0x923334,1,1)
+        history=row([first,second,last_load,old_gpr_later,bit,old_load])["memory_parent"]["memory_parent"]["register_parent"]["memory_parent"]["register_parent"]["register_parent"]
+        self.assertEqual(history["source_sram_history"],"no_ordinary_store_observed")
+        self.assertEqual(history["sram_history_store_count"],123456)
+        self.assertNotIn("source_writer_pc",history)
+
 
 
 
