@@ -151,6 +151,24 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(p["linked"][0]["relative_to_cc7_ns"],50)
         rows[0]=rows[0].replace("pc=dc9e6c","pc=dc9e60")
         self.assertEqual(summarize_provenance(rows,[])["b102_path"]["linked"],[])
+    def test_observed_block_edge_associations(self):
+        rows=["egold-b102-decoder tb=91ef8a pc=91ef90 kind=JMPR",
+              "egold-b102-edge tb=91ef8a pc=91ef90 slot=1 target=91ef92",
+              "egold-b102-edge tb=91ef8a pc=91ef90 slot=0 target=91f506",
+              "egold-b102-decoder tb=91ef92 pc=91ef96 kind=RETS",
+              "egold-b102-edge tb=91ef92 pc=91ef96 slot=2 target=0",
+              "egold-c55-cc7 virtual_ns=150 pc=dc9e6c code=b102",
+              "egold-b102-path ns=200 snapshot=1 expected_pc=dc9e6c entries=3",
+              "egold-b102-path-entry snapshot=1 index=0 pc=91ef8a repeat=1",
+              "egold-b102-path-entry snapshot=1 index=1 pc=91ef92 repeat=1",
+              "egold-b102-path-entry snapshot=1 index=2 pc=dc9e6c repeat=1"]
+        p=summarize_provenance(rows,[])["b102_path"]
+        edges=p["linked"][0]["edge_associations"]
+        self.assertEqual(edges[0]["association"],"unique_direct_match")
+        self.assertEqual(edges[0]["candidates"][0]["slot"],1)
+        self.assertEqual(edges[0]["candidates"][0]["decoder_kinds"],["JMPR"])
+        self.assertEqual(edges[1]["association"],"indirect_candidate")
+        self.assertEqual(edges[1]["candidates"][0]["decoder_kinds"],["RETS"])
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
