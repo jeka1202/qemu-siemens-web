@@ -302,6 +302,19 @@ class TestDiff(unittest.TestCase):
         a=summarize_gpr_window(record,(10,7,64,False),[src[0],(0xdc91d4,30,7,2,1,0,0)])
         self.assertTrue(a["complete"])
         self.assertFalse(a["sources"][1]["single_observed_writer"])
+    def test_first_call_input_and_move_source(self):
+        record={"entries":[(0,0xdc9152,1),(1,0xdc915e,1),(2,0x86b0be,1),
+                 (3,0xdc9166,1),(4,0xdc91c4,1)],
+                "entry_serials":{0:10,1:11,2:12,3:20,4:30}}
+        src=[(0xdc9168,20,3,2,3,0xdc9166,3),(0xdc91d4,30,7,2,3,0xdc9166,3),
+             (0xdc9166,20,3,2,3,0x86b202,2),(0x86b0be,12,2,2,3,0xdc915e,2)]
+        a=summarize_gpr_window(record,(10,7,38,False),src,(0xdc915e,11,2,5,0))
+        self.assertTrue(a["complete"])
+        self.assertEqual(a["sources"][2]["probe_kind"],"move_source")
+        self.assertEqual(a["sources"][3]["probe_kind"],"first_call_compare")
+        self.assertTrue(a["first_call_input"]["serial_linked"])
+        self.assertEqual(a["first_call_input"]["region"],"other_memory")
+        self.assertIsNone(a["first_call_input"]["public_mmio_address"])
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
