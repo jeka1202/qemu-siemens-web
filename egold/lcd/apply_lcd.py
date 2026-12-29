@@ -80,13 +80,15 @@ static const int pmb7850_ssc_irqs[] = { 45, 46, 47 };
 #define SSI_FRAMED_DATA(value) ((value) & 0xffffu)
 """+a))
     h=root/"include/hw/lcd/lcd.h";s=h.read_text()
-    s=once(s,"    bool invalidate;","    bool invalidate;\n    bool output_blank;")
+    upstream_output="void lcd_set_output(LCDState *lcd, LCDOutput output);" in s
+    if not upstream_output:
+        s=once(s,"    bool invalidate;","    bool invalidate;\n    bool output_blank;")
     s=once(s,"    uint32_t (*on_read)(LCDState *, uint32_t);","    uint32_t (*on_read)(LCDState *, uint32_t);\n    void (*on_framed_ram_word)(LCDState *, uint32_t, unsigned);")
     a="void lcd_set_pixel_format(LCDState *lcd, LCDPixelFormat format);"
     s=once(s,a,a+"\nvoid lcd_set_output_blank(LCDState *lcd, bool blank);")
     h.write_text(s)
     c=root/"hw/lcd/lcd.c";s=c.read_text()
-    a="    return lcd->selected ? lcd_transfer_byte(lcd, data) : 0;"
+    a="    return lcd->selected ? lcd_transfer_word(lcd, data) : 0;" if upstream_output else "    return lcd->selected ? lcd_transfer_byte(lcd, data) : 0;"
     s=once(s,a,"""    if (SSI_IS_FRAMED_WORD(data)) {
         if (lcd->selected && lcd_is_writing_ram(lcd) && lcd->k->on_framed_ram_word) {
             lcd_drain_ram_queue(lcd);
@@ -95,23 +97,31 @@ static const int pmb7850_ssc_irqs[] = { 45, 46, 47 };
         return 0;
     }
 """+a)
-    a="static void lcd_update_source_surface(LCDState *lcd) {"
-    s=once(s,a,"""void lcd_set_output_blank(LCDState *lcd, bool blank) {
-    if (lcd->output_blank != blank) {
-        lcd->output_blank=blank;
-        lcd_invalidate_full(lcd);
-    }
+    if upstream_output:
+        a="static void lcd_update_source_surface(LCDState *lcd) {"
+        s=once(s,a,"""void lcd_set_output_blank(LCDState *lcd, bool blank) {
+    lcd_set_output(lcd, blank ? LCD_OUTPUT_OFF : LCD_OUTPUT_PICTURE);
 }
 
 """+a)
-    a="    if (lcd->shadow_surface) {\n        lcd_transform_rect(lcd, &dirty);"
-    s=once(s,a,"""    if (lcd->shadow_surface && lcd->output_blank) {
-        unsigned w=surface_width(lcd->shadow_surface), h=surface_height(lcd->shadow_surface);
-        memset(lcd->shadow_buffer,0,w*h*4);
-        qemu_console_update(lcd->console,0,0,w,h);
-        return true;
+    else:
+        a="static void lcd_update_source_surface(LCDState *lcd) {"
+        s=once(s,a,"""void lcd_set_output_blank(LCDState *lcd, bool blank) {
+        if (lcd->output_blank != blank) {
+            lcd->output_blank=blank;
+            lcd_invalidate_full(lcd);
+        }
     }
-"""+a)
+
+    """+a)
+        a="    if (lcd->shadow_surface) {\n        lcd_transform_rect(lcd, &dirty);"
+        s=once(s,a,"""    if (lcd->shadow_surface && lcd->output_blank) {
+            unsigned w=surface_width(lcd->shadow_surface), h=surface_height(lcd->shadow_surface);
+            memset(lcd->shadow_buffer,0,w*h*4);
+            qemu_console_update(lcd->console,0,0,w,h);
+            return true;
+        }
+    """+a)
     c.write_text(s)
     # Keep original test board unchanged, add separate Epson board profile.
     b=board.read_text()
