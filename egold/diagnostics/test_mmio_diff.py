@@ -1,5 +1,5 @@
 import unittest
-from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram, vector_edge_associations
+from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram, vector_edge_associations, summarize_ic41_context
 
 def line(ns,pc,addr,width,rw,value):
     return f"egold-mmio ns={ns} pc={pc:x} addr={addr:x} width={width} rw={rw} value={value:x}"
@@ -253,6 +253,28 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(rows[0]["same_tb_flag_writers"]["Z"]["categories"][0]["alu_name"],"CMP")
         w["edges"][0]=(0,11,0x91ef82,0x91ef88,1,0x977b2e,0x91ef86,0x91ef86)
         self.assertEqual(vector_edge_associations(w,decoders,conditions,writers)[1][0]["association"],"missing")
+    def test_ic41_context_unique_link_and_equality(self):
+        records=[(1000,1500,1,1,1,1,2,2),(500000,500030,0,0,1,0,2,1),
+                 (900000,900030,1,1,1,1,1,1)]
+        a=summarize_ic41_context(records,[1000,500000,900000],500100,False)
+        self.assertEqual(a["completed_before_marker"],2)
+        self.assertTrue(a["recent_ack_links"][-1]["unique_link"])
+        self.assertFalse(a["recent_ack_links"][-1]["pc_equal"])
+        self.assertEqual(a["recent_ack_links"][-1]["return_class"],"0x91f55a")
+        self.assertEqual(sum(g["count"] for g in a["equality_groups"]),2)
+        a=summarize_ic41_context(records,[1000,500000,500010],500100,True)
+        self.assertTrue(a["truncated"])
+        self.assertFalse(a["recent_ack_links"][-1]["unique_link"])
+        self.assertNotIn("pc_equal",a["recent_ack_links"][-1])
+    def test_ic41_context_parser(self):
+        rows=["egold-itc41 ns=500000 event=ack enabled=1 pending=1 level=1 group=0 pec=0 result=-1",
+              "egold-ic41-context entry_ns=500000 return_ns=500030 pc_equal=1 sp_equal=1 cp_equal=1 psw_equal=1 entry_class=1 return_class=1",
+              "egold-c55-cc7 virtual_ns=500100 pc=dc9e6c code=b102",
+              "egold-b102-path ns=500100 snapshot=1 expected_pc=dc9e6c entries=1",
+              "egold-b102-path-entry snapshot=1 index=0 pc=dc9e6c repeat=1"]
+        ctx=summarize_provenance(rows,[])["b102_path"]["linked"][0]["ic41_context"]
+        self.assertEqual(ctx["completed_before_marker"],1)
+        self.assertTrue(ctx["recent_ack_links"][0]["saved_psw_equal"])
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
