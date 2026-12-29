@@ -178,7 +178,7 @@ def apply(root):
     p.write_text(s)
     p=root/"target/c166/op_helper.c";s=p.read_text()
     a='#include "qemu/osdep.h"'
-    s=once(s,a,a+'\n#include "qemu/log.h"\n#include "qemu/timer.h"')
+    s=once(s,a,a+'\n#include "qemu/log.h"\n#include "qemu/timer.h"\n#include "system/address-spaces.h"')
     a="#define MUL_STEPS 5"
     s=once(s,a,"""
 void HELPER(egold_xram_access)(CPUC166State *env, uint32_t address,
@@ -230,7 +230,7 @@ static void observe_xram_access(TCGv_i32 addr, bool is_byte, bool is_write) {
     # Static ring is appropriate for this single-vCPU diagnostic only.
     p=root/"target/c166/helper.h";s=p.read_text()
     a="DEF_HELPER_4(egold_xram_access, void, env, i32, i32, i32)"
-    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)\nDEF_HELPER_5(egold_runtime_edge, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_runtime_flags, void, env, i32, i32)\nDEF_HELPER_5(egold_compare_source, void, env, i32, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_write, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_compare, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_first_input, void, env, i32, i32, i32)")
+    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)\nDEF_HELPER_5(egold_runtime_edge, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_runtime_flags, void, env, i32, i32)\nDEF_HELPER_5(egold_compare_source, void, env, i32, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_write, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_compare, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_first_input, void, env, i32, i32, i32)\nDEF_HELPER_2(egold_mem_store, void, i32, i32)")
     p.write_text(s)
     p=root/"target/c166/op_helper.c";s=p.read_text()
     a="#define MUL_STEPS 5"
@@ -285,6 +285,34 @@ static struct {
     uint32_t pc, writer_pc;
 } egold_cmp_probe[4];
 static struct { bool valid; uint64_t serial; uint32_t pc, width, region, public_addr; } egold_first_input_probe;
+/* Bounded ordinary translated data-store history, no payloads. Compare
+ * the effective 24-bit address privately only when the selected input
+ * load executes. Equal addresses are not proof of alias identity. */
+#define EGOLD_MEM_RING_CAP 16384
+static struct {
+    uint32_t address, width, tb;
+    uint64_t serial;
+} egold_mem_stores[EGOLD_MEM_RING_CAP];
+static unsigned egold_mem_next, egold_mem_used;
+static uint32_t egold_current_tb;
+static struct {
+    bool valid;
+    unsigned mapping, retained, found_mask, same_writer;
+    uint32_t writer_tb;
+    uint64_t writer_serial;
+} egold_input_origin;
+
+void HELPER(egold_mem_store)(uint32_t addr, uint32_t width)
+{
+    if (width != 1 && width != 2) return;
+    egold_mem_stores[egold_mem_next].address = addr & C166_ADDR_MASK;
+    egold_mem_stores[egold_mem_next].width = width;
+    egold_mem_stores[egold_mem_next].tb = egold_current_tb;
+    egold_mem_stores[egold_mem_next].serial = egold_tb_serial;
+    egold_mem_next = (egold_mem_next + 1) % EGOLD_MEM_RING_CAP;
+    if (egold_mem_used < EGOLD_MEM_RING_CAP) ++egold_mem_used;
+}
+
 static unsigned egold_gpr_phase, egold_gpr_writes;
 static uint64_t egold_gpr_start_serial;
 static bool egold_gpr_truncated;
@@ -295,6 +323,7 @@ static void egold_gpr_window(uint32_t pc)
         memset(egold_gpr_bytes, 0, sizeof(egold_gpr_bytes));
         memset(egold_cmp_probe, 0, sizeof(egold_cmp_probe));
         memset(&egold_first_input_probe, 0, sizeof(egold_first_input_probe));
+        memset(&egold_input_origin, 0, sizeof(egold_input_origin));
         egold_gpr_phase = 1;
         egold_gpr_writes = 0;
         egold_gpr_truncated = false;
@@ -418,6 +447,44 @@ void HELPER(egold_first_input)(CPUC166State *env, uint32_t address,
     egold_first_input_probe.width = width;
     egold_first_input_probe.region = region;
     egold_first_input_probe.public_addr = public_addr;
+    egold_input_origin.valid = true;
+    egold_input_origin.retained = egold_mem_used;
+    {
+        hwaddr xlat, len = width;
+        C166CPU *cpu = env_archcpu(env);
+        RCU_READ_LOCK_GUARD();
+        MemoryRegion *mr = address_space_translate(&address_space_memory,
+            physical, &xlat, &len, false, MEMTXATTRS_UNSPECIFIED);
+        if (!mr || len < width) egold_input_origin.mapping = 0;
+        else if (mr == &cpu->iram_backing) egold_input_origin.mapping = 1;
+        else if (mr == cpu->local_memory) egold_input_origin.mapping = 2;
+        else if (mr == cpu->xbus_ram) egold_input_origin.mapping = 3;
+        else if (memory_region_is_rom(mr)) egold_input_origin.mapping = 4;
+        else if (memory_region_is_romd(mr)) egold_input_origin.mapping = 5;
+        else if (memory_region_is_ram(mr)) egold_input_origin.mapping = 6;
+        else egold_input_origin.mapping = 7;
+    }
+    unsigned first = EGOLD_MEM_RING_CAP;
+    bool same = true;
+    for (unsigned b = 0; b < width; ++b) {
+        uint32_t target = (physical + b) & C166_ADDR_MASK;
+        for (unsigned n = 0; n < egold_mem_used; ++n) {
+            unsigned i = (egold_mem_next + EGOLD_MEM_RING_CAP - 1 - n) % EGOLD_MEM_RING_CAP;
+            uint32_t offset = (target - egold_mem_stores[i].address) & C166_ADDR_MASK;
+            if (offset >= egold_mem_stores[i].width) continue;
+            egold_input_origin.found_mask |= 1u << b;
+            if (first == EGOLD_MEM_RING_CAP) first = i;
+            else if (i != first) same = false;
+            break;
+        }
+    }
+    if (same && first != EGOLD_MEM_RING_CAP &&
+        egold_input_origin.found_mask == (1u << width) - 1) {
+        egold_input_origin.same_writer = 1;
+        egold_input_origin.writer_tb = egold_mem_stores[first].tb;
+        egold_input_origin.writer_serial = egold_mem_stores[first].serial;
+    }
+
 }
 
 static void egold_vector_record(uint32_t pc)
@@ -453,6 +520,7 @@ static void egold_vector_record(uint32_t pc)
 void HELPER(egold_path_record)(uint32_t pc)
 {
     ++egold_tb_serial;
+    egold_current_tb = pc;
     egold_gpr_window(pc);
     egold_vector_record(pc);
     egold_last_z_pc = egold_last_c_pc = 0;
@@ -577,6 +645,14 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
             egold_first_input_probe.width, egold_first_input_probe.region,
             egold_first_input_probe.public_addr);
     }
+    if (egold_input_origin.valid) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-input-origin snapshot=%u mapping=%u retained=%u mask=%u same=%u"
+            " writer_tb=%x writer_serial=%" PRIu64 "\\n",
+            snapshots, egold_input_origin.mapping, egold_input_origin.retained,
+            egold_input_origin.found_mask, egold_input_origin.same_writer,
+            egold_input_origin.writer_tb, egold_input_origin.writer_serial);
+    }
     egold_gpr_phase = 0;
     unsigned used = MIN(egold_path_used, 64u);
     unsigned edge_used = MIN(egold_edges_used, 64u);
@@ -641,6 +717,9 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
     # word store returns, using the same environment ABI as the XRAM helper.
     a="    observe_xram_access(addr, is_byte, true);"
     s=once(s,a,a+"""
+    if (g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
+        gen_helper_egold_mem_store(addr, tcg_constant_i32(is_byte ? 1 : 2));
+    }
     if (!is_byte && g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
         TCGLabel *skip_snapshot = gen_new_label();
         TCGv_i32 physical = tcg_temp_new_i32();
