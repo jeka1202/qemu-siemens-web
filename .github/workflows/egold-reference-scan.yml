@@ -17,7 +17,7 @@ jobs:
           python3 - <<'PY'
           import urllib.request, zipfile, io, re, json, collections
           LIMIT=48*1024*1024
-          for filename in ("sim166.zip","mon166.zip"):
+          for filename in ("mon166.zip",):
               url="https://repo.lauterbach.com/cgi-bin/download.pl?file="+filename
               row={"file":filename,"source":url}
               try:
@@ -38,6 +38,29 @@ jobs:
                               suffixes=dict(collections.Counter(n.rsplit(".",1)[-1].lower() for n in names if "." in n).most_common(25)),
                               candidate_paths=candidates[:100],candidate_count=len(candidates),
                               peripheral_paths=[n for n in names if n.lower().endswith(".per")][:100])
+                          targets=("E806","EF3A","EF3E","F1B2","FFD8","F1D4")
+                          hits=[]
+                          for info in z.infolist():
+                              if not info.filename.lower().endswith(".per") or info.file_size>2*1024*1024:
+                                  continue
+                              raw=z.read(info)
+                              # Count exact textual address matches only, not partial hex words.
+                              content=raw.decode("latin1")
+                              for address in targets:
+                                  pattern=re.compile(r"(?<![0-9A-Fa-f])(?:0x|\$)?"+address+r"(?![0-9A-Fa-f])",re.I)
+                                  records=[line for line in content.splitlines() if pattern.search(line)]
+                                  if records:
+                                      # Report short identifier candidates only; no source lines.
+                                      identifiers=collections.Counter()
+                                      for line in records:
+                                          for word in re.findall(r"\b[A-Za-z][A-Za-z0-9_]{2,31}\b",line):
+                                              if word.upper()!=address and not re.fullmatch(r"[0-9A-Fa-f]+",word):
+                                                  identifiers[word]+=1
+                                      hits.append({"path":info.filename,"address":address,"matches":len(records),
+                                          "identifier_candidates":[w for w,n in identifiers.most_common(8)]})
+                          row["address_text_matches"]=hits[:250]
+                          row["address_match_count"]=len(hits)
+
               except Exception as exc:
                   row["result"]=type(exc).__name__
               print(json.dumps(row))
