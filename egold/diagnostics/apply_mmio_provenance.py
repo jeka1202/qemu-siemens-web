@@ -285,7 +285,7 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
     # instruction marker in actual decoded execution, not insn_start
     # (the latter would break TCG marker bookkeeping). Source probes for
     # moves use the same architectural bank or address as the real operand.
-    selected_guard='(ctx->base.pc_first == 0x9219b2 || ctx->base.pc_first == 0xdbbfae || (ctx->base.pc_first >= 0x921000 && ctx->base.pc_first < 0x921200)) && g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0'
+    selected_guard='(ctx->base.pc_first == 0x9219b2 || ctx->base.pc_first == 0xdbbfae || (ctx->base.pc_first >= 0x921000 && ctx->base.pc_first < 0x921200) || (ctx->base.pc_first >= 0x923000 && ctx->base.pc_first < 0x923800)) && g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0'
     for name,bank in [("MOV_indr","write_bank"),("MOV_dispr","write_bank"),("MOV_predec","write_bank")]:
         a=f"static bool trans_{name}(DisasContext *ctx, arg_{name} *a) {{"
         s=once(s,a,a+f'''
@@ -319,7 +319,7 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
     TCGv_i32 value = {loader}(ctx, source_addr, a->byte);
     if ({selected_guard}) {{
         gen_helper_egold_mem_source_address(tcg_env, source_addr, tcg_constant_i32(a->byte ? 1 : 2),
-            tcg_constant_i32(ctx->pc));
+            tcg_constant_i32(ctx->pc), value);
     }}''')
     # Capture one further hop for the verified source writer at 9219f4.
     # Source probes use the actual read/write bank; ALU inputs are partial
@@ -356,7 +356,7 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
     s=once(s,a,f'''    TCGv_i32 source_addr = extend_address(ctx, a->mem);
     TCGv_i32 value = extend_byte(load_direct_operand(ctx, source_addr, true), a->sign);
     if ({writer_guard}) gen_helper_egold_mem_source_address(tcg_env, source_addr,
-        tcg_constant_i32(1), tcg_constant_i32(ctx->pc));''')
+        tcg_constant_i32(1), tcg_constant_i32(ctx->pc), value);''')
     for name in ("ALU_rm","ALU_ri"):
         a=f"static bool trans_{name}(DisasContext *ctx, arg_{name} *a) {{"
         s=once(s,a,a+f'''
@@ -375,23 +375,23 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
     s=once(s,a,f'''    TCGv_i32 source_addr = extend_address(ctx, a->mem);
     TCGv_i32 value = load_direct_operand(ctx, source_addr, a->byte);
     if ({writer_guard}) gen_helper_egold_mem_source_address(tcg_env, source_addr,
-        tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc));
+        tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc), value);
     return move_to_reg(ctx, a->r, value, a->byte);''')
     a="    return move_to_gpr(ctx, a->n, load_operand(ctx, extend_pointer(ctx, load_gpr(ctx, a->m)), a->byte), a->byte);"
     s=once(s,a,f'''    TCGv_i32 source_addr = extend_pointer(ctx, load_gpr(ctx, a->m));
     TCGv_i32 value = load_operand(ctx, source_addr, a->byte);
     if ({writer_guard}) gen_helper_egold_mem_source_address(tcg_env, source_addr,
-        tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc));
+        tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc), value);
     return move_to_gpr(ctx, a->n, value, a->byte);''')
     a="    TCGv_i32 value = load_operand(ctx, extend_pointer(ctx, pointer), a->byte);"
     s=once(s,a,f'''    TCGv_i32 source_addr = extend_pointer(ctx, pointer);
     TCGv_i32 value = load_operand(ctx, source_addr, a->byte);
     if ({writer_guard}) gen_helper_egold_mem_source_address(tcg_env, source_addr,
-        tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc));''')
+        tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc), value);''')
     a="    TCGv_i32 value = load_direct_operand(ctx, addr, a->byte);"
     s=once(s,a,a+f'''
     if ({writer_guard}) gen_helper_egold_mem_source_address(tcg_env, addr,
-        tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc));''')
+        tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc), value);''')
     mem_kinds={name:i+1 for i,name in enumerate(("MOV_mr","MOV_indr","MOV_dispr","MOV_predec",
         "MOV_ii","MOV_posti","MOV_ipost","MOV_imem","MOV_memi","MOVBX_mr","ALU_mr","PUSH",
         "CALLS","CALLA","CALLR","CALLI","PCALL","BSET","BCLR","BFLDL","BFLDH","MOV_rr","MOV_rd","MOV_ri",
@@ -459,10 +459,10 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
     if (ctx->pc == 0xdc915e && g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
         gen_helper_egold_first_input(tcg_env, addr, tcg_constant_i32(a->byte ? 1 : 2),
             tcg_constant_i32(ctx->pc));
-    } else if ((ctx->base.pc_first == 0x9219b2 || ctx->base.pc_first == 0xdbbfae || (ctx->base.pc_first >= 0x921000 && ctx->base.pc_first < 0x921200)) &&
+    } else if ((ctx->base.pc_first == 0x9219b2 || ctx->base.pc_first == 0xdbbfae || (ctx->base.pc_first >= 0x921000 && ctx->base.pc_first < 0x921200) || (ctx->base.pc_first >= 0x923000 && ctx->base.pc_first < 0x923800)) &&
                g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
         gen_helper_egold_mem_source_address(tcg_env, addr, tcg_constant_i32(a->byte ? 1 : 2),
-            tcg_constant_i32(ctx->pc));
+            tcg_constant_i32(ctx->pc), value);
     }''')
     # Runtime source class for eight already confirmed CMPs, not operand
     # addresses, values or register indices. No second data access.
