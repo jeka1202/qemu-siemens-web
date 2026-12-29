@@ -55,6 +55,14 @@ def run(binary,board,ren):
                 transfer(0x34);check("read between frames prevents overrun",rw(CON)&RE,0)
                 check("read-between-frame interrupt clear",rw(ERRIC)&0x80,0)
                 check("fourth loopback data",rw(RB)&255,0x34)
+                # UM 12-4: SSCCON writes target the register bank selected
+                # by the old enable state, even on the disabling write.
+                # The operational low nibble is not the programmed width.
+                ww(CON,0x4000)
+                check("disable retains programmed width and loopback",rw(CON)&0x0fff,0x0097|(RE if ren else 0))
+                # A second write in programming mode is allowed to change it.
+                ww(CON,0x408f)
+                check("programming write updates configuration",rw(CON)&0x0fff,0x008f)
                 q.call("quit")
         except Exception as e:out["harness_error"]=repr(e)
         finally:
