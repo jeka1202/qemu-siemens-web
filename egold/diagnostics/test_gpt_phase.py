@@ -89,6 +89,8 @@ def verify(binary,board,kind):
                     check("individual runs shorter than one tick",41*128,41*128<out["timing"]["nominal_t4_tick_ns"])
                     check("combined run time spans multiple ticks",4100*128,4100*128>2*out["timing"]["nominal_t4_tick_ns"])
                     check("physical prescaler phase survives stops",count,count>0)
+                    expected=4100*128*26_000_000/(1_000_000_000*8*128)
+                    check("sliced counts only active duration",count,abs(count-expected)<=2)
                 try:q.call("quit")
                 except (ConnectionResetError,EOFError):
                     if p.wait(timeout=5)!=0:raise
