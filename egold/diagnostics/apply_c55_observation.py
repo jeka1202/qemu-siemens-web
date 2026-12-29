@@ -230,7 +230,7 @@ static void observe_xram_access(TCGv_i32 addr, bool is_byte, bool is_write) {
     # Static ring is appropriate for this single-vCPU diagnostic only.
     p=root/"target/c166/helper.h";s=p.read_text()
     a="DEF_HELPER_4(egold_xram_access, void, env, i32, i32, i32)"
-    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)\nDEF_HELPER_5(egold_runtime_edge, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_runtime_flags, void, env, i32, i32)\nDEF_HELPER_5(egold_compare_source, void, env, i32, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_write, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_compare, void, ptr, i32, i32, i32)")
+    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)\nDEF_HELPER_5(egold_runtime_edge, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_runtime_flags, void, env, i32, i32)\nDEF_HELPER_5(egold_compare_source, void, env, i32, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_write, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_compare, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_first_input, void, env, i32, i32, i32)")
     p.write_text(s)
     p=root/"target/c166/op_helper.c";s=p.read_text()
     a="#define MUL_STEPS 5"
@@ -282,8 +282,9 @@ static struct {
     bool valid;
     uint64_t serial;
     unsigned phase, width, mask, writer_phase;
-    uint32_t writer_pc;
-} egold_cmp_probe[2];
+    uint32_t pc, writer_pc;
+} egold_cmp_probe[4];
+static struct { bool valid; uint64_t serial; uint32_t pc, width, region, public_addr; } egold_first_input_probe;
 static unsigned egold_gpr_phase, egold_gpr_writes;
 static uint64_t egold_gpr_start_serial;
 static bool egold_gpr_truncated;
@@ -293,6 +294,7 @@ static void egold_gpr_window(uint32_t pc)
     if (pc == 0xdc9152) {
         memset(egold_gpr_bytes, 0, sizeof(egold_gpr_bytes));
         memset(egold_cmp_probe, 0, sizeof(egold_cmp_probe));
+        memset(&egold_first_input_probe, 0, sizeof(egold_first_input_probe));
         egold_gpr_phase = 1;
         egold_gpr_writes = 0;
         egold_gpr_truncated = false;
@@ -350,8 +352,9 @@ void HELPER(egold_gpr_compare)(void *bank, uint32_t off, uint32_t width, uint32_
 {
     if (!egold_gpr_phase || !bank || (width != 1 && width != 2) ||
         off + width > 32) return;
-    unsigned k = pc == 0xdc9168 ? 0 : 1;
+    unsigned k = pc == 0xdc9168 ? 0 : pc == 0xdc91d4 ? 1 : pc == 0xdc9166 ? 2 : 3;
     egold_cmp_probe[k].valid = true;
+    egold_cmp_probe[k].pc = pc;
     egold_cmp_probe[k].serial = egold_tb_serial;
     egold_cmp_probe[k].phase = egold_gpr_phase;
     egold_cmp_probe[k].width = width;
@@ -380,6 +383,41 @@ void HELPER(egold_gpr_compare)(void *bank, uint32_t off, uint32_t width, uint32_
         egold_cmp_probe[k].writer_pc = first_pc;
         egold_cmp_probe[k].writer_phase = first_phase;
     }
+}
+
+/* Classify only the actual first-call input load, after return from its
+ * original memory access. Never record arbitrary address or contents. */
+void HELPER(egold_first_input)(CPUC166State *env, uint32_t address,
+                              uint32_t width, uint32_t pc)
+{
+    if (egold_gpr_phase != 2 || pc != 0xdc915e) return;
+    uint32_t physical = address & C166_ADDR_MASK;
+    unsigned region = 5;
+    uint32_t public_addr = 0;
+    if ((physical >= C166_IRAM_BASE && physical < C166_IRAM_END) ||
+        (env->model->mirrors_iram && physical >= C166_IRAM_MIRROR_BASE &&
+         physical < C166_IRAM_MIRROR_BASE + C166_IRAM_MIRROR_SIZE)) {
+        region = 1;
+    } else if (physical >= 0xe800 && physical < 0xec00 &&
+               c166_cpu_is_xbus_ram(env_archcpu(env), physical)) {
+        region = 2;
+    } else if (physical == 0xe806 || physical == 0xef3a ||
+               physical == 0xef3e || physical == 0xf1b2 ||
+               physical == 0xffd8 || physical == 0xf1d4 ||
+               physical == 0xff9a || physical == 0xf052 ||
+               physical == 0xfe6c || physical == 0xf16c) {
+        region = 3;
+        public_addr = physical;
+    } else if ((physical >= 0xf000 && physical < 0xf200) ||
+               (physical >= 0xfe00 && physical <= 0xffff)) {
+        region = 4;
+    }
+    egold_first_input_probe.valid = true;
+    egold_first_input_probe.serial = egold_tb_serial;
+    egold_first_input_probe.pc = pc;
+    egold_first_input_probe.width = width;
+    egold_first_input_probe.region = region;
+    egold_first_input_probe.public_addr = public_addr;
 }
 
 static void egold_vector_record(uint32_t pc)
@@ -525,15 +563,23 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
             qemu_log_mask(LOG_GUEST_ERROR,
                 "egold-gpr-source snapshot=%u pc=%x serial=%" PRIu64
                 " phase=%u width=%u mask=%u writer_pc=%x writer_phase=%u\\n",
-                snapshots, k == 0 ? 0xdc9168 : 0xdc91d4, egold_cmp_probe[k].serial,
+                snapshots, egold_cmp_probe[k].pc, egold_cmp_probe[k].serial,
                 egold_cmp_probe[k].phase, egold_cmp_probe[k].width,
                 egold_cmp_probe[k].mask, egold_cmp_probe[k].writer_pc,
                 egold_cmp_probe[k].writer_phase);
         }
     }
+    if (egold_first_input_probe.valid) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-first-input snapshot=%u pc=%x serial=%" PRIu64
+            " width=%u region=%u public_addr=%x\\n",
+            snapshots, egold_first_input_probe.pc, egold_first_input_probe.serial,
+            egold_first_input_probe.width, egold_first_input_probe.region,
+            egold_first_input_probe.public_addr);
+    }
     egold_gpr_phase = 0;
     unsigned used = MIN(egold_path_used, 64u);
-    unsigned edge_used = MIN(egold_edges_used, 32u);
+    unsigned edge_used = MIN(egold_edges_used, 64u);
     qemu_log_mask(LOG_GUEST_ERROR,
         "egold-b102-path ns=%" PRId64 " snapshot=%u expected_pc=%x entries=%u edges=%u\\n",
         qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), snapshots, pc, used, edge_used);
