@@ -1,0 +1,43 @@
+name: E-Gold cycle clock guest-delimited measurement
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-vcpu-timing-repeat.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52440880509
+          github-token: ${{ github.token }}
+          name: Siemens-EGold-0.56-new-upstream-win-x64
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $expected = (Get-Content Siemens-EGold-0.56-new-upstream-win-x64.zip.sha256).Split(' ')[0]
+          if ((Get-FileHash Siemens-EGold-0.56-new-upstream-win-x64.zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Archive SHA mismatch" }
+          Expand-Archive Siemens-EGold-0.56-new-upstream-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.56-new-upstream-win-x64"
+          python egold/diagnostics/test_core_clock.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report icount-guest-clock.json
+          $baseline = $LASTEXITCODE
+          python egold/diagnostics/test_core_clock.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --vcpu-timers --report vcpu-guest-clock.json
+          $physical = $LASTEXITCODE
+          Write-Host "Fixed icount reference code: $baseline; upstream vCPU timer on-chip reference code: $physical"
+          if ($physical -ne 0) { throw "Upstream cycle-clock physical on-chip reference mismatch" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-Windows-guest-clock-comparison
+          path: |
+            icount-guest-clock.json
+            vcpu-guest-clock.json
