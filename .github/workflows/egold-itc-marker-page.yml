@@ -1,4 +1,4 @@
-name: E-Gold ITC exact artifact CP pipeline fixture A/B
+name: E-Gold ITC exact artifact corrected fixture regression
 on:
   push:
     branches: [egold-experimental]
@@ -14,14 +14,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        handler: [fc00, fc08, fc10, f900]
-        drain: [false, true]
+        layout: [mirror, backing, direct]
+        marker: [fd00, f700]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.78-new-upstream-win-x64
-          run-id: 52533254219
+          name: Siemens-EGold-0.80-new-upstream-win-x64
+          run-id: 52540433190
           github-token: ${{ github.token }}
       - uses: actions/setup-python@v5
         with:
@@ -29,18 +29,19 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $expected = (Get-Content Siemens-EGold-0.78-new-upstream-win-x64.zip.sha256).Split(' ')[0]
-          $actual = (Get-FileHash Siemens-EGold-0.78-new-upstream-win-x64.zip -Algorithm SHA256).Hash.ToLower()
+          $expected = (Get-Content Siemens-EGold-0.80-new-upstream-win-x64.zip.sha256).Split(' ')[0]
+          $actual = (Get-FileHash Siemens-EGold-0.80-new-upstream-win-x64.zip -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $expected) { throw "Archive SHA mismatch" }
-          Expand-Archive Siemens-EGold-0.78-new-upstream-win-x64.zip dist
-          $root = "dist/Siemens-EGold-0.78-new-upstream-win-x64"
+          Expand-Archive Siemens-EGold-0.80-new-upstream-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.80-new-upstream-win-x64"
           $extra = @()
-          if ("${{ matrix.drain }}" -eq "true") { $extra += "--drain-cp-delay" }
-          python egold/diagnostics/test_itc_layout_matrix.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --main "fb00" --handler "${{ matrix.handler }}" --report itc-marker.json @extra
-          if ($LASTEXITCODE -ne 0) { throw "Incomplete synthetic fixture" }
+          if ("${{ matrix.layout }}" -eq "backing") { $extra += "--physical-mirror-backing" }
+          if ("${{ matrix.layout }}" -eq "direct") { $extra += "--direct-code" }
+          python egold/diagnostics/test_itc_physical.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --marker-base "0x${{ matrix.marker }}" --report itc-marker.json @extra
+          if ($LASTEXITCODE -ne 0) { throw "Corrected synthetic ITC regression failed" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ITC-cp-${{ matrix.handler }}-${{ matrix.drain }}
+          name: ITC-corrected-${{ matrix.layout }}-${{ matrix.marker }}
           path: itc-marker.json
           if-no-files-found: ignore
