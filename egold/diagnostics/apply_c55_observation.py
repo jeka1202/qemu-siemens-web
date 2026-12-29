@@ -41,6 +41,14 @@ def apply(root):
             qemu_log_mask(LOG_GUEST_ERROR, "egold-ssc-transmit-event virtual_ns=%" PRId64 "\\n",
                           qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
         }
+        if (physical == 0xf16c) {
+            /* Public compare request/enable and interrupt priority fields. */
+            qemu_log_mask(LOG_GUEST_ERROR,
+                "egold-cc22-ic54 virtual_ns=%" PRId64 " rw=%c enabled=%u pending=%u level=%u\\n",
+                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), is_write ? 'W' : 'R',
+                (unsigned)((value>>6)&1), (unsigned)((value>>7)&1),
+                (unsigned)((value>>2)&15));
+        }
         if (physical == 0xf13e) {
             /* Public PMB7850 PCL_FLASHIN control fields only. No payload. */
             uint32_t flags = value & 0xff;
