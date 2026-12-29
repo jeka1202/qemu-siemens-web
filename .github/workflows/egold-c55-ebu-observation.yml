@@ -1,4 +1,4 @@
-name: E-Gold C55 CS2 and PCF panel observation
+name: E-Gold C55 narrow CC7 status trace
 on:
   push:
     branches: [egold-experimental]
@@ -15,8 +15,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.46-pcf8812-surface-win-x64
-          run-id: 52429073778
+          name: Siemens-EGold-0.47-gpt-c55-cs2-win-x64
+          run-id: 52430844477
           github-token: ${{ github.token }}
       - uses: actions/setup-python@v5
         with:
@@ -24,7 +24,7 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $pkg = "Siemens-EGold-0.46-pcf8812-surface-win-x64"
+          $pkg = "Siemens-EGold-0.47-gpt-c55-cs2-win-x64"
           $expected = (Get-Content "$pkg.zip.sha256").Split(' ')[0]
           if ((Get-FileHash "$pkg.zip" -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "SHA mismatch" }
           Expand-Archive "$pkg.zip" dist
@@ -34,7 +34,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "C55 archive unavailable" }
             $hash = "e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f"
             if ((Get-Item c55-test.bin).Length -ne 8388608 -or (Get-FileHash c55-test.bin -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "C55 archive mismatch" }
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-synthetic.toml" c55-test.bin --model "C55 FW24 PCF candidate" --chip intel-j3 --psram-mib 0.5 --no-io-trace --c55-sram-cs2 --report c55-cs2-pcf-status.json
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-synthetic.toml" c55-test.bin --model "C55 FW24 PCF candidate" --chip intel-j3 --psram-mib 0.5 --no-io-trace --c55-sram-cs2 --narrow-cc7-trace --poll-status-live --report c55-cc7-sites.json
             if ($LASTEXITCODE -ne 0) { throw "C55 observation script failed" }
             if ((Get-FileHash c55-test.bin -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Original image changed" }
           } finally {
@@ -43,6 +43,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EGold-C55-CS2-PCF-hardware-status-only
-          path: c55-cs2-pcf-status.json
+          name: EGold-C55-CC7-hardware-status-only
+          path: c55-cc7-sites.json
           retention-days: 14
