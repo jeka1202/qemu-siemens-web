@@ -1,4 +1,4 @@
-name: E-Gold ITC exact artifact marker-page A/B
+name: E-Gold ITC exact artifact independent handler placement
 on:
   push:
     branches: [egold-experimental]
@@ -14,8 +14,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        layout: [mirror, backing, direct]
-        marker: [fd00, f700]
+        include:
+          - {main: f800, handler: f900}
+          - {main: fb00, handler: fc00}
+          - {main: f800, handler: fc00}
+          - {main: fb00, handler: f900}
+          - {main: fb00, handler: fc02}
+          - {main: fb00, handler: fc04}
+          - {main: fb00, handler: fc08}
+          - {main: fb00, handler: fc10}
+          - {main: fb00, handler: fc20}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -34,19 +42,11 @@ jobs:
           if ($actual -ne $expected) { throw "Archive SHA mismatch" }
           Expand-Archive Siemens-EGold-0.78-new-upstream-win-x64.zip dist
           $root = "dist/Siemens-EGold-0.78-new-upstream-win-x64"
-          $extra = @()
-          if ("${{ matrix.layout }}" -eq "backing") { $extra += "--physical-mirror-backing" }
-          if ("${{ matrix.layout }}" -eq "direct") { $extra += "--direct-code" }
-          python egold/diagnostics/test_itc_physical.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --marker-base "0x${{ matrix.marker }}" --report itc-marker.json @extra
-          $rc = $LASTEXITCODE
-          if (-not (Test-Path itc-marker.json)) { throw "No synthetic report; exit $rc" }
-          $items = Get-Content -Raw itc-marker.json | ConvertFrom-Json
-          if ($items.Count -ne 7 -or ($items | Where-Object { $_.harness_error }).Count -gt 0) { throw "Incomplete synthetic fixture" }
-          $summary = $items | Select-Object case,second_level,marker_base,pass,entry_counts,handler_psw,handler_sp
-          $summary | ConvertTo-Json -Depth 5
+          python egold/diagnostics/test_itc_layout_matrix.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --main "${{ matrix.main }}" --handler "${{ matrix.handler }}" --report itc-marker.json
+          if ($LASTEXITCODE -ne 0) { throw "Incomplete synthetic fixture" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ITC-marker-${{ matrix.layout }}-${{ matrix.marker }}
+          name: ITC-layout-${{ matrix.main }}-${{ matrix.handler }}
           path: itc-marker.json
           if-no-files-found: ignore
