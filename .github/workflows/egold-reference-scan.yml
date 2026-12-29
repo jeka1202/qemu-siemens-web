@@ -40,14 +40,18 @@ jobs:
                               peripheral_paths=[n for n in names if n.lower().endswith(".per")][:100])
                           targets=("E806","EF3A","EF3E","F1B2","FFD8","F1D4")
                           hits=[]
+                          format_stats=[]
                           for info in z.infolist():
                               if not info.filename.lower().endswith(".per") or info.file_size>2*1024*1024:
                                   continue
                               raw=z.read(info)
                               # Count exact textual address matches only, not partial hex words.
-                              content=raw.decode("latin1")
+                              null_ratio=raw.count(b"\x00")/max(len(raw),1)
+                              codec="utf-16-le" if null_ratio>0.25 and len(raw)%2==0 and raw[1::2].count(0)>len(raw)//4 else "latin1"
+                              content=raw.decode(codec,errors="replace")
+                              format_stats.append({"path":info.filename,"bytes":len(raw),"printable_ratio":round(sum(c.isprintable() or c in "\r\n\t" for c in content)/max(len(content),1),3),"codec_candidate":codec,"zip_signature":raw.startswith(b"PK"),"known_names":{token:len(re.findall(r"\b"+token+r"\b",content,re.I)) for token in ("SSC","ASC","WDTCON","IC41","OAK","DSP","MAILBOX")}})
                               for address in targets:
-                                  pattern=re.compile(r"(?<![0-9A-Fa-f])(?:0x|\$)?"+address+r"(?![0-9A-Fa-f])",re.I)
+                                  pattern=re.compile(r"(?<![0-9A-Fa-f])(?:0x|\$)?0*"+address+r"(?![0-9A-Fa-f])",re.I)
                                   records=[line for line in content.splitlines() if pattern.search(line)]
                                   if records:
                                       # Report short identifier candidates only; no source lines.
@@ -60,6 +64,7 @@ jobs:
                                           "identifier_candidates":[w for w,n in identifiers.most_common(8)]})
                           row["address_text_matches"]=hits[:250]
                           row["address_match_count"]=len(hits)
+                          row["format_stats"]=format_stats
 
               except Exception as exc:
                   row["result"]=type(exc).__name__
