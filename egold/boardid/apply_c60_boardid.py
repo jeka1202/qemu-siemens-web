@@ -11,13 +11,24 @@ def apply(root,board):
     p=root/"hw/ifx16/soc/chips.c";s=p.read_text()
     old='    { "P7_4" },'
     assert s.count(old)==1
-    s=s.replace(old,old+'\n    { "P3_10" },\n    { "P7_10" },\n    { "P7_12" },\n    { "P7_13" },\n    { "P8_14" },\n    { "P6_12" },\n    { "P6_13" },')
+    # Newer upstream already declares P6.12/P6.13 and must not receive duplicate nets.
+    pads_start=s.index("static const C166ChipPad pmb7850_pads[] = {")
+    pads_end=s.index("};",pads_start)
+    pads=s[pads_start:pads_end]
+    additions=[f'    {{ "{name}" }},' for name in ("P3_10","P7_10","P7_12","P7_13","P8_14","P6_12","P6_13") if f'"{name}"' not in pads]
+    if additions:
+        s=s.replace(old,old+"\n"+"\n".join(additions))
     # C166 Port 6 data and direction, documented FFCC/FFCE. The pinned
     # PMB7850 port model already implements ECC/ECE; only SoC mapping was absent.
     # Physical chip-select/pad wiring in MC60 is not inferred from these registers.
     old="    { 0x0ECA,   0xFFCA },"
     assert s.count(old)==1
-    s=s.replace(old,old+"\n    { 0x0ECC,   0xFFCC },\n    { 0x0ECE,   0xFFCE },")
+    regs_start=s.index("static const C166ChipMmio pmb7850_port_mmio[] = {")
+    regs_end=s.index("};",regs_start)
+    regs=s[regs_start:regs_end]
+    additions=[f"    {{ 0x{offset},   0x{address} }}," for offset,address in (("0ECC","FFCC"),("0ECE","FFCE")) if f"0x{address}" not in regs]
+    if additions:
+        s=s.replace(old,old+"\n"+"\n".join(additions))
     p.write_text(s)
     b=board.read_text()
     assert "[gpio.inputs]" not in b
