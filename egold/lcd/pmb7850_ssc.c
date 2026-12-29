@@ -18,6 +18,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(Pmb7850SSC, PMB7850_SSC)
 #define SSC_MS 0x4000
 #define SSC_BSY 0x1000
 #define SSC_LB 0x0080
+#define SSC_RE 0x0200 /* operational receive error; same bit as programming REN */
 #define SSC_HB 0x0010
 enum { SSC_CON=0, SSC_BR=2, SSC_TB=4, SSC_RB=6 };
 struct Pmb7850SSC {
@@ -27,7 +28,8 @@ struct Pmb7850SSC {
     qemu_irq irq[3], sclk, mtsr;
     QEMUTimer *timer;
     uint16_t con,br,tb,rb,shift;
-    bool busy,full;
+    bool busy,full,rx_pending;
+    uint16_t receive_error;
     uint64_t framed_started,framed_completed;
     int64_t framed_first_ns,framed_last_ns,deadline_ns;
 };
@@ -84,7 +86,14 @@ static void ssc_complete(void *opaque) {
         s->framed_completed++;
         s->framed_last_ns=s->deadline_ns;
     }
-    s->rb=rx;s->busy=false;
+    /* C167CR UM 12.6: new data overwrites an unread receive buffer;
+     * the flag latches even if the corresponding interrupt is disabled.
+     * Related PMB7850 SSC candidate; other unmodeled errors unchanged. */
+    if(s->rx_pending) {
+        s->receive_error=SSC_RE;
+        if(s->con&SSC_RE)qemu_irq_pulse(s->irq[2]);
+    }
+    s->rb=rx;s->rx_pending=true;s->busy=false;
     qemu_irq_pulse(s->irq[1]);
     /* A queued word shifts immediately at the previous physical deadline,
      * not at a delayed host callback timestamp. */
@@ -93,10 +102,10 @@ static void ssc_complete(void *opaque) {
 static uint32_t ssc_read(Ifx16Module *module,uint32_t offset) {
     Pmb7850SSC *s=PMB7850_SSC(module);
     switch(offset) {
-    case SSC_CON:return (s->con&SSC_EN)?(s->con&0xc000)|(s->busy?SSC_BSY:0):s->con;
+    case SSC_CON:return (s->con&SSC_EN)?(s->con&0xc000)|(s->busy?SSC_BSY:0)|s->receive_error:s->con;
     case SSC_BR:return s->br;
     case SSC_TB:return s->tb;
-    case SSC_RB:return s->rb;
+    case SSC_RB:s->rx_pending=false;return s->rb;
     default:return 0;
     }
 }
@@ -104,6 +113,9 @@ static void ssc_write(Ifx16Module *module,uint32_t offset,uint32_t value) {
     Pmb7850SSC *s=PMB7850_SSC(module);
     switch(offset) {
     case SSC_CON:
+        /* Operational status flags are software writable; programming
+         * mode writes configure instead of clearing a pending status. */
+        if(s->con&SSC_EN)s->receive_error=value&SSC_RE;
         if(!(value&SSC_EN)) {
             if(s->framed_started) {
                 qemu_log_mask(LOG_GUEST_ERROR,"egold-ssc12-end started=%" PRIu64 " completed=%" PRIu64 " span_ns=%" PRId64 " busy=%u queued=%u\n",s->framed_started,s->framed_completed,s->framed_last_ns-s->framed_first_ns,(unsigned)s->busy,(unsigned)s->full);
@@ -142,7 +154,7 @@ static void ssc_init(Object *obj) {
 static void ssc_reset(Object *obj,ResetType type) {
     Pmb7850SSC *s=PMB7850_SSC(obj);
     timer_del(s->timer);s->con=s->br=s->tb=s->rb=s->shift=0;
-    s->busy=s->full=false;
+    s->busy=s->full=s->rx_pending=false;s->receive_error=0;
     s->framed_started=s->framed_completed=0;
     s->framed_first_ns=s->framed_last_ns=s->deadline_ns=0;
 }
