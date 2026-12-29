@@ -54,7 +54,7 @@ def apply(root):
             unsigned code = value & 0xffff;
             if (code == 0 || code == 1 || code == 0xa042 ||
                 code == 0x1bb3 || code == 0xff80 || code == 0xe002 ||
-                code == 0x7314) {
+                code == 0x7314 || code == 0xb102 || code == 0x0200) {
                 qemu_log_mask(LOG_GUEST_ERROR,
                     "egold-c55-cc7 virtual_ns=%" PRId64 " pc=%" PRIx64 " code=%04x\\n",
                     qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), pc, code);
