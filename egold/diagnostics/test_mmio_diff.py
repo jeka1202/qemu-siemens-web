@@ -1,5 +1,5 @@
 import unittest
-from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram, vector_edge_associations, summarize_ic41_context
+from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram, vector_edge_associations, summarize_ic41_context, associate_caller_edges
 
 def line(ns,pc,addr,width,rw,value):
     return f"egold-mmio ns={ns} pc={pc:x} addr={addr:x} width={width} rw={rw} value={value:x}"
@@ -275,6 +275,17 @@ class TestDiff(unittest.TestCase):
         ctx=summarize_provenance(rows,[])["b102_path"]["linked"][0]["ic41_context"]
         self.assertEqual(ctx["completed_before_marker"],1)
         self.assertTrue(ctx["recent_ack_links"][0]["saved_psw_equal"])
+    def test_caller_edges_before_vector(self):
+        r={"entries":[(0,0xdc91c0,1),(1,0x86b06c,1),(2,0x91f558,1),(3,0xa4,1),(4,0xdc91c4,1)],
+           "entry_serials":{0:100,1:101,2:102,3:103,4:104},
+           "expected_edges":3,"edge_records":[(0,100,0xdc91c0,0xdc91c0,0,0x86b06c),
+                (1,101,0x86b06c,0x86b06c,0,0x91f558),(2,102,0x91f558,0x91f558,3,0x91f55a)]}
+        p=associate_caller_edges(r,{(0xdc91c0,0xdc91c0):{"CALLS"},(0x86b06c,0x86b06c):{"JMPS"}},{},{})
+        self.assertTrue(p["complete"])
+        self.assertEqual(p["edges"][0]["decoder_kinds"],["CALLS"])
+        self.assertEqual(p["edges"][0]["association"],"executed_match")
+        self.assertTrue(p["edges"][-1]["asynchronous_vector_boundary"])
+        self.assertEqual(p["edges"][-1]["association"],"target_mismatch")
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
