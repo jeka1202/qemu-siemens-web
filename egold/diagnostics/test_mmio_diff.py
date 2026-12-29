@@ -326,6 +326,21 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(a["input_origin"]["writer_tb_distance"],3)
         a=summarize_gpr_window(record,(10,7,38,False),src,(0xdc915e,11,2,5,0),(2,120,1,1,0xdbbfa8,8))
         self.assertFalse(a["input_origin"]["single_same_address_store"])
+    def test_writer_instruction_source_link(self):
+        record={"entries":[(0,0xdbbfa8,1),(1,0x9219b2,1),(2,0xdc9152,1),(3,0xdc915e,1),
+                 (4,0xdc9166,1),(5,0xdc91c4,1)],
+                "entry_serials":{0:7,1:8,2:10,3:11,4:20,5:30}}
+        src=[(0xdc9168,20,3,2,3,0xdc9166,3),(0xdc91d4,30,7,2,3,0xdc9166,3)]
+        origin=(2,120,3,1,0x9219b2,8,0x9219ba,3,1,3,0xdbbfa8,0xdbbfa8,7)
+        a=summarize_gpr_window(record,(10,7,38,False),src,(0xdc915e,11,2,5,0),origin)
+        w=a["input_origin"]["writer_instruction"]
+        self.assertEqual(w["kind"],"MOV_dispr")
+        self.assertEqual(w["source_kind"],"gpr_backing")
+        self.assertTrue(w["source_writer_tb_in_path"])
+        self.assertEqual(w["source_writer_tb_distance"],1)
+        origin=origin[:-1]+(9,)
+        w=summarize_gpr_window(record,(10,7,38,False),src,(0xdc915e,11,2,5,0),origin)["input_origin"]["writer_instruction"]
+        self.assertNotIn("source_writer_tb",w)
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
