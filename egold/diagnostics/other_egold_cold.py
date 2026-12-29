@@ -247,6 +247,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     if "[FLASH0]" in line:
                         for label in ("SecSi sector mode","read array mode","autoselect mode"):
                             if label in line:counts["FLASH "+label]+=1;break
+                        # Count only the transaction category. Never retain
+                        # an OTP/protection word, address, serial or payload.
+                        for marker,label in (("cmd read devid","Intel ID command"),("cmd read cfi","Intel CFI command"),(" OTP0 ","Intel protection region 0 read"),(" OTP1 ","Intel protection region 1 read"),("read unknown cfi index","Intel unsupported query"),("is not declared by CFI, ignored","Intel unsupported command")):
+                            if marker in line:counts["FLASH "+label]+=1;break
                     if "[LCD0]" in line:
                         m=re.search(r"\bWR ([0-9a-fA-F]{2}) cd=1\b",line)
                         if m:counts["LCD command "+m.group(1).upper()]+=1
