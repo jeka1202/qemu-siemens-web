@@ -1,0 +1,32 @@
+name: E-Gold newer upstream compatibility audit
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-upstream-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/qemu-pmb887x
+          ref: 39bbb06f377ff44260f2769f627496239165f66e
+          path: qemu-audit-scratch
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Audit scratch patches only
+        run: |
+          mkdir -p cross
+          curl -fLsS --retry 2 --max-time 60 -o cross/siemens-c60.toml https://raw.githubusercontent.com/siemens-mobile-hacks/hwdb/d8b71eca5df305e46f3f96cd2920fab945311d03/board/siemens-c60.toml
+          python3 egold/upstream/audit.py qemu-audit-scratch cross --report upstream-compatibility.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-upstream-compatibility-summary
+          path: upstream-compatibility.json
+          retention-days: 14
