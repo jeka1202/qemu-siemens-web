@@ -133,7 +133,11 @@ static void ssc_write(Ifx16Module *module,uint32_t offset,uint32_t value) {
                 s->framed_started=s->framed_completed=0;
                 s->framed_first_ns=s->framed_last_ns=0;
             }
-            timer_del(s->timer);s->busy=s->full=false;s->con=value;
+            timer_del(s->timer);s->busy=s->full=false;
+            /* C167CR UM 12-4: the pre-write EN selects the target bank.
+             * Disabling during operation must not reinterpret bit count or
+             * error status as the next programming configuration. */
+            s->con=(s->con&SSC_EN)?(s->con&0x3fff)|(value&0xc000):value;
         } else if(!(s->con&SSC_EN)) {
             s->con=value;ssc_start(s);
         } else {
