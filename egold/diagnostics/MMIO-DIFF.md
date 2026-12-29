@@ -50,3 +50,7 @@ Shared memory block traffic, actual tested bit masks, interrupts and microcode
 loading require additional instrumented, selective data sources. After a
 genuine menu exists, compare one action at a time (audio, volume, network,
 shutdown). Do not treat synthetic mailbox tests as phone hardware observations.
+
+## 0.67 correlation follow-up
+
+0.66 captured 1,207 selected CPU events without truncation, including 466 writes at each of the paired F1B2 sites. No captured CPU access to E806/EF3A/EF3E; this is a coverage gap, not proof of no communication. The provisional model still reported 21 accepted/completed operations and seven unsupported events; the original C55 stopped at B102. The [PMB7850 hwdb](https://github.com/siemens-mobile-hacks/hwdb/blob/d8b71eca5df305e46f3f96cd2920fab945311d03/soc/c166/pmb7850.cfg) maps FF9A to IC41, but does not establish a DSP IRQ connection. 0.67 adds FF9A to the trace, counts adjacent pulse pairs and nearby IC41 accesses; the separate model-level callbacks record only masked flags and event classifications. Their source includes debugger access, so they do not establish physical behavior or CPU provenance.
