@@ -19,18 +19,24 @@ def qtest(sock):
         return reply
     return call
 
-def verify(binary, board, mib, pid, wide_commands=False):
+def verify(binary, board, mib, pid, wide_commands=False,pcl_gate=False):
     report = {"mib": mib, "pid": hex(pid), "synthetic": True,
-              "upper_address_line_strapped_low": True,"wide_commands":wide_commands}
+              "upper_address_line_strapped_low": True,"wide_commands":wide_commands,"pcl_gate":pcl_gate}
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         config = root / "nor-test.toml"
         # A0 and BHE select byte lanes; flash word A0 maps to SoC byte A1.
         
-        config.write_text(board.read_text(encoding="utf-8") + f"""
+        board_text=board.read_text(encoding="utf-8")
+        if pcl_gate:
+            assert board_text.count("[gpio.aliases]")==1
+            board_text=board_text.replace("[gpio.aliases]","[gpio.aliases]\nPCL_CS0_WRITE_ALLOWED = \"FLASH_WRITE_ALLOWED\"")
+        gate_prop=", pcl-write-gate = true" if pcl_gate else ""
+        gate_pin=\'    PCL_WRITE_ALLOWED = "FLASH_WRITE_ALLOWED",\\n\' if pcl_gate else ""
+        config.write_text(board_text + f"""
 [peripheral.FLASH0]
 type = "cfi-flash"
-props = {{ vid = 0x0089, pid = 0x{pid:04x} }}
+props = {{ vid = 0x0089, pid = 0x{pid:04x}{gate_prop} }}
 pins = {{
     CE = "CS_FLASH_1",
     OE = "RD",
@@ -38,7 +44,7 @@ pins = {{
     "A[0..20]" = "A[1..21]",
     A21 = "GND",
     "DQ[0..15]" = "D[0..15]",
-}}
+{gate_pin}}}
 """, encoding="utf-8")
         flash = root / "synthetic.bin"
         # An independently created test image. Read-only backend; never write user dumps.
@@ -71,6 +77,37 @@ pins = {{
                     report["buscon0"] = hex(readw(0xff0c))
                     base = 0x400000
                     report["array_before"] = [hex(readw(base + 0x100)), hex(readw(base + 0x102))]
+                    if pcl_gate:
+                        # Test genuine command inhibition on synthetic readonly
+                        # flash, not data programming or protection changes.
+                        gate={}
+                        gate["reset"]=readw(0xf13e)
+                        writew(base,0x90)
+                        gate["disabled_id"]=[hex(readw(base)),hex(readw(base+2))]
+                        writew(0xf13e,0x60)
+                        gate["cs1_only_latch"]=readw(0xf13e)
+                        writew(base,0x90)
+                        gate["cs1_only_id"]=[hex(readw(base)),hex(readw(base+2))]
+                        writew(0xf13e,0x07)
+                        gate["invalid_code_latch"]=readw(0xf13e)
+                        writew(base,0x90)
+                        gate["invalid_code_id"]=[hex(readw(base)),hex(readw(base+2))]
+                        writew(0xf13e,0x06)
+                        gate["cs0_enabled_latch"]=readw(0xf13e)
+                        writew(base,0x90)
+                        gate["enabled_id"]=[hex(readw(base)),hex(readw(base+2))]
+                        writew(0xf13e,0)
+                        writew(base,0xff)
+                        gate["disabled_exit_rejected"]=[hex(readw(base)),hex(readw(base+2))]
+                        writew(0xf13e,0x06)
+                        writew(base,0xff)
+                        gate["enabled_exit_array"]=[hex(readw(base+0x100)),hex(readw(base+0x102))]
+                        assert gate["reset"]==0 and gate["cs1_only_latch"]==0x60 and gate["invalid_code_latch"]==7 and gate["cs0_enabled_latch"]==6
+                        assert gate["disabled_id"]==gate["invalid_code_id"]==gate["cs1_only_id"]==["0xffff","0xffff"]
+                        assert gate["enabled_id"]==gate["disabled_exit_rejected"]==["0x89",hex(pid)]
+                        assert gate["enabled_exit_array"]==["0x1234","0x5678"]
+                        report["pcl_gate_checks"]=gate
+
                     writew(base, 0x90)
                     report["id"] = [hex(readw(base)), hex(readw(base + 2))]
                     writew(base, 0xff)
@@ -124,8 +161,9 @@ if __name__ == "__main__":
     parser.add_argument("board", type=pathlib.Path)
     parser.add_argument("--report", type=pathlib.Path, required=True)
     parser.add_argument("--wide-commands",action="store_true")
+    parser.add_argument("--pcl-gate",action="store_true")
     a = parser.parse_args()
-    results = [verify(a.qemu, a.board, m, pid,a.wide_commands) for m,pid in ((8,0x0017),)]
+    results = [verify(a.qemu, a.board, m, pid,a.wide_commands,a.pcl_gate) for m,pid in ((8,0x0017),)]
     s=json.dumps(results,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8")
     print(s)
