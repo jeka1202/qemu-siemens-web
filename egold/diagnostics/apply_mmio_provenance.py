@@ -75,7 +75,7 @@ static bool egold_b102_selected_tb(DisasContext *ctx) {
         return false;
     }
     switch (ctx->base.pc_first) {
-    case 0x91ef8a: case 0x91ef92: case 0x91ef9a: case 0x91efa2:
+    case 0x91ef82: case 0x91ef8a: case 0x91ef92: case 0x91ef9a: case 0x91efa2:
     case 0x91f506: case 0x977b1c: case 0x977b1e: case 0x977b2a:
     case 0x977b2e: case 0x91f55a: case 0xdc91c4: case 0xdc9376:
     case 0xdc938a: case 0xdc9e62: case 0xdc9e66: case 0xdc9e6c:
@@ -157,6 +157,10 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
         ext="a->extended" if name in ("JMPA","CALLA") else "-1"
         return m.group(0)+f'\n    egold_b102_decoder(ctx, "{name}", {cc}, {ext});'
     s=re.sub(r"static bool trans_([A-Z][A-Za-z0-9_]*)\(DisasContext \*ctx, arg_[A-Za-z0-9_]+ \*[A-Za-z_][A-Za-z0-9_]*\) \{",flow_annotate,s)
+    # RETI bypasses jump_indirect. Observe the target only after the helper
+    # actually restored the PC and returned; slot5 is distinct from JMPI.
+    a="    gen_helper_reti(tcg_env);\n    tcg_gen_lookup_and_goto_ptr();"
+    s=once(s,a,"    egold_b102_edge(ctx, 2, 0);\n    gen_helper_reti(tcg_env);\n    if (egold_b102_selected_tb(ctx)) egold_b102_emit_runtime(ctx, 5, load_env(offsetof(CPUC166State, pc)));\n    tcg_gen_lookup_and_goto_ptr();")
     # Capture actual same-TB flag writer PCs, not values, using the committed
     # flag update sites. Do not count held or suppressed writes.
     for a,mask in [
