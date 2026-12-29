@@ -111,9 +111,12 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
         env=os.environ.copy()
         env.pop('EGOLD_MMIO_TRACE',None)
         env.pop('EGOLD_XRAM_CPU_TRACE',None)
+        env.pop('EGOLD_B102_PATH',None)
         if mmio_diff:
             env['EGOLD_MMIO_TRACE']='1'
-            if vcpu_timers:env['EGOLD_XRAM_CPU_TRACE']='1'
+            if vcpu_timers:
+                env['EGOLD_XRAM_CPU_TRACE']='1'
+                env['EGOLD_B102_PATH']='1'
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=env)
         try:
             with connect_tcp(qp,p) as qs,connect_tcp(tp,p) as ts,connect_tcp(gp,p) as gs:
