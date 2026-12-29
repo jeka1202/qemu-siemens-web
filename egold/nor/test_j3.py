@@ -21,7 +21,7 @@ def qtest(sock):
 
 def verify(binary, board, mib, pid):
     report = {"mib": mib, "pid": hex(pid), "synthetic": True,
-              "linear_8MiB_address_lines": True}
+              "upper_address_line_strapped_low": True}
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         config = root / "nor-test.toml"
@@ -35,7 +35,8 @@ pins = {{
     CE = "CS_FLASH_1",
     OE = "RD",
     WE = "WR",
-    "A[0..21]" = "A[1..22]",
+    "A[0..20]" = "A[1..21]",
+    A21 = "GND",
     "DQ[0..15]" = "D[0..15]",
 }}
 """, encoding="utf-8")
