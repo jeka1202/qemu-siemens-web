@@ -466,6 +466,13 @@ class TestDiff(unittest.TestCase):
             "egold-ssc-dispatch route=0 bits=8","egold-ssc-dispatch route=1 bits=16",
             "egold-ssc-dispatch route=2 bits=12"])["ssc_dispatch"]
         self.assertEqual(dispatch["completed"],4)
+        half=summarize_pcf8812(["egold-ssc-config old_en=0 en=1 master=1 lb=1 bits=8 virtual_ns=100",
+            "egold-ssc-dispatch route=3 bits=8"])["ssc_dispatch"]
+        self.assertEqual(half["completed"],1)
+        self.assertEqual(half["categories"],[{"route":"loopback_with_external_tx","bits":8,"count":1}])
+        self.assertEqual(half["config_counts"][0]["lb"],1)
+        self.assertEqual(half["config_examples"][0]["virtual_ns"],100)
+
         self.assertEqual(dispatch["categories"],[
             {"route":"loopback","bits":8,"count":2},{"route":"external_bus","bits":16,"count":1},
             {"route":"unsupported","bits":12,"count":1}])
