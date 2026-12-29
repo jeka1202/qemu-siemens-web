@@ -64,6 +64,54 @@ static inline void egold_mmio_insn(DisasContext *ctx, const char *kind, int mask
     }
 }
 ''')
+    # Only the 16 TB entries independently observed in the 0.75 B102
+    # snapshot. Translation metadata is not an executed opcode trace.
+    a="static void goto_tb(DisasContext *ctx, unsigned slot, uint32_t target) {"
+    s=once(s,a,r'''
+static bool egold_b102_selected_tb(DisasContext *ctx) {
+    if (g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") != 0) {
+        return false;
+    }
+    switch (ctx->base.pc_first) {
+    case 0x91ef8a: case 0x91ef92: case 0x91ef9a: case 0x91efa2:
+    case 0x91f506: case 0x977b1c: case 0x977b1e: case 0x977b2a:
+    case 0x977b2e: case 0x91f55a: case 0xdc91c4: case 0xdc9376:
+    case 0xdc938a: case 0xdc9e62: case 0xdc9e66: case 0xdc9e6c:
+        return true;
+    default: return false;
+    }
+}
+
+static void egold_b102_decoder(DisasContext *ctx, const char *kind) {
+    static unsigned count;
+    if (egold_b102_selected_tb(ctx) && count < 1024) {
+        ++count;
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-b102-decoder tb=%06x pc=%06x kind=%s\n",
+            (unsigned)ctx->base.pc_first, ctx->pc, kind);
+    }
+}
+
+static void egold_b102_edge(DisasContext *ctx, unsigned slot, uint32_t target) {
+    static unsigned count;
+    if (egold_b102_selected_tb(ctx) && count < 2048) {
+        ++count;
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-b102-edge tb=%06x pc=%06x slot=%u target=%06x\n",
+            (unsigned)ctx->base.pc_first, ctx->pc, slot, target);
+    }
+}
+'''+a+'\n    egold_b102_edge(ctx, slot, target);')
+    a="static void jump_indirect(DisasContext *ctx, TCGv_i32 target) {"
+    s=once(s,a,a+"\n    egold_b102_edge(ctx, 2, 0);") # 2 denotes indirect, no target value
+    branch_kinds={"JB","JNB","JBC","JNBS","JMPR","JMPA","JMPS","JMPI",
+                  "CALLA","CALLR","CALLS","CALLI","PCALL","TRAP",
+                  "RET","RETS","RETP","RETI"}
+    def flow_annotate(m):
+        name=m.group(1)
+        if name not in branch_kinds:return m.group(0)
+        return m.group(0)+f'\n    egold_b102_decoder(ctx, "{name}");'
+    s=re.sub(r"static bool trans_([A-Z][A-Za-z0-9_]*)\(DisasContext \*ctx, arg_[A-Za-z0-9_]+ \*[A-Za-z_][A-Za-z0-9_]*\) \{",flow_annotate,s)
     # Identify only instruction categories at those fixed access sites.
     masks={"BSET":"1u << a->q","BCLR":"1u << a->q",
         "JB":"1u << (a->word >> 12)","JNB":"1u << (a->word >> 12)",
