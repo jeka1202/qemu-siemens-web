@@ -117,10 +117,11 @@ def summarize_correlations(events):
         if (previous and previous.address==e.address==0xf1b2 and
                 previous.rw==e.rw=="W" and previous.width==e.width==2 and
                 previous.pc!=e.pc and 0<=e.ns-previous.ns<=1000):
-            k=(previous.pc,e.pc,previous.value&1,e.value&1)
+            k=(previous.pc,e.pc,previous.value&15,e.value&15)
             delta=e.ns-previous.ns
             row=pairs.setdefault(k,{"first_pc":hex(k[0]),"second_pc":hex(k[1]),
-                "first_bit0":k[2],"second_bit0":k[3],"count":0,
+                "first_bit0":k[2]&1,"second_bit0":k[3]&1,
+                "first_low4":k[2],"second_low4":k[3],"changed_low4_mask":k[2]^k[3],"count":0,
                 "min_ns":delta,"max_ns":delta,"nearby_ic41_preceding":0})
             row["count"]+=1
             row["min_ns"]=min(row["min_ns"],delta)
@@ -165,6 +166,40 @@ def summarize_model(lines):
               for (ev,off,sel,b,d,p),n in sorted(flags.items())],
             "model_transitions":timeline}
  
+IRQ_PATTERN=re.compile(r"egold-itc41 ns=(\d+) event=(ack|pec|gpio-high|register-write) enabled=([01]) pending=([01]) level=(\d+) group=(\d+) pec=([01]) result=(-?\d+)")
+INSN_PATTERN=re.compile(r"egold-mmio-insn pc=([0-9a-fA-F]+) kind=([A-Za-z0-9_]+) mask=(-?\d+)")
+def summarize_provenance(lines, events):
+    """IRQ service and decoder metadata; not real-silicon observations."""
+    counts=Counter()
+    first_last={}
+    annotations=Counter()
+    seen_pcs={e.pc for e in events}
+    truncated=False
+    for line in lines:
+        if "egold-itc41 truncated" in line:
+            truncated=True
+        m=IRQ_PATTERN.search(line)
+        if m:
+            ns,ev,en,pending,level,group,pec,result=m.groups()
+            key=(ev,int(en),int(pending),int(level),int(group),int(pec),int(result))
+            counts[key]+=1
+            bounds=first_last.setdefault(key,[int(ns),int(ns)])
+            bounds[1]=int(ns)
+        m=INSN_PATTERN.search(line)
+        if m:
+            pc,kind,mask=m.groups()
+            pc,mask=int(pc,16),int(mask)
+            if pc in (0x9775da,0x9775de,0x973fcc) and pc in seen_pcs and -1<=mask<=65535:
+                annotations[(pc,kind,mask)]+=1
+    return {"source":"emulated ITC callbacks; decoder categories paired with observed CPU MMIO PCs",
+            "truncated":truncated,
+            "ic41_service":[{"event":e,"enabled":en,"pending":p,"level":l,"group":g,
+                "pec":pec,"result":res,"count":n,"first_ns":first_last[k][0],"last_ns":first_last[k][1]}
+                for k,n in sorted(counts.items()) for (e,en,p,l,g,pec,res) in (k,)],
+            "translated_categories":[{"pc":hex(pc),"kind":kind,"encoded_mask":None if mask<0 else mask,
+                "translations":n} for (pc,kind,mask),n in sorted(annotations.items())],
+            "warning":"Translation count is not instruction count; only metadata for selected observed PCs."}
+
 def compare(reference, candidate):
     # Same firmware and equivalent stimulus are required for PC comparison.
     # Ignore raw values/timestamps and consecutive duplicate accesses; report
@@ -198,6 +233,8 @@ def main():
     if args.source=='emulator':
         with args.trace.open(encoding='utf-8',errors='replace') as f:
             out['model_events']=summarize_model(f)
+        with args.trace.open(encoding='utf-8',errors='replace') as f:
+            out['provenance']=summarize_provenance(f,events)
     if args.reference:
         with args.reference.open(encoding="utf-8",errors="replace") as f:
             ref,loss=parse(f)
