@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Narrow hardware-only C55 observation, no control changes.
+Report PMIC input transitions, intervals and known public CC7 status codes.
+Do not log firmware bytes, identity data, EEPROM, or arbitrary register values.
+"""
+from pathlib import Path
+import sys
+
+def once(s,a,b):
+    if s.count(a)!=1:raise RuntimeError(f"Missing or ambiguous anchor: {a}")
+    return s.replace(a,b,1)
+
+def apply(root):
+    p=root/"hw/pmic/d0950/d0950.c";s=p.read_text()
+    a="    s->watchdog_level = level != 0;"
+    s=once(s,a,a+"""
+    DEBUG_LOG(&s->dbg,
+              "egold-watchdog-edge virtual_ns=%" PRId64 " interval_ns=%" PRId64 " level=%u running=%u\\n",
+              now, is_running ? now - s->watchdog_edge_ns : -1,
+              (unsigned)s->watchdog_level, (unsigned)is_running);
+""")
+    p.write_text(s)
+    p=root/"system/debug-channel.c";s=p.read_text()
+    a='#include "qemu/osdep.h"'
+    s=once(s,a,a+'\n#include "qemu/timer.h"')
+    a="        /* MC60 FW10 observed error-report sites only."
+    # Preserve earlier diagnostics. Narrow trace is enabled externally only
+    # for the virtual CAPCOM1 device; only known CC7 diagnostic codes emitted.
+    if s.count(a)!=1:raise RuntimeError("Existing hardware diagnostic anchor missing")
+    at=s.index(a)
+    s=s[:at]+"""        if (physical == 0xfe8e && is_write) {
+            unsigned code = value & 0xffff;
+            if (code == 0 || code == 1 || code == 0xa042 ||
+                code == 0x1bb3 || code == 0xff80 || code == 0xe002 ||
+                code == 0x7314) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                    "egold-c55-cc7 virtual_ns=%" PRId64 " pc=%" PRIx64 " code=%04x\\n",
+                    qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), pc, code);
+            }
+        }
+"""+s[at:]
+    p.write_text(s)
+
+if __name__=="__main__":
+    apply(Path(sys.argv[1]))
