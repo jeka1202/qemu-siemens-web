@@ -230,7 +230,7 @@ static void observe_xram_access(TCGv_i32 addr, bool is_byte, bool is_write) {
     # Static ring is appropriate for this single-vCPU diagnostic only.
     p=root/"target/c166/helper.h";s=p.read_text()
     a="DEF_HELPER_4(egold_xram_access, void, env, i32, i32, i32)"
-    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)\nDEF_HELPER_5(egold_runtime_edge, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_runtime_flags, void, env, i32, i32)\nDEF_HELPER_5(egold_compare_source, void, env, i32, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_write, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_compare, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_first_input, void, env, i32, i32, i32)\nDEF_HELPER_3(egold_mem_store, void, i32, i32, i32)\nDEF_HELPER_3(egold_mem_insn_begin, void, i32, i32, i32)\nDEF_HELPER_4(egold_mem_source_gpr, void, ptr, i32, i32, i32)\nDEF_HELPER_5(egold_mem_source_address, void, env, i32, i32, i32, i32)\nDEF_HELPER_2(egold_mem_source_sfr, void, i32, i32)")
+    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)\nDEF_HELPER_5(egold_runtime_edge, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_runtime_flags, void, env, i32, i32)\nDEF_HELPER_5(egold_compare_source, void, env, i32, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_write, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_compare, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_first_input, void, env, i32, i32, i32)\nDEF_HELPER_5(egold_mem_store, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_mem_insn_begin, void, i32, i32, i32)\nDEF_HELPER_4(egold_mem_source_gpr, void, ptr, i32, i32, i32)\nDEF_HELPER_5(egold_mem_source_address, void, env, i32, i32, i32, i32)\nDEF_HELPER_2(egold_mem_source_sfr, void, i32, i32)")
     p.write_text(s)
     p=root/"target/c166/op_helper.c";s=p.read_text()
     a="#define MUL_STEPS 5"
@@ -290,7 +290,7 @@ static struct { bool valid; uint64_t serial; uint32_t pc, width, region, public_
  * load executes. Equal addresses are not proof of alias identity. */
 #define EGOLD_MEM_RING_CAP 16384
 /* One additional observed source hop, not a full data-flow graph. */
-typedef struct { uint32_t kind, op, source_kind, source_mask, region, public_addr, writer_pc, writer_tb, equality; uint64_t writer_serial; } EGoldOriginHop;
+typedef struct { uint32_t kind, op, source_kind, source_mask, region, public_addr, writer_pc, writer_tb, equality, history; uint64_t writer_serial, history_stores; } EGoldOriginHop;
 #define EGOLD_ANCESTRY_CAP 12
 typedef struct { unsigned used; EGoldOriginHop rows[EGOLD_ANCESTRY_CAP]; } EGoldAncestry;
 
@@ -336,11 +336,57 @@ static struct { uintptr_t addr; uint32_t width, pc, tb; uint8_t value[2]; uint64
 static unsigned egold_reg_next, egold_reg_used;
 static uint32_t egold_mem_insn_pc, egold_mem_insn_kind, egold_mem_insn_op;
 static uint64_t egold_mem_insn_serial;
-static struct { uint32_t pc, kind, mask, writer_pc, writer_tb, region, public_addr, equality; uint64_t serial, writer_serial; EGoldOriginHop hop; EGoldAncestry ancestry; } egold_pending_source;
+static struct { uint32_t pc, kind, mask, writer_pc, writer_tb, region, public_addr, equality, history; uint64_t serial, writer_serial, history_stores; EGoldOriginHop hop; EGoldAncestry ancestry; } egold_pending_source;
 
-void HELPER(egold_mem_store)(uint32_t addr, uint32_t width, uint32_t value)
+/* Preserve only the last ordinary store to each actual local-SRAM byte.
+ * The sparse bounded table uses canonical flat-region offsets, not the
+ * possibly aliased effective address. Nothing in it is emitted verbatim. */
+#define EGOLD_SRAM_PAGE_SHIFT 12
+#define EGOLD_SRAM_PAGE_SIZE (1u << EGOLD_SRAM_PAGE_SHIFT)
+#define EGOLD_SRAM_MAX_PAGES 512
+typedef struct {
+    uint64_t id, serial;
+    uint32_t tb, pc;
+    uint8_t value;
+} EGoldSramByte;
+static EGoldSramByte *egold_sram_pages[EGOLD_SRAM_MAX_PAGES];
+static uint64_t egold_sram_store_id;
+static bool egold_sram_out_of_range;
+
+static EGoldSramByte *egold_sram_byte(hwaddr offset, bool allocate)
+{
+    hwaddr p = offset >> EGOLD_SRAM_PAGE_SHIFT;
+    if (p >= EGOLD_SRAM_MAX_PAGES) {
+        egold_sram_out_of_range = true;
+        return NULL;
+    }
+    if (allocate && !egold_sram_pages[p])
+        egold_sram_pages[p] = g_new0(EGoldSramByte, EGOLD_SRAM_PAGE_SIZE);
+    return egold_sram_pages[p] ? &egold_sram_pages[p][offset & (EGOLD_SRAM_PAGE_SIZE - 1)] : NULL;
+}
+
+static void egold_record_local_sram(CPUC166State *env, uint32_t addr, uint32_t width,
+                                    uint32_t value, uint32_t pc)
+{
+    hwaddr xlat, len = width;
+    C166CPU *cpu = env_archcpu(env);
+    RCU_READ_LOCK_GUARD();
+    MemoryRegion *mr = address_space_translate(&address_space_memory,
+        addr & C166_ADDR_MASK, &xlat, &len, true, MEMTXATTRS_UNSPECIFIED);
+    if (mr != cpu->local_memory || !mr || len < width) return;
+    ++egold_sram_store_id;
+    for (unsigned b = 0; b < width; ++b) {
+        EGoldSramByte *byte = egold_sram_byte(xlat + b, true);
+        if (!byte) continue;
+        *byte = (EGoldSramByte){ .id = egold_sram_store_id, .serial = egold_tb_serial,
+            .tb = egold_current_tb, .pc = pc, .value = (value >> (8 * b)) & 0xff };
+    }
+}
+
+void HELPER(egold_mem_store)(CPUC166State *env, uint32_t addr, uint32_t width, uint32_t value, uint32_t pc)
 {
     if (width != 1 && width != 2) return;
+    egold_record_local_sram(env, addr, width, value, pc);
     memset(&egold_mem_stores[egold_mem_next], 0, sizeof(egold_mem_stores[egold_mem_next]));
     egold_mem_stores[egold_mem_next].address = addr & C166_ADDR_MASK;
     egold_mem_stores[egold_mem_next].width = width;
@@ -445,6 +491,7 @@ void HELPER(egold_mem_source_address)(CPUC166State *env, uint32_t addr, uint32_t
     egold_source_start(pc, 2);
     /* Classify the actual source region, no new guest memory access. */
     uint32_t physical = addr & C166_ADDR_MASK;
+    hwaddr sram_offset = 0;
     {
         hwaddr xlat, len = width;
         C166CPU *cpu = env_archcpu(env);
@@ -453,7 +500,7 @@ void HELPER(egold_mem_source_address)(CPUC166State *env, uint32_t addr, uint32_t
             physical, &xlat, &len, false, MEMTXATTRS_UNSPECIFIED);
         if (!mr || len < width) egold_pending_source.region = 0;
         else if (mr == &cpu->iram_backing) egold_pending_source.region = 1;
-        else if (mr == cpu->local_memory) egold_pending_source.region = 2;
+        else if (mr == cpu->local_memory) { egold_pending_source.region = 2; sram_offset = xlat; }
         else if (mr == cpu->xbus_ram) egold_pending_source.region = 3;
         else if (memory_region_is_rom(mr)) egold_pending_source.region = 4;
         else if (memory_region_is_romd(mr)) egold_pending_source.region = 5;
@@ -501,6 +548,30 @@ void HELPER(egold_mem_source_address)(CPUC166State *env, uint32_t addr, uint32_t
             h->writer_tb = egold_mem_stores[first].src_tb;
             h->writer_serial = egold_mem_stores[first].src_serial;
             egold_ancestry_prepend(&egold_pending_source.ancestry, h, &egold_mem_stores[first].ancestry);
+        }
+    } else if (pc == 0x92336e && egold_pending_source.region == 2) {
+        /* The retained 16K store ring had no matching bytes for this load.
+         * Query the whole-boot canonical SRAM table, not guest memory. */
+        EGoldSramByte *first_byte = NULL;
+        unsigned mask = 0;
+        bool same_store = true, equal = true;
+        for (unsigned b = 0; b < width; ++b) {
+            EGoldSramByte *byte = egold_sram_byte(sram_offset + b, false);
+            if (!byte || !byte->id) continue;
+            mask |= 1u << b;
+            if (!first_byte) first_byte = byte;
+            else if (first_byte->id != byte->id) same_store = false;
+            if (byte->value != ((value >> (8 * b)) & 0xff)) equal = false;
+        }
+        egold_pending_source.history = egold_sram_out_of_range ? 4 : mask ? 3 : 1;
+        egold_pending_source.history_stores = egold_sram_store_id;
+        egold_pending_source.mask = mask;
+        if (first_byte && same_store && mask == (1u << width) - 1) {
+            egold_pending_source.history = 2;
+            egold_pending_source.writer_pc = first_byte->pc;
+            egold_pending_source.writer_tb = first_byte->tb;
+            egold_pending_source.writer_serial = first_byte->serial;
+            egold_pending_source.equality = equal ? 1 : 2;
         }
     }
 }
@@ -568,6 +639,8 @@ void HELPER(egold_gpr_write)(void *bank, uint32_t off, uint32_t width, uint32_t 
             hop->source_kind = egold_pending_source.kind;
             hop->source_mask = egold_pending_source.mask;
             hop->equality = egold_pending_source.equality;
+            hop->history = egold_pending_source.history;
+            hop->history_stores = egold_pending_source.history_stores;
             hop->region = egold_pending_source.region;
             hop->public_addr = egold_pending_source.public_addr;
             hop->writer_pc = egold_pending_source.writer_pc;
@@ -910,10 +983,10 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
             const EGoldOriginHop *h = &egold_reg_stores[found].hop;
             qemu_log_mask(LOG_GUEST_ERROR,
                 "egold-origin-chain snapshot=%u depth=%u pc=%x serial=%" PRIu64
-                " kind=%u op=%u src=%u mask=%u region=%u public=%x writer_pc=%x writer_tb=%x writer_serial=%" PRIu64 " equal=%u\\n",
+                " kind=%u op=%u src=%u mask=%u region=%u public=%x writer_pc=%x writer_tb=%x writer_serial=%" PRIu64 " equal=%u history=%u history_stores=%" PRIu64 "\\n",
                 snapshots, depth, next_pc, next_serial, h->kind, h->op,
                 h->source_kind, h->source_mask, h->region, h->public_addr,
-                h->writer_pc, h->writer_tb, h->writer_serial, h->equality);
+                h->writer_pc, h->writer_tb, h->writer_serial, h->equality, h->history, h->history_stores);
             const EGoldAncestry *anc = &egold_reg_stores[found].ancestry;
             /* Emit only the exact primary ancestry actually carried by
              * the memory read, including later register/memory transitions. */
@@ -925,10 +998,10 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
                     !egold_selected_source_tb(link->writer_tb) || !m->kind) break;
                 qemu_log_mask(LOG_GUEST_ERROR,
                     "egold-origin-memory-parent snapshot=%u depth=%u pc=%x serial=%" PRIu64
-                    " kind=%u op=%u src=%u mask=%u region=%u public=%x writer_pc=%x writer_tb=%x writer_serial=%" PRIu64 " equal=%u\\n",
+                    " kind=%u op=%u src=%u mask=%u region=%u public=%x writer_pc=%x writer_tb=%x writer_serial=%" PRIu64 " equal=%u history=%u history_stores=%" PRIu64 "\\n",
                     snapshots, depth, link->writer_pc, link->writer_serial,
                     m->kind, m->op, m->source_kind, m->source_mask, m->region, m->public_addr,
-                    m->writer_pc, m->writer_tb, m->writer_serial, m->equality);
+                    m->writer_pc, m->writer_tb, m->writer_serial, m->equality, m->history, m->history_stores);
                 link = m;
             }
             if (h->source_kind != 1 || !h->source_mask || h->writer_tb != 0x9219b2 ||
@@ -1001,7 +1074,7 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
     a="    observe_xram_access(addr, is_byte, true);"
     s=once(s,a,a+"""
     if (g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
-        gen_helper_egold_mem_store(addr, tcg_constant_i32(is_byte ? 1 : 2), value);
+        gen_helper_egold_mem_store(tcg_env, addr, tcg_constant_i32(is_byte ? 1 : 2), value, tcg_constant_i32(ctx->pc));
     }
     if (!is_byte && g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
         TCGLabel *skip_snapshot = gen_new_label();
