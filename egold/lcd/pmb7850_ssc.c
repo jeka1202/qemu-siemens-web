@@ -101,7 +101,7 @@ static void ssc_complete(void *opaque) {
         if (route == 1) route = 3;
     }
     if (g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0)
-        qemu_log_mask(LOG_GUEST_ERROR,"egold-ssc-dispatch route=%u bits=%u\n",route,bits);
+        qemu_log_mask(LOG_GUEST_ERROR,"egold-ssc-dispatch route=%u bits=%u virtual_ns=%" PRId64 "\n",route,bits,qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
     if(bits==12) {
         s->framed_completed++;
         s->framed_last_ns=s->deadline_ns;
