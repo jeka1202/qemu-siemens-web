@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Synthetic PCF8812 SSC/LCD integration test. This is not a firmware boot screenshot."""
+import argparse,json,pathlib,subprocess,sys,tempfile,time
+base=pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0,str(base/"windows"));sys.path.insert(0,str(base/"nor"));sys.path.insert(0,str(base/"boot"))
+from win_smoke import QMP,connect_tcp,port
+from test_w30 import qtest
+from probe_c60_fullflash import rsp
+
+def verify(binary,board):
+    report={"synthetic":True,"menu_verified":False,"checks":{}}
+    ports=set()
+    while len(ports)<3:ports.add(port())
+    qp,tp,gp=ports
+    cmd=[str(binary.resolve()),"-M","generic-board,board="+str(board.resolve()),
+         "-display","none","-monitor","none","-serial","none","-S",
+         "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
+         "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off",
+         "-gdb",f"tcp:127.0.0.1:{gp}","-qtest-log","NUL"]
+    with tempfile.TemporaryDirectory() as tmp:
+        root=pathlib.Path(tmp)
+        with (root/"qemu.log").open("w+b") as log:
+            p=subprocess.Popen(cmd,stdout=log,stderr=log,cwd=binary.resolve().parent)
+            try:
+                with connect_tcp(qp,p) as qs,connect_tcp(tp,p) as ts,connect_tcp(gp,p) as gs:
+                    q=QMP(qs);t=qtest(ts)
+                    def rw(a):return int(t(f"readw 0x{a:x}").split()[1],16)
+                    def ww(a,v):t(f"writew 0x{a:x} 0x{v:x}")
+                    def check(name,actual,expected):report["checks"][name]={"actual":actual,"expected":expected,"pass":actual==expected}
+                    def bit(a,i,val):
+                        v=rw(a);ww(a,(v|(1<<i)) if val else (v&~(1<<i)))
+                    def run():
+                        q.call("cont");time.sleep(.008);q.call("stop")
+                    # Isolate the synthetic test in real core IRAM.
+                    assert rsp(gs,"P21=8016")=="OK"
+                    ww(0xf300,0xff0d)
+                    assert rsp(gs,"P10=00f30000")=="OK"
+                    # Firmware-detected Epson pull inputs.
+                    check("P7.5 pull high",rw(0xffd0)&0x20,0x20)
+                    check("P7.7 pull high",rw(0xffd0)&0x80,0x80)
+                    bit(0xffc4,11,True);bit(0xffc6,11,True)
+                    bit(0xffd4,13,False);bit(0xffd6,13,True)
+                    bit(0xffc8,2,False);bit(0xffca,2,True);run()
+                    bit(0xffc8,2,True);run()
+                    # Original FW control value 4037, then EN bit.
+                    ww(0xffb2,0x4037);ww(0xf0b4,0);ww(0xffb2,0xc037)
+                    bit(0xffc4,11,False)
+                    def send(v,dc):
+                        bit(0xffd4,13,dc)
+                        ww(0xf0b0,v)
+                        if not (rw(0xffb2)&0x1000):raise RuntimeError("SSC not busy after TB write")
+                        run()
+                        if rw(0xffb2)&0x1000:raise RuntimeError("SSC stuck busy")
+                    def command(c,data=()):
+                        send(c,False)
+                        for b in data:send(b,True)
+                    def frame(name):
+                        file=root/(name+".ppm")
+                        q.call("screendump",{"filename":str(file),"format":"ppm"})
+                        raw=file.read_bytes()
+                        # QEMU PPM P6 header contains no comments normally.
+                        parts=raw.split(b"\n",3)
+                        assert parts[0]==b"P6"
+                        w,h=map(int,parts[1].split());assert parts[2]==b"255"
+                        pixels=parts[3]
+                        assert len(pixels)==w*h*3,(len(pixels),w,h)
+                        return w,h,pixels
+                    def sample(pixels,w,x,y):
+                        offset=(w*y+x)*3
+                        return list(pixels[offset:offset+3])
+                    OFF=[255,255,255];ON=[0,0,0]
+                    command(0x20) # active, horizontal, basic instructions
+                    command(0x0c) # normal
+                    command(0x80);command(0x40)
+                    send(0x01,True);send(0x02,True)
+                    w,h,pixels=frame("normal")
+                    check("visible C55 panel dimensions",[w,h],[101,64])
+                    check("normal page first bit",sample(pixels,w,0,0),ON)
+                    check("normal page second bit",sample(pixels,w,1,1),ON)
+                    check("normal adjacent zero",sample(pixels,w,1,0),OFF)
+                    command(0x0d)
+                    w,h,pixels=frame("inverse")
+                    check("inverse first bit",sample(pixels,w,0,0),OFF)
+                    check("inverse zero bit",sample(pixels,w,1,0),ON)
+                    command(0x09)
+                    w,h,pixels=frame("all-on")
+                    check("all segments on",set(pixels)=={0},True)
+                    command(0x08)
+                    w,h,pixels=frame("blank")
+                    check("display blank",set(pixels)=={255},True)
+                    command(0x0c)
+                    command(0x80|101);command(0x40)
+                    send(0x01,True);send(0x01,True)
+                    w,h,pixels=frame("horizontal-wrap")
+                    check("horizontal wrap to next page",sample(pixels,w,0,8),ON)
+                    command(0x22) # vertical addressing
+                    command(0x80|2);command(0x48)
+                    send(0x01,True);send(0x01,True)
+                    w,h,pixels=frame("vertical-wrap")
+                    check("vertical page8 wraps to next column",sample(pixels,w,3,0),ON)
+                    bit(0xffc8,2,False);run()
+                    bit(0xffc8,2,True);run()
+                    command(0x20);command(0x0c)
+                    w,h,pixels=frame("ram-retained")
+                    check("reset preserves DDRAM",sample(pixels,w,0,0),ON)
+                    check("reset preserves later page",sample(pixels,w,0,8),ON)
+                    report["pass"]=all(x["pass"] for x in report["checks"].values())
+                    q.call("quit")
+            except Exception as e:report["error"]=repr(e)
+            finally:
+                if p.poll() is None:
+                    p.terminate()
+                    try:p.wait(3)
+                    except subprocess.TimeoutExpired:p.kill();p.wait()
+                log.seek(0);report["log_tail"]=log.read()[-3000:].decode(errors="replace")
+    return report
+if __name__=="__main__":
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("qemu",type=pathlib.Path);ap.add_argument("board",type=pathlib.Path)
+    ap.add_argument("--report",type=pathlib.Path,required=True);a=ap.parse_args()
+    r=verify(a.qemu,a.board);out=json.dumps(r,indent=2);print(out);a.report.write_text(out+"\n")
+    assert r.get("pass"),"PCF8812 synthetic SSC/LCD test failed"
