@@ -290,6 +290,8 @@ void HELPER(egold_runtime_edge)(CPUC166State *env, uint32_t tb, uint32_t pc,
     egold_edges[egold_edges_next].pc = pc;
     egold_edges[egold_edges_next].slot = slot;
     egold_edges[egold_edges_next].target = target;
+    egold_edges[egold_edges_next].z_pc = egold_last_z_pc;
+    egold_edges[egold_edges_next].c_pc = egold_last_c_pc;
     egold_edges_next = (egold_edges_next + 1) % EGOLD_PATH_CAP;
     if (egold_edges_used < EGOLD_PATH_CAP) ++egold_edges_used;
 }
