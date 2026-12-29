@@ -5,11 +5,11 @@ Board/LCD and flash-chip variants remain hypotheses for other phone models.
 """
 import argparse,hashlib,json,pathlib,re,subprocess,tempfile,time
 from c60_identity_boot import QMP,qtest,connect_tcp,port,rsp,keypad_path
-def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False,gpio_i2c=False,p8_14_high=False,poll_status_live=False,secsi_alias=False,p7_10_low=False,p7_12_high=False,p7_13_high=False,c55_bus_break=False):
+def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False,gpio_i2c=False,p8_14_high=False,poll_status_live=False,secsi_alias=False,p7_10_low=False,p7_12_high=False,p7_13_high=False,c55_bus_break=False,c55_sram_cs2=False):
     original=flash.read_bytes()
     report={"model":model,"offline_only":True,"unchanged_image":True,"bytes":len(original),
             "sha256":hashlib.sha256(original).hexdigest(),"chip_hypothesis":chip,
-            "board_hypothesis":"C60 PMB7850 Epson profile; not verified for this model","psram_mib":psram_mib,"io_trace":io_trace,"p6_pull_mask":p6_pulls,"gpio_i2c":gpio_i2c,"p8_14_high_hypothesis":p8_14_high,"secsi_alias_hypothesis":secsi_alias,"p7_10_low_hypothesis":p7_10_low,"p7_12_high_hypothesis":p7_12_high,"p7_13_high_hypothesis":p7_13_high,"c55_bus_break":c55_bus_break,"frames":[]}
+            "board_hypothesis":"C60 PMB7850 Epson profile; not verified for this model","psram_mib":psram_mib,"io_trace":io_trace,"p6_pull_mask":p6_pulls,"gpio_i2c":gpio_i2c,"p8_14_high_hypothesis":p8_14_high,"secsi_alias_hypothesis":secsi_alias,"p7_10_low_hypothesis":p7_10_low,"p7_12_high_hypothesis":p7_12_high,"p7_13_high_hypothesis":p7_13_high,"c55_bus_break":c55_bus_break,"c55_sram_cs2_hypothesis":c55_sram_cs2,"frames":[]}
     if len(original)!=(0x800000 if chip=="intel-j3" else 0x1000000):
         report["reason"]="not_complete_for_selected_flash_geometry";return report
     report["reset_vector_far_jump"]=original[0x7fffc]==0xfa
@@ -30,6 +30,17 @@ def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True
             assert config.count("size = 0x200000")==1
             assert config.count('"A[0..19]" = "A[1..20]"')==1
             config=config.replace("size = 0x200000","size = 0x100000").replace('"A[0..19]" = "A[1..20]"','"A[0..18]" = "A[1..19]"')
+        if c55_sram_cs2:
+            # Exact C55 FW24 hardware observation: BUSCON1 inactive,
+            # BUSCON2=05ae active, ADDRSEL2=0009 (low 2 MiB window).
+            # The 512 KiB SRAM is an independent C55 board hypothesis;
+            # leave flash on CS0 and do not alter guest code or registers.
+            if chip!="intel-j3" or psram_mib!=0.5:
+                raise ValueError("CS2 SRAM trial is for C55 8 MiB/512 KiB only")
+            assert config.count('CS1 = "CS_SRAM"')==1 and 'CS2 =' not in config
+            config=config.replace('CS1 = "CS_SRAM"','CS2 = "CS_SRAM"',1)
+        if "pcf8812" in config:
+            report["board_hypothesis"]="C60-derived experimental PCF8812 panel fixture; C55 wiring unverified"
         # Independent M55 board-input hypotheses. Default C60 profile remains unchanged.
         if p7_10_low:
             assert config.count("P7_10 = 1")==1
@@ -245,6 +256,6 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
     return report
 if __name__=="__main__":
     a=argparse.ArgumentParser();a.add_argument("qemu",type=pathlib.Path);a.add_argument("board",type=pathlib.Path);a.add_argument("image",type=pathlib.Path)
-    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","intel-j3","both"),default="both");a.add_argument("--extended",action="store_true");a.add_argument("--psram-mib",type=float,choices=(0.5,1,2),default=2);a.add_argument("--no-io-trace",action="store_true");a.add_argument("--p6-pulls",type=int,choices=(0,1,2,3),default=0);a.add_argument("--status-break",action="store_true");a.add_argument("--gpio-i2c",action="store_true");a.add_argument("--p8-14-high",action="store_true");a.add_argument("--poll-status-live",action="store_true");a.add_argument("--secsi-alias",action="store_true");a.add_argument("--p7-10-low",action="store_true");a.add_argument("--p7-12-high",action="store_true");a.add_argument("--p7-13-high",action="store_true");a.add_argument("--c55-bus-break",action="store_true");x=a.parse_args()
-    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended,x.psram_mib,not x.no_io_trace,x.p6_pulls,x.status_break,x.gpio_i2c,x.p8_14_high,x.poll_status_live,x.secsi_alias,x.p7_10_low,x.p7_12_high,x.p7_13_high,x.c55_bus_break) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
+    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","intel-j3","both"),default="both");a.add_argument("--extended",action="store_true");a.add_argument("--psram-mib",type=float,choices=(0.5,1,2),default=2);a.add_argument("--no-io-trace",action="store_true");a.add_argument("--p6-pulls",type=int,choices=(0,1,2,3),default=0);a.add_argument("--status-break",action="store_true");a.add_argument("--gpio-i2c",action="store_true");a.add_argument("--p8-14-high",action="store_true");a.add_argument("--poll-status-live",action="store_true");a.add_argument("--secsi-alias",action="store_true");a.add_argument("--p7-10-low",action="store_true");a.add_argument("--p7-12-high",action="store_true");a.add_argument("--p7-13-high",action="store_true");a.add_argument("--c55-bus-break",action="store_true");a.add_argument("--c55-sram-cs2",action="store_true");x=a.parse_args()
+    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended,x.psram_mib,not x.no_io_trace,x.p6_pulls,x.status_break,x.gpio_i2c,x.p8_14_high,x.poll_status_live,x.secsi_alias,x.p7_10_low,x.p7_12_high,x.p7_13_high,x.c55_bus_break,x.c55_sram_cs2) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
     s=json.dumps(results,indent=2);x.report.write_text(s+"\n",encoding="utf-8");print(s)
