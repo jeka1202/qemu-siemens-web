@@ -5,11 +5,11 @@ Board/LCD and flash-chip variants remain hypotheses for other phone models.
 """
 import argparse,hashlib,json,pathlib,re,subprocess,tempfile,time
 from c60_identity_boot import QMP,qtest,connect_tcp,port,rsp,keypad_path
-def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False,gpio_i2c=False,p8_14_high=False,poll_status_live=False,secsi_alias=False,p7_10_low=False,p7_12_high=False,p7_13_high=False,c55_bus_break=False,c55_sram_cs2=False,narrow_cc7_trace=False,c55_peripheral_trace=False):
+def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False,gpio_i2c=False,p8_14_high=False,poll_status_live=False,secsi_alias=False,p7_10_low=False,p7_12_high=False,p7_13_high=False,c55_bus_break=False,c55_sram_cs2=False,narrow_cc7_trace=False,c55_peripheral_trace=False,c55_pcl_gate=False):
     original=flash.read_bytes()
     report={"model":model,"offline_only":True,"unchanged_image":True,"bytes":len(original),
             "sha256":hashlib.sha256(original).hexdigest(),"chip_hypothesis":chip,
-            "board_hypothesis":"C60 PMB7850 Epson profile; not verified for this model","psram_mib":psram_mib,"io_trace":io_trace,"p6_pull_mask":p6_pulls,"gpio_i2c":gpio_i2c,"p8_14_high_hypothesis":p8_14_high,"secsi_alias_hypothesis":secsi_alias,"p7_10_low_hypothesis":p7_10_low,"p7_12_high_hypothesis":p7_12_high,"p7_13_high_hypothesis":p7_13_high,"c55_bus_break":c55_bus_break,"c55_sram_cs2_hypothesis":c55_sram_cs2,"narrow_cc7_trace":narrow_cc7_trace,"c55_peripheral_trace":c55_peripheral_trace,"frames":[]}
+            "board_hypothesis":"C60 PMB7850 Epson profile; not verified for this model","psram_mib":psram_mib,"io_trace":io_trace,"p6_pull_mask":p6_pulls,"gpio_i2c":gpio_i2c,"p8_14_high_hypothesis":p8_14_high,"secsi_alias_hypothesis":secsi_alias,"p7_10_low_hypothesis":p7_10_low,"p7_12_high_hypothesis":p7_12_high,"p7_13_high_hypothesis":p7_13_high,"c55_bus_break":c55_bus_break,"c55_sram_cs2_hypothesis":c55_sram_cs2,"narrow_cc7_trace":narrow_cc7_trace,"c55_peripheral_trace":c55_peripheral_trace,"c55_pcl_gate_hypothesis":c55_pcl_gate,"frames":[]}
     if len(original)!=(0x800000 if chip=="intel-j3" else 0x1000000):
         report["reason"]="not_complete_for_selected_flash_geometry";return report
     report["reset_vector_far_jump"]=original[0x7fffc]==0xfa
@@ -64,6 +64,13 @@ def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True
             extra="\n"+("P6_12 = 1\n" if p6_pulls&1 else "")+("P6_13 = 1\n" if p6_pulls&2 else "")
             config=config.replace("[gpio.inputs]","[gpio.inputs]"+extra,1)
         flash_pins='"A[0..21]" = "A[1..22]"' if chip=="intel-j3" else '"A[0..22]" = "A[1..23]"'
+        if c55_pcl_gate:
+            if not c55_sram_cs2 or chip!="intel-j3":
+                raise ValueError("PCL gate experiment uses the C55 CS2/J3 board only")
+            assert config.count("[gpio.aliases]")==1
+            config=config.replace("[gpio.aliases]",'[gpio.aliases]\nPCL_CS0_WRITE_ALLOWED = "FLASH_WRITE_ALLOWED"',1)
+            props+=", pcl-write-gate = true"
+            flash_pins+=', PCL_WRITE_ALLOWED = "FLASH_WRITE_ALLOWED"'
         cfg.write_text(config+"""
 [peripheral.FLASH0]
 type = "cfi-flash"
@@ -257,7 +264,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     for label in ("power-off, watchdog edge is early","power-off, watchdog edge is late","LCD reset released"):
                         if label in line:counts[label]+=1
                     if "[FLASH0]" in line:
-                        for label in ("SecSi sector mode","read array mode","autoselect mode"):
+                        for label in ("SecSi sector mode","read array mode","autoselect mode","egold-pcl-blocked-write"):
                             if label in line:counts["FLASH "+label]+=1;break
                         # Count only the transaction category. Never retain
                         # an OTP/protection word, address, serial or payload.
@@ -299,6 +306,6 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
     return report
 if __name__=="__main__":
     a=argparse.ArgumentParser();a.add_argument("qemu",type=pathlib.Path);a.add_argument("board",type=pathlib.Path);a.add_argument("image",type=pathlib.Path)
-    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","intel-j3","both"),default="both");a.add_argument("--extended",action="store_true");a.add_argument("--psram-mib",type=float,choices=(0.5,1,2),default=2);a.add_argument("--no-io-trace",action="store_true");a.add_argument("--p6-pulls",type=int,choices=(0,1,2,3),default=0);a.add_argument("--status-break",action="store_true");a.add_argument("--gpio-i2c",action="store_true");a.add_argument("--p8-14-high",action="store_true");a.add_argument("--poll-status-live",action="store_true");a.add_argument("--secsi-alias",action="store_true");a.add_argument("--p7-10-low",action="store_true");a.add_argument("--p7-12-high",action="store_true");a.add_argument("--p7-13-high",action="store_true");a.add_argument("--c55-bus-break",action="store_true");a.add_argument("--c55-sram-cs2",action="store_true");a.add_argument("--narrow-cc7-trace",action="store_true");a.add_argument("--c55-peripheral-trace",action="store_true");x=a.parse_args()
-    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended,x.psram_mib,not x.no_io_trace,x.p6_pulls,x.status_break,x.gpio_i2c,x.p8_14_high,x.poll_status_live,x.secsi_alias,x.p7_10_low,x.p7_12_high,x.p7_13_high,x.c55_bus_break,x.c55_sram_cs2,x.narrow_cc7_trace,x.c55_peripheral_trace) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
+    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","intel-j3","both"),default="both");a.add_argument("--extended",action="store_true");a.add_argument("--psram-mib",type=float,choices=(0.5,1,2),default=2);a.add_argument("--no-io-trace",action="store_true");a.add_argument("--p6-pulls",type=int,choices=(0,1,2,3),default=0);a.add_argument("--status-break",action="store_true");a.add_argument("--gpio-i2c",action="store_true");a.add_argument("--p8-14-high",action="store_true");a.add_argument("--poll-status-live",action="store_true");a.add_argument("--secsi-alias",action="store_true");a.add_argument("--p7-10-low",action="store_true");a.add_argument("--p7-12-high",action="store_true");a.add_argument("--p7-13-high",action="store_true");a.add_argument("--c55-bus-break",action="store_true");a.add_argument("--c55-sram-cs2",action="store_true");a.add_argument("--narrow-cc7-trace",action="store_true");a.add_argument("--c55-peripheral-trace",action="store_true");a.add_argument("--c55-pcl-gate",action="store_true");x=a.parse_args()
+    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended,x.psram_mib,not x.no_io_trace,x.p6_pulls,x.status_break,x.gpio_i2c,x.p8_14_high,x.poll_status_live,x.secsi_alias,x.p7_10_low,x.p7_12_high,x.p7_13_high,x.c55_bus_break,x.c55_sram_cs2,x.narrow_cc7_trace,x.c55_peripheral_trace,x.c55_pcl_gate) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
     s=json.dumps(results,indent=2);x.report.write_text(s+"\n",encoding="utf-8");print(s)
