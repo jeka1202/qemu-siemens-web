@@ -292,7 +292,7 @@ static struct { bool valid; uint64_t serial; uint32_t pc, width, region, public_
 /* One additional observed source hop, not a full data-flow graph. */
 typedef struct { uint32_t kind, op, source_kind, source_mask, region, public_addr, writer_pc, writer_tb; uint64_t writer_serial; } EGoldOriginHop;
 static struct {
-    uint32_t address, width, tb, pc, kind, src_kind, src_mask, src_pc, src_tb;
+    uint32_t address, width, tb, pc, kind, op, src_kind, src_mask, src_pc, src_tb, src_region, src_public;
     uint64_t serial, src_serial;
     EGoldOriginHop source_hop;
 } egold_mem_stores[EGOLD_MEM_RING_CAP];
@@ -306,11 +306,11 @@ static struct {
     EGoldOriginHop source_hop;
 } egold_input_origin;
 #define EGOLD_REG_RING_CAP 8192
-static struct { uintptr_t addr; uint32_t width, pc, tb; uint64_t serial; EGoldOriginHop hop; } egold_reg_stores[EGOLD_REG_RING_CAP];
+static struct { uintptr_t addr; uint32_t width, pc, tb; uint64_t serial; EGoldOriginHop hop, mem_parent; } egold_reg_stores[EGOLD_REG_RING_CAP];
 static unsigned egold_reg_next, egold_reg_used;
 static uint32_t egold_mem_insn_pc, egold_mem_insn_kind, egold_mem_insn_op;
 static uint64_t egold_mem_insn_serial;
-static struct { uint32_t pc, kind, mask, writer_pc, writer_tb, region, public_addr; uint64_t serial, writer_serial; EGoldOriginHop hop; } egold_pending_source;
+static struct { uint32_t pc, kind, mask, writer_pc, writer_tb, region, public_addr; uint64_t serial, writer_serial; EGoldOriginHop hop, mem_parent; } egold_pending_source;
 
 void HELPER(egold_mem_store)(uint32_t addr, uint32_t width)
 {
@@ -320,13 +320,16 @@ void HELPER(egold_mem_store)(uint32_t addr, uint32_t width)
     egold_mem_stores[egold_mem_next].width = width;
     egold_mem_stores[egold_mem_next].tb = egold_current_tb;
     egold_mem_stores[egold_mem_next].serial = egold_tb_serial;
-    if (egold_current_tb == 0x9219b2 && egold_mem_insn_serial == egold_tb_serial) {
+    if ((egold_current_tb == 0x9219b2 || egold_current_tb == 0xdbbfae) && egold_mem_insn_serial == egold_tb_serial) {
         egold_mem_stores[egold_mem_next].pc = egold_mem_insn_pc;
         egold_mem_stores[egold_mem_next].kind = egold_mem_insn_kind;
+        egold_mem_stores[egold_mem_next].op = egold_mem_insn_op;
         if (egold_pending_source.serial == egold_tb_serial &&
             egold_pending_source.pc == egold_mem_insn_pc) {
             egold_mem_stores[egold_mem_next].src_kind = egold_pending_source.kind;
             egold_mem_stores[egold_mem_next].src_mask = egold_pending_source.mask;
+            egold_mem_stores[egold_mem_next].src_region = egold_pending_source.region;
+            egold_mem_stores[egold_mem_next].src_public = egold_pending_source.public_addr;
             egold_mem_stores[egold_mem_next].src_pc = egold_pending_source.writer_pc;
             egold_mem_stores[egold_mem_next].src_tb = egold_pending_source.writer_tb;
             egold_mem_stores[egold_mem_next].src_serial = egold_pending_source.writer_serial;
@@ -342,7 +345,7 @@ void HELPER(egold_mem_store)(uint32_t addr, uint32_t width)
  * operand observation, not a translation-time guess or data contents. */
 void HELPER(egold_mem_insn_begin)(uint32_t pc, uint32_t kind, uint32_t op)
 {
-    if (egold_current_tb != 0x9219b2) return;
+    if (egold_current_tb != 0x9219b2 && egold_current_tb != 0xdbbfae) return;
     egold_mem_insn_pc = pc;
     egold_mem_insn_kind = kind;
     egold_mem_insn_op = op;
@@ -360,12 +363,12 @@ static void egold_source_start(uint32_t pc, unsigned kind)
 
 void HELPER(egold_mem_source_sfr)(uint32_t pc)
 {
-    if (egold_current_tb == 0x9219b2) egold_source_start(pc, 3);
+    if (egold_current_tb == 0x9219b2 || egold_current_tb == 0xdbbfae) egold_source_start(pc, 3);
 }
 
 void HELPER(egold_mem_source_gpr)(void *bank, uint32_t off, uint32_t width, uint32_t pc)
 {
-    if (egold_current_tb != 0x9219b2 || !bank || width < 1 || width > 2 ||
+    if ((egold_current_tb != 0x9219b2 && egold_current_tb != 0xdbbfae) || !bank || width < 1 || width > 2 ||
         off + width > 32) return;
     egold_source_start(pc, 1);
     unsigned first = EGOLD_REG_RING_CAP;
@@ -393,7 +396,7 @@ void HELPER(egold_mem_source_gpr)(void *bank, uint32_t off, uint32_t width, uint
 
 void HELPER(egold_mem_source_address)(CPUC166State *env, uint32_t addr, uint32_t width, uint32_t pc)
 {
-    if (egold_current_tb != 0x9219b2 || width < 1 || width > 2) return;
+    if ((egold_current_tb != 0x9219b2 && egold_current_tb != 0xdbbfae) || width < 1 || width > 2) return;
     egold_source_start(pc, 2);
     /* Classify the actual source region, no new guest memory access. */
     uint32_t physical = addr & C166_ADDR_MASK;
@@ -436,6 +439,18 @@ void HELPER(egold_mem_source_address)(CPUC166State *env, uint32_t addr, uint32_t
         egold_pending_source.writer_pc = egold_mem_stores[first].pc;
         egold_pending_source.writer_tb = egold_mem_stores[first].tb;
         egold_pending_source.writer_serial = egold_mem_stores[first].serial;
+        if (egold_mem_stores[first].tb == 0xdbbfae && egold_mem_stores[first].pc) {
+            EGoldOriginHop *h = &egold_pending_source.mem_parent;
+            h->kind = egold_mem_stores[first].kind;
+            h->op = egold_mem_stores[first].op;
+            h->source_kind = egold_mem_stores[first].src_kind;
+            h->source_mask = egold_mem_stores[first].src_mask;
+            h->region = egold_mem_stores[first].src_region;
+            h->public_addr = egold_mem_stores[first].src_public;
+            h->writer_pc = egold_mem_stores[first].src_pc;
+            h->writer_tb = egold_mem_stores[first].src_tb;
+            h->writer_serial = egold_mem_stores[first].src_serial;
+        }
     }
 }
 
@@ -503,6 +518,7 @@ void HELPER(egold_gpr_write)(void *bank, uint32_t off, uint32_t width, uint32_t 
             hop->writer_pc = egold_pending_source.writer_pc;
             hop->writer_tb = egold_pending_source.writer_tb;
             hop->writer_serial = egold_pending_source.writer_serial;
+            egold_reg_stores[egold_reg_next].mem_parent = egold_pending_source.mem_parent;
         }
     }
 
@@ -843,6 +859,15 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
                 snapshots, depth, next_pc, next_serial, h->kind, h->op,
                 h->source_kind, h->source_mask, h->region, h->public_addr,
                 h->writer_pc, h->writer_tb, h->writer_serial);
+            const EGoldOriginHop *m = &egold_reg_stores[found].mem_parent;
+            if (h->source_kind == 2 && h->writer_tb == 0xdbbfae && m->kind) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                    "egold-origin-memory-parent snapshot=%u depth=%u pc=%x serial=%" PRIu64
+                    " kind=%u op=%u src=%u mask=%u region=%u public=%x writer_pc=%x writer_tb=%x writer_serial=%" PRIu64 "\\n",
+                    snapshots, depth, h->writer_pc, h->writer_serial,
+                    m->kind, m->op, m->source_kind, m->source_mask, m->region, m->public_addr,
+                    m->writer_pc, m->writer_tb, m->writer_serial);
+            }
             if (h->source_kind != 1 || !h->source_mask || h->writer_tb != 0x9219b2 ||
                 h->writer_pc >= next_pc || h->writer_serial != next_serial) break;
             next_pc = h->writer_pc;
