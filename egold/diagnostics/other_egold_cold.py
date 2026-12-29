@@ -397,7 +397,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     with debug.open('r',encoding='utf-8',errors='replace') as stream:
                         report['mmio_diff']['xbus_ram']=summarize_xbus_ram(stream,events)
                 from collections import Counter,deque
-                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];c55_cc7_marks=[];pcl_marks=[];protection_read_marks=[];ssc_control_marks=[];ssc_transmit_count=0;ssc_completion_marks=[];capcom2_access=Counter();compare_events=[];compare_programs=[];cc22_ic54_counts=Counter();hardware_access=Counter();hardware_group=Counter()
+                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];c55_cc7_marks=[];pcl_marks=[];protection_read_marks=[];ssc_control_marks=[];ssc_transmit_count=0;ssc_completion_marks=[];capcom2_access=Counter();compare_events=[];compare_programs=[];cc22_ic54_counts=Counter();hardware_access=Counter();hardware_group=Counter();undefined_autoselect=Counter();mc60_status_seen=False
                 # Hypothetical P6.12 clock / P6.13 data. Decode only standard
                 # I2C device addresses and ACK flags; never emit data payloads.
                 latch=direction=0;pull=(p6_pulls&3)<<12;prev_bits=(pull>>12)&3
@@ -498,12 +498,19 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                         if row[1].lower() in ('f050','f052','f054','f056','fe6c','ff20','ff22','ff24','f16a','f16c','f16e'):
                             capcom2_access[(row[1].lower(),row[2])]+=1
                         if not last_io or last_io[-1]!=row:last_io.append(row)
-                        if row[1].lower()=="fe8e" and row[2]=="W":fault_accesses.append({"status_write_pc":row[0],"preceding_hardware_access":list(last_io),"preceding_exi_controls":list(exi_controls)})
+                        if row[1].lower()=="fe8e" and row[2]=="W":
+                            if model.startswith("MC60 FW10") and row[0].lower()=="fbd6":mc60_status_seen=True
+                            fault_accesses.append({"status_write_pc":row[0],"preceding_hardware_access":list(last_io),"preceding_exi_controls":list(exi_controls)})
                     trap=re.search(r"c166: trap ([0-9a-fA-F]+) at ([0-9a-fA-F]+)",line)
                     if trap:sites[tuple(trap.groups())]+=1
                     for label in ("power-off, watchdog edge is early","power-off, watchdog edge is late","LCD reset released","startup mailbox command","startup mailbox completion","unimplemented DSP command"):
                         if label in line:counts[label]+=1
                     if "[FLASH0]" in line:
+                        # Native autoselect fallback logs only a public flash
+                        # register index, never the array or SecSi content.
+                        if native_flash and chip=="amd":
+                            undefined=re.search(r"\bautoselect read ([0-9a-fA-F]{2})\b",line)
+                            if undefined:undefined_autoselect[(int(undefined[1],16),not mc60_status_seen)]+=1
                         for label in ("SecSi sector mode","read array mode","autoselect mode","egold-pcl-blocked-write"):
                             if label in line:counts["FLASH "+label]+=1;break
                         # Count only the transaction category. Never retain
@@ -524,6 +531,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     if "[LCD0]" in line:
                         m=re.search(r"\bWR ([0-9a-fA-F]{2}) cd=1\b",line)
                         if m:counts["LCD command "+m.group(1).upper()]+=1
+                report["flash_undefined_autoselect_indices"]=[{"index":hex(index),"before_mc60_status":before,"count":n} for (index,before),n in undefined_autoselect.most_common(32)]
                 report["secsi_read_routes"]=[{"offset":a,"mapped":b,"backing":c,"count":n} for (a,b,c),n in secsi_routes.most_common(32)]
                 report["observed_p7_bits"]=[{"bit":int(bit),"level":int(level),"count":n} for (bit,level),n in p7_bits.items()]
                 report["observed_p7_inputs"]=dict(p7_inputs)
