@@ -50,6 +50,17 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(r["ic41_service"][0]["event"],"ack")
         self.assertEqual(len(r["translated_categories"]),1)
         self.assertEqual(r["translated_categories"][0]["encoded_mask"],4)
+    def test_mailbox_route(self):
+        r=summarize_provenance([
+          "egold-mbox-route ns=100 addr=7fe806 off=0 width=2 rw=W ctx=1 unspecified=0",
+          "egold-mbox-route ns=120 addr=ef3e off=4 width=2 rw=R ctx=0 unspecified=1",
+          "egold-mbox-route ns=130 addr=7fe806 off=0 width=2 rw=W ctx=1 unspecified=0",
+          "egold-mbox-route truncated"],[])["mailbox_routes"]
+        self.assertTrue(r["truncated"])
+        self.assertEqual(r["events"],3)
+        self.assertEqual(r["routes"][0]["cpu_context"],0)
+        self.assertEqual(r["routes"][1]["count"],2)
+        self.assertEqual(r["routes"][1]["address"],"0x7fe806")
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
