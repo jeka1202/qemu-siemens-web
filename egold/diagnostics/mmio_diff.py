@@ -495,7 +495,7 @@ VECTOR_WINDOW=re.compile(r"egold-vector-window snapshot=(\d+) index=(\d+) ns=(\d
 VECTOR_ENTRY=re.compile(r"egold-vector-entry snapshot=(\d+) window=(\d+) index=(\d+) pc=([0-9a-f]+) repeat=(\d+)",re.I)
 VECTOR_EDGE=re.compile(r"egold-vector-edge snapshot=(\d+) window=(\d+) index=(\d+) serial=(\d+) tb=([0-9a-f]+) pc=([0-9a-f]+) slot=([012345]) target=([0-9a-f]+) zpc=([0-9a-f]+) cpc=([0-9a-f]+)",re.I)
 B102_CALLER_SELECTED=frozenset((0x86b0be,0x86b0c4,0x86b0ca,0x86b0d0,0x86b0d6,0x86b0dc,0x86b0e2,0x86b0e8,0x86b0ee,0x86b0f6,0x86b0fe,0x86b106,0x86b10e,0x86b116,0x86b11e,0xdc9152,0xdc915e,0x86b202,0xdc9166,0xdc91c0,0x86b06c,0x91f53a,0x91f548,0x973fcc,0x973fce,0x91f554,0x91f556,0x91f558))
-B102_SELECTED=B102_CALLER_SELECTED | frozenset((0x91ef82,0x91ef8a,0x91ef92,0x91ef9a,0x91efa2,0x91f506,0x977b1c,0x977b1e,0x977b2a,0x977b2e,0x91f55a,0xdc91c4,0xdc9376,0xdc938a,0xdc9e62,0xdc9e66,0xdc9e6c))
+B102_SELECTED=B102_CALLER_SELECTED | frozenset((0x91ef82,0x91ef8a,0x91ef92,0x91ef9a,0x91efa2,0x91f506,0x977b1c,0x977b1e,0x977b2a,0x977b2e,0x91f55a,0xdc91c4,0xdc9376,0xdc938a,0xdc9e62,0xdc9e66,0xdc9e6c,0xdc9e74,0x86b282,0x86b28c,0x86b2be))
 B102_KINDS=frozenset(("JB","JNB","JBC","JNBS","JMPR","JMPA","JMPS","JMPI","CALLA","CALLR","CALLS","CALLI","PCALL","TRAP","RET","RETS","RETP","RETI"))
 
 def associate_path_edges(entries, edges, decoders):
@@ -670,10 +670,13 @@ GPR_WINDOW_PATTERN=re.compile(r"egold-gpr-window snapshot=(\d+) start_serial=(\d
 INPUT_ORIGIN_PATTERN=re.compile(r"egold-input-origin snapshot=(\d+) mapping=([0-7]) retained=(\d+) mask=([0-3]) same=([01]) writer_tb=([0-9a-f]+) writer_serial=(\d+)(?: writer_pc=([0-9a-f]+) kind=(\d+) src_kind=([0-3]) src_mask=([0-3]) src_pc=([0-9a-f]+) src_tb=([0-9a-f]+) src_serial=(\d+)(?: hop_kind=(\d+) hop_op=([0-8]) hop_src=([0-3]) hop_mask=([0-3]) hop_region=([0-7]) hop_public=([0-9a-f]+) hop_pc=([0-9a-f]+) hop_tb=([0-9a-f]+) hop_serial=(\d+))?)?")
 ORIGIN_CHAIN_PATTERN=re.compile(r"egold-origin-(chain|memory-parent) snapshot=(\d+) depth=(\d+) pc=([0-9a-f]+) serial=(\d+) kind=(\d+) op=([0-8]) src=([0-3]) mask=([0-3]) region=([0-7]) public=([0-9a-f]+) writer_pc=([0-9a-f]+) writer_tb=([0-9a-f]+) writer_serial=(\d+)(?: equal=([012])(?: history=([0-4]) history_stores=(\d+))?)?$")
 ORIGIN_EARLY_PATTERN=re.compile(r"egold-origin-early-entry snapshot=(\d+) root_serial=(\d+) index=(\d+) pc=([0-9a-f]+) repeat=(\d+) serial=(\d+)$")
+ORIGIN_EARLY_SUMMARY_PATTERN=re.compile(r"egold-origin-early-summary snapshot=(\d+) root_serial=(\d+) entries=(\d+) edges=(\d+) truncated=([01])$")
+ORIGIN_EARLY_EDGE_PATTERN=re.compile(r"egold-origin-early-edge snapshot=(\d+) root_serial=(\d+) index=(\d+) serial=(\d+) tb=([0-9a-f]+) pc=([0-9a-f]+) slot=([0-5]) target=([0-9a-f]+) zpc=([0-9a-f]+) cpc=([0-9a-f]+) cmp_pc=([0-9a-f]+) cmp_left=([0-2]) cmp_right=([0-5])$")
+DECISION_COMPARE_PATTERN=re.compile(r"egold-decision-compare snapshot=(\d+) root_serial=(\d+) width=([12]) equal=([01]) old_serial=(\d+) old_mask=([0-3]) old_writer_pc=([0-9a-f]+) old_writer_tb=([0-9a-f]+) old_writer_serial=(\d+) new_serial=(\d+) new_mask=([0-3]) new_writer_pc=([0-9a-f]+) new_writer_tb=([0-9a-f]+) new_writer_serial=(\d+)$")
 FIRST_INPUT_PATTERN=re.compile(r"egold-first-input snapshot=(\d+) pc=([0-9a-f]+) serial=(\d+) width=([12]) region=([1-5]) public_addr=([0-9a-f]+)")
 GPR_SOURCE_PATTERN=re.compile(r"egold-gpr-source snapshot=(\d+) pc=([0-9a-f]+) serial=(\d+) phase=(\d+) width=([12]) mask=([0-3]) writer_pc=([0-9a-f]+) writer_phase=(\d+)")
 
-def summarize_gpr_window(record, window, sources, first_input=None, input_origin=None, origin_chain=(), origin_parents=(), origin_early=None):
+def summarize_gpr_window(record, window, sources, first_input=None, input_origin=None, origin_chain=(), origin_parents=(), origin_early=None, origin_early_associations=None):
     """Selected actual translated GPR stores only, not complete memory provenance."""
     if not window:return None
     start,phase,writes,truncated=window
@@ -806,6 +809,7 @@ def summarize_gpr_window(record, window, sources, first_input=None, input_origin
                                         all(early[i-1][3]<early[i][3] for i in range(1,len(early)))):
                                         parent["earlier_path"]={"serial_linked":True,"entries":[{"pc":hex(r[1]),"repeat":r[2]} for r in early],
                                             "note":"Bounded executed TB prefix before selected immediate register write, not a full call stack."}
+                                        if ms in (origin_early_associations or {}):parent["earlier_path"].update(origin_early_associations[ms])
                                 container["memory_parent" if lsrc==2 else "register_parent"]=parent
                                 container=parent
                                 curpc,curtb,curserial=mp,lt,ms
@@ -877,6 +881,9 @@ def summarize_provenance(lines, events):
     origin_chains={}
     origin_parents={}
     origin_early={}
+    origin_early_summaries={}
+    origin_early_edges={}
+    decision_comparisons={}
     paths={}
     branch_edges=set()
     branch_decoders={}
@@ -890,6 +897,25 @@ def summarize_provenance(lines, events):
             ordinal,start,phase,writes,loss=map(int,gw.groups())
             if 1<=ordinal<=8 and 0<=phase<=7 and writes<=4096:
                 gpr_windows[ordinal]=(start,phase,writes,bool(loss))
+        dc=DECISION_COMPARE_PATTERN.search(line.strip())
+        if dc:
+            ordinal,root,width,equal,os,om,op,ot,ows,ns,nm,np,nt,nws=dc.groups()
+            ordinal,root,width,equal,os,om,op,ot,ows,ns,nm,np,nt,nws=int(ordinal),int(root),int(width),int(equal),int(os),int(om),int(op,16),int(ot,16),int(ows),int(ns),int(nm),int(np,16),int(nt,16),int(nws)
+            if 1<=ordinal<=8 and 0<os<=root<ns and max(op,ot,np,nt)<=0xffffff:
+                rows=decision_comparisons.setdefault(ordinal,{}).setdefault(root,[])
+                if len(rows)<2:rows.append((width,equal,os,om,op,ot,ows,ns,nm,np,nt,nws))
+        em=ORIGIN_EARLY_SUMMARY_PATTERN.search(line.strip())
+        if em:
+            ordinal,root,ent,edges,loss=map(int,em.groups())
+            if 1<=ordinal<=8 and 0<ent<=32 and 0<=edges<=32:
+                origin_early_summaries.setdefault(ordinal,{})[root]=(ent,edges,bool(loss))
+        ee=ORIGIN_EARLY_EDGE_PATTERN.search(line.strip())
+        if ee:
+            ordinal,root,idx,serial,tb,pc,slot,target,z,c,cmp,left,right=ee.groups()
+            ordinal,root,idx,serial,tb,pc,slot,target,z,c,cmp,left,right=int(ordinal),int(root),int(idx),int(serial),int(tb,16),int(pc,16),int(slot),int(target,16),int(z,16),int(c,16),int(cmp,16),int(left),int(right)
+            if 1<=ordinal<=8 and 0<=idx<32 and 0<serial<=root and tb in B102_SELECTED and max(pc,target,z,c,cmp)<=0xffffff:
+                rows=origin_early_edges.setdefault(ordinal,{}).setdefault(root,[])
+                if len(rows)<32:rows.append((idx,serial,tb,pc,slot,target,z,c,cmp,left,right))
         early=ORIGIN_EARLY_PATTERN.search(line.strip())
         if early:
             ordinal,root,idx,pc,repeat,serial=early.groups()
@@ -1069,6 +1095,34 @@ def summarize_provenance(lines, events):
         complete=(len(entries)==record["expected_entries"] and
                   [i for i,_,_ in entries]==list(range(len(entries))))
         runtime_complete,runtime_assoc=associate_runtime_edges(record,branch_decoders,branch_conditions,flag_writers) if complete else (False,[])
+        earlier_associations={}
+        for root,meta in origin_early_summaries.get(ordinal,{}).items():
+            early=origin_early.get(ordinal,{}).get(root,[])
+            edges=origin_early_edges.get(ordinal,{}).get(root,[])
+            ent,expected,loss=meta
+            if loss or len(early)!=ent or len(edges)!=expected:continue
+            local={"entries":[(idx,pc,repeat) for idx,pc,repeat,serial in early],
+                   "entry_serials":{idx:serial for idx,pc,repeat,serial in early},
+                   "edge_records":[r[:6] for r in edges],"expected_edges":expected,
+                   "edge_flags":{r[0]:(r[6],r[7]) for r in edges},
+                   "edge_cmp":{r[0]:(r[8],r[9],r[10]) for r in edges}}
+            ec,assoc=associate_runtime_edges(local,branch_decoders,branch_conditions,flag_writers,local["entries"])
+            earlier_associations[root]={"runtime_edges_complete":ec,"selected_edges":[r for r in assoc if int(r["from_tb"],16) in B102_SELECTED]}
+            decision=decision_comparisons.get(ordinal,{}).get(root,[])
+            if len(decision)==1:
+                width,equal,os,om,op,ot,ows,ns,nm,np,nt,nws=decision[0]
+                old_link=any(pc==0xdc9e62 and serial==os and repeat==1 for idx,pc,repeat,serial in early)
+                new_link=any(pc==0xdc9e62 and repeat==1 and record["entry_serials"].get(idx)==ns for idx,pc,repeat in entries)
+                if old_link and new_link:
+                    def src(mask,pc,tb,ws,serial):
+                        matched=mask==(1<<width)-1 and pc and tb and 0<ws<=serial
+                        return {"observed_store_bytes":mask.bit_count(),"single_observed_writer":bool(matched),
+                                "writer_pc":hex(pc) if matched else None,"writer_tb":hex(tb) if matched else None,
+                                "writer_distance":serial-ws if matched else None}
+                    earlier_associations[root]["decision_operand_comparison"]={"pc":"0xdc9e62","width":width,
+                        "serial_linked":True,"equal":bool(equal),"earlier_source":src(om,op,ot,ows,os),
+                        "final_source":src(nm,np,nt,nws,ns),"note":"Actual compared GPR backing equality only; no guest values."}
+
         linked.append({"snapshot":ordinal,"before_cc7_ns":marker-record["ns"],"relative_to_cc7_ns":record["ns"]-marker,
             "complete":complete,"entries":len(entries),"distinct_pcs":len({pc for _,pc,_ in entries}),
             "prior_blocks":[{"pc":hex(pc),"consecutive_tb_entries":n} for _,pc,n in entries[:-16]] if complete else [],
@@ -1078,7 +1132,7 @@ def summarize_provenance(lines, events):
             "caller_associations":associate_caller_edges(record,branch_decoders,branch_conditions,flag_writers) if complete else None,
             "vector_prefix_comparison":summarize_vector_windows(record,ack_times,marker,branch_decoders,branch_conditions,flag_writers) if complete else None,
             "ic41_context":summarize_ic41_context(context_records,ack_times,marker,context_truncated),
-            "gpr_provenance":summarize_gpr_window(record,gpr_windows.get(ordinal),gpr_sources.get(ordinal,[]),first_inputs.get(ordinal),input_origins.get(ordinal),origin_chains.get(ordinal,[]),origin_parents.get(ordinal,[]),origin_early.get(ordinal,{}))})
+            "gpr_provenance":summarize_gpr_window(record,gpr_windows.get(ordinal),gpr_sources.get(ordinal,[]),first_inputs.get(ordinal),input_origins.get(ordinal),origin_chains.get(ordinal,[]),origin_parents.get(ordinal,[]),origin_early.get(ordinal,{}),earlier_associations)})
     return {"source":"emulated ITC callbacks; decoder categories paired with observed CPU MMIO PCs",
             "b102_path":{"source":"bounded executed translation-block history linked to observed CC7 marker; not stack trace or instruction bytes",
                 "snapshots":len(paths),"b102_markers":len(b102_ns),"linked":linked,
