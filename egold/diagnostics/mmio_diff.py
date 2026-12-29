@@ -396,7 +396,8 @@ VECTOR_SUMMARY=re.compile(r"egold-vector-summary snapshot=(\d+) total=(\d+) reta
 VECTOR_WINDOW=re.compile(r"egold-vector-window snapshot=(\d+) index=(\d+) ns=(\d+) serial=(\d+) entries=(\d+) capped=([01])(?: edges=(\d+))?",re.I)
 VECTOR_ENTRY=re.compile(r"egold-vector-entry snapshot=(\d+) window=(\d+) index=(\d+) pc=([0-9a-f]+) repeat=(\d+)",re.I)
 VECTOR_EDGE=re.compile(r"egold-vector-edge snapshot=(\d+) window=(\d+) index=(\d+) serial=(\d+) tb=([0-9a-f]+) pc=([0-9a-f]+) slot=([012345]) target=([0-9a-f]+) zpc=([0-9a-f]+) cpc=([0-9a-f]+)",re.I)
-B102_SELECTED=frozenset((0x91ef82,0x91ef8a,0x91ef92,0x91ef9a,0x91efa2,0x91f506,0x977b1c,0x977b1e,0x977b2a,0x977b2e,0x91f55a,0xdc91c4,0xdc9376,0xdc938a,0xdc9e62,0xdc9e66,0xdc9e6c))
+B102_CALLER_SELECTED=frozenset((0xdc9152,0xdc915e,0x86b202,0xdc9166,0xdc91c0,0x86b06c,0x91f53a,0x91f548,0x973fcc,0x973fce,0x91f554,0x91f556,0x91f558))
+B102_SELECTED=B102_CALLER_SELECTED | frozenset((0x91ef82,0x91ef8a,0x91ef92,0x91ef9a,0x91efa2,0x91f506,0x977b1c,0x977b1e,0x977b2a,0x977b2e,0x91f55a,0xdc91c4,0xdc9376,0xdc938a,0xdc9e62,0xdc9e66,0xdc9e6c))
 B102_KINDS=frozenset(("JB","JNB","JBC","JNBS","JMPR","JMPA","JMPS","JMPI","CALLA","CALLR","CALLS","CALLI","PCALL","TRAP","RET","RETS","RETP","RETI"))
 
 def associate_path_edges(entries, edges, decoders):
@@ -424,10 +425,10 @@ def associate_path_edges(entries, edges, decoders):
                        "candidates":candidates[:8],"candidate_count":len(candidates)})
     return result
 
-def associate_runtime_edges(record, decoders, conditions, flag_writers=None):
+def associate_runtime_edges(record, decoders, conditions, flag_writers=None, entries=None):
     flag_writers=flag_writers or {}
     """Match actual selected exit helper by exact TB serial and next entry."""
-    entries=record["entries"][-16:]
+    if entries is None:entries=record["entries"][-16:]
     serials=record["entry_serials"]
     edges=record["edge_records"]
     if record["expected_edges"] is None:
@@ -465,6 +466,23 @@ def associate_runtime_edges(record, decoders, conditions, flag_writers=None):
                     "right":("unknown","immediate","internal_ram_address","xbus_ram_region","selected_mmio_address","other_memory_address")[cmp[2]]}
         result.append(row)
     return complete,result
+
+def associate_caller_edges(record, decoders, conditions, flag_writers):
+    """Exact selected exits before final IC41, separate from resumed path."""
+    entries=record["entries"]
+    vector_indices=[i for i,(_,pc,_) in enumerate(entries) if pc==0xa4]
+    if not vector_indices:return {"complete":False,"edges":[]}
+    # Include vector entry to expose the asynchronous final boundary, without
+    # claiming it is a normal direct branch destination.
+    prefix=entries[:vector_indices[-1]+1]
+    complete,rows=associate_runtime_edges(record,decoders,conditions,flag_writers,prefix)
+    selected=[r for r in rows if int(r["from_tb"],16) in B102_CALLER_SELECTED]
+    for r in selected:
+        if r["next_tb"]=="0xa4":
+            r["asynchronous_vector_boundary"]=True
+    # A matching far-call instruction and observed target, plus its eventual
+    # resumed PC, can establish a concrete call site; no full stack inferred.
+    return {"complete":complete,"edges":selected}
 
 def vector_edge_associations(window, decoders, conditions, flag_writers):
     """Associate selected runtime exits with exact consecutive vector-prefix TBs."""
@@ -746,6 +764,7 @@ def summarize_provenance(lines, events):
             "last_blocks":[{"pc":hex(pc),"consecutive_tb_entries":n} for _,pc,n in entries[-16:]] if complete else [],
             "edge_associations":associate_path_edges(entries[-16:],branch_edges,branch_decoders) if complete else [],
             "runtime_edges_complete":runtime_complete,"runtime_associations":runtime_assoc,
+            "caller_associations":associate_caller_edges(record,branch_decoders,branch_conditions,flag_writers) if complete else None,
             "vector_prefix_comparison":summarize_vector_windows(record,ack_times,marker,branch_decoders,branch_conditions,flag_writers) if complete else None,
             "ic41_context":summarize_ic41_context(context_records,ack_times,marker,context_truncated)})
     return {"source":"emulated ITC callbacks; decoder categories paired with observed CPU MMIO PCs",
