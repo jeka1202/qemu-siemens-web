@@ -1,0 +1,64 @@
+name: E-Gold A55 FW09 public vendor image comparison
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-a55-vendor-reference.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compare original vendor-programmed bytes only, offline
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory working | Out-Null
+          Set-Location working
+          try {
+            curl.exe -fLsS --retry 2 --max-time 90 -o a55-fw09.fls 'https://firmware.center/firmware/Siemens/A55%20%28Piranha%29/Flash%20Files/v.09/ff/SIEMENS%20A55%20LG7%20V9%20-%2000800000.FLS'
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash a55-fw09.fls -Algorithm SHA256).Hash.ToLower() -ne '7e7b1eb018dc2eb26dd41fda3565fab0f12d368a833825c0b189bb42394afe61') { throw "Original test image mismatch" }
+            curl.exe -fLsS --retry 2 --max-time 90 -o A55_090701w.EXE 'https://firmware.center/firmware/Siemens/A55%20%28Piranha%29/Flash%20Files/v.09/A55_090701w.EXE'
+            if ($LASTEXITCODE -ne 0) { throw "Vendor updater unavailable" }
+            # Parse the archived UPDATE bytes, never execute the EXE. Suppress
+            # unsanitized parser stdout and compare only official programmed bytes.
+            npx --yes @sie-js/siemens-fw-tool@1.1.2 unpack-exe A55_090701w.EXE unpacked *> parser.log
+            if ($LASTEXITCODE -ne 0) { throw "Archived updater format not recognized by pinned parser" }
+            $n=0
+            Get-ChildItem unpacked -Recurse -File | Where-Object { $_.Extension -in '.xbz','.xbi','.xbb','.exci','.exbi' } | ForEach-Object {
+              npx --yes @sie-js/siemens-fw-tool@1.1.2 fw2bin "$($_.FullName)" "candidate-$n.bin" *> conversion.log
+              if ($LASTEXITCODE -eq 0) { $n++ }
+            }
+            @'
+          import pathlib,json,hashlib
+          dump=pathlib.Path("a55-fw09.fls").read_bytes()
+          assert len(dump)==0x800000
+          rows=[]
+          for path in sorted(pathlib.Path(".").glob("candidate-*.bin")):
+              vendor=path.read_bytes()
+              for base in (0,0x800000):
+                  if base>=len(vendor): continue
+                  area=vendor[base:base+len(dump)]
+                  blocks=[]
+                  for off in range(0,len(area),0x100000):
+                      v=area[off:off+0x100000]; d=dump[off:off+len(v)]
+                      programmed=sum(b!=255 for b in v)
+                      equal=sum(a==b for a,b in zip(v,d) if a!=255)
+                      if programmed: blocks.append({"region_index":off//0x100000,"programmed":programmed,"matching":equal})
+                  rows.append({"candidate":path.name,"vendor_size":len(vendor),"candidate_base":base,"blocks":blocks,"programmed":sum(b["programmed"] for b in blocks),"matching":sum(b["matching"] for b in blocks)})
+          print(json.dumps({"test":"A55 FW09 vendor programmed-byte comparison only","updater_sha256":hashlib.sha256(pathlib.Path("A55_090701w.EXE").read_bytes()).hexdigest(),"candidates":rows,"original_unchanged":hashlib.sha256(dump).hexdigest()=="7e7b1eb018dc2eb26dd41fda3565fab0f12d368a833825c0b189bb42394afe61"},indent=2))
+          '@ | Set-Content -Encoding utf8 compare.py
+            python compare.py
+            if ($LASTEXITCODE -ne 0) { throw "Comparison failed" }
+          } finally {
+            Set-Location ..
+            Remove-Item -LiteralPath working -Recurse -Force
+          }
