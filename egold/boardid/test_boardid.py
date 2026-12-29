@@ -9,7 +9,7 @@ from win_smoke import QMP,connect_tcp,port
 from test_w30 import qtest
 from probe_c60_fullflash import rsp
 
-def verify(binary,board):
+def verify(binary,board,split_exi=False):
     report={"reference":"egold-dev unit/ram-map/test.c","checks":{}}
     ports=set()
     while len(ports)<3: ports.add(port())
@@ -151,7 +151,11 @@ def verify(binary,board):
                             if kind=="child<c166-scu>":scu=child;break
                             todo.append(child)
                     assert scu,"SCU QOM object unavailable"
-                    def exi(n,v):t(f"set_irq_in {scu} EXI {n} {v}")
+                    def exi(n,v):
+                        # The native upstream exposes separate A/B pins; the
+                        # older backport additionally has a combined EXI adapter.
+                        pin,idx=(("EXA",n) if n<8 else ("EXB",n-8)) if split_exi else ("EXI",n)
+                        t(f"set_irq_in {scu} {pin} {idx} {v}")
                     def irq6():return readw(0xff94)&0x80
                     check("EXICON reset",readw(0xf1c0),0)
                     check("EXISEL reset",readw(0xf1da),0)
@@ -186,6 +190,6 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path)
     p.add_argument("--report",type=pathlib.Path,required=True)
-    a=p.parse_args();r=verify(a.qemu,a.board);s=json.dumps(r,indent=2)
+    p.add_argument("--split-exi",action="store_true");a=p.parse_args();r=verify(a.qemu,a.board,a.split_exi);s=json.dumps(r,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8");print(s)
     assert r.get("pass"),"hardware SRAM overlay regression test failed"
