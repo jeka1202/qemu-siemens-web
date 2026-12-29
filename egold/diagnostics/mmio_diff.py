@@ -196,7 +196,7 @@ def summarize_xbus_ram(lines, events):
                 rises.append(e.ns)
             pulse=bit
     from bisect import bisect_left,bisect_right
-    writes.sort()
+    writes.sort(key=lambda item:item[0])  # keep callback log order at equal timestamps
     times=[t for t,_,_ in writes]
     preceding=[]
     for i,ns in enumerate(rises):
