@@ -99,6 +99,19 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(signature["count"],2)
         self.assertEqual([x["offset"] for x in signature["offsets"]],[0x14,0x10])
         self.assertEqual(signature["last_write_lead_ns"],[10000,10000])
+    def test_xbus_cpu_accesses(self):
+        events=[Access(0,1,0xf1b2,2,"W",0),Access(100000,1,0xf1b2,2,"W",8),
+                Access(100001,1,0xf1b2,2,"W",0),Access(300000,1,0xf1b2,2,"W",8)]
+        r=summarize_xbus_ram(["egold-xbus-cpu ns=90000 off=ae width=2 rw=R",
+            "egold-xbus-cpu ns=110000 off=b0 width=2 rw=R",
+            "egold-xbus-cpu ns=120000 off=b2 width=2 rw=W",
+            "egold-xbus-cpu ns=130000 off=400 width=2 rw=R"],events)
+        cpu=r["cpu_data_access"]
+        self.assertEqual(cpu["rw_counts"],{"R":2,"W":1})
+        self.assertEqual(cpu["read_100us_before_pulse"]["total"],1)
+        self.assertEqual(cpu["read_100us_after_pulse"]["total"],1)
+        self.assertEqual(r["pulse_intervals"]["median_ns"],200000)
+        self.assertFalse(cpu["truncated"])
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
