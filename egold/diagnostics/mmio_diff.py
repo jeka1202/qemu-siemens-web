@@ -15,8 +15,12 @@ def summarize_pcf8812(lines):
     """Payload-free accepted DDRAM byte count across observed reset epochs."""
     explicit_resets=implicit_resets=samples=total=max_epoch=current=0
     select_events=cd_events=route_calls=0
-    route=Counter()
+    route=Counter();ssc_dispatch=Counter()
     for line in lines:
+        dispatch=re.search(r"\begold-ssc-dispatch route=([012]) bits=(\d+)\b",line)
+        if dispatch and 1<=int(dispatch[2])<=16:
+            ssc_dispatch[(int(dispatch[1]),int(dispatch[2]))]+=1
+            continue
         if re.search(r"\begold-pcf8812-select selected=[01]\b",line):
             select_events+=1
             continue
@@ -53,6 +57,10 @@ def summarize_pcf8812(lines):
             "trace_observed":bool(explicit_resets or samples or route_calls or select_events or cd_events),
             "routing":{"select_transitions":select_events,"cd_transitions":cd_events,"target_calls":route_calls,
                        **{key:route[key] for key in ("selected_words","deselected_words","selected_command_words","selected_data_words","selected_reset_words","selected_framed_words")}},
+            "ssc_dispatch":{"completed":sum(ssc_dispatch.values()),
+                            "categories":[{"route":("loopback","external_bus","unsupported")[r],"bits":b,"count":n}
+                                          for (r,b),n in sorted(ssc_dispatch.items())],
+                            "note":"SSC model completion decisions; not physical device evidence."},
             "note":"Counts accepted by the emulated panel; not physical hardware or a recognizable frame."}
 
 ADDRESSES = frozenset((0xe806, 0xef3a, 0xef3e, 0xf1b2, 0xffd8, 0xf1d4, 0xff9a))
