@@ -1,0 +1,62 @@
+name: E-Gold MC60 FW10 native AMD unchanged boot
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-mc60-native-amd.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mc60:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.106a-new-upstream-win-x64
+          run-id: 52630481852
+          github-token: ${{ github.token }}
+      - name: Optional OCR
+        continue-on-error: true
+        run: choco install tesseract --no-progress -y
+      - name: Test only the previously approved MC60 FW10 image
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = "Siemens-EGold-0.106a-new-upstream-win-x64.zip"
+          $expected = (Get-Content "$zip.sha256").Split(' ')[0]
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Artifact checksum mismatch" }
+          Expand-Archive $zip dist
+          $root = "dist/Siemens-EGold-0.106a-new-upstream-win-x64"
+          $archive="mc60-v10.rar"
+          $img="extracted/MC60lg91Sw10_00-100_FF.bin"
+          $hash="7dcd3fb27c56109450deb28f4a9a4b68fe83dae26587601aaa66f592e1398bdb"
+          try {
+            curl.exe -fLsS --retry 2 --max-time 120 -o $archive 'https://firmware.center/firmware/Siemens/MC60%20%28Maguro%29/Flash%20Files/v.10.rar'
+            if ($LASTEXITCODE -ne 0) { throw "Archive unavailable" }
+            & "C:\Program Files\7-Zip\7z.exe" e -y -oextracted $archive '-ir!MC60lg91Sw10_00-100_FF.bin' | Out-Null
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path $img) -or (Get-Item $img).Length -ne 16777216) { throw "Selected image missing or incomplete" }
+            if ((Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Original test image mismatch" }
+            # Previously explored model-specific input hypothesis, unchanged
+            # original flash. Official C60-derived I2C/PMIC and flash model;
+            # no legacy read alias or additional protected-data inputs.
+            python "$root/egold/diagnostics/other_egold_cold.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" $img --model "MC60 FW10 native AMD candidate" --chip amd --p8-14-high --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --capcom2-start-reload --inspect-frame --tcg-cache-mib 32 --host-timeout 120 --report mc60-native-status.json
+            if ($LASTEXITCODE -ne 0) { throw "MC60 observation failed" }
+            if ((Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Original image changed" }
+            $s=(Get-Content mc60-native-status.json -Raw | ConvertFrom-Json)[0]
+            if (!$s.unchanged_image) { throw "Original changed" }
+          } finally {
+            Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath extracted -Recurse -Force -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-MC60-FW10-native-status-only
+          path: mc60-native-status.json
+          if-no-files-found: ignore
+          retention-days: 7
