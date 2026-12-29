@@ -1,0 +1,55 @@
+name: E-Gold SSC guest-delimited bit count comparison
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-ssc-guest-count.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - run: 52443655113
+            artifact: Siemens-EGold-0.59-new-upstream-win-x64
+            expected: missing
+          - run: 52446533793
+            artifact: Siemens-EGold-0.60-new-upstream-win-x64
+            expected: working
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          name: ${{ matrix.artifact }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        env:
+          ARTIFACT: ${{ matrix.artifact }}
+          EXPECTED: ${{ matrix.expected }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = $env:ARTIFACT
+          $expected = (Get-Content "$name.zip.sha256").Split(' ')[0]
+          if ((Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Archive SHA mismatch" }
+          Expand-Archive "$name.zip" dist
+          $root = "dist/$name"
+          python egold/lcd/test_ssc_bit_count.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report ssc-count.json
+          $code = $LASTEXITCODE
+          $result = Get-Content ssc-count.json -Raw | ConvertFrom-Json
+          if ($env:EXPECTED -eq "missing") {
+            if ($code -eq 0 -or $result.harness_error -or -not $result.checks.'slow frame busy at all interior samples' -or -not $result.checks.'frame completes' -or -not $result.checks.'loopback data preserved' -or $result.checks.'operational bit count changes during shift') { throw "Baseline did not isolate the missing bit counter" }
+          } elseif ($code -ne 0) { throw "Candidate bit count remains unverified" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-SSC-count-${{ matrix.expected }}
+          path: ssc-count.json
