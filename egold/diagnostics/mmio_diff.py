@@ -14,7 +14,25 @@ from pathlib import Path
 def summarize_pcf8812(lines):
     """Payload-free accepted DDRAM byte count across observed reset epochs."""
     explicit_resets=implicit_resets=samples=total=max_epoch=current=0
+    select_events=cd_events=route_calls=0
+    route=Counter()
     for line in lines:
+        if re.search(r"\begold-pcf8812-select selected=[01]\b",line):
+            select_events+=1
+            continue
+        if re.search(r"\begold-pcf8812-cd command=[01]\b",line):
+            cd_events+=1
+            continue
+        transfer=re.search(r"\begold-pcf8812-route selected=([01]) command=([01]) reset=([01]) framed=([012]) words=(\d+)\b",line)
+        if transfer:
+            selected,command,reset,framed,words=map(int,transfer.groups())
+            route_calls+=1
+            route["selected_words" if selected else "deselected_words"]+=words
+            if selected:
+                route["selected_command_words" if command else "selected_data_words"]+=words
+                if reset:route["selected_reset_words"]+=words
+                if framed==1:route["selected_framed_words"]+=words
+            continue
         if re.search(r"\begold-pcf8812-reset\b",line):
             explicit_resets+=1
             current=0
@@ -32,7 +50,9 @@ def summarize_pcf8812(lines):
     return {"reset_events":explicit_resets,"implicit_counter_resets":implicit_resets,
             "aggregate_samples":samples,"accepted_bytes_observed":total,
             "max_bytes_per_observed_epoch":max_epoch,"final_epoch_bytes":current,
-            "trace_observed":bool(explicit_resets or samples),
+            "trace_observed":bool(explicit_resets or samples or route_calls or select_events or cd_events),
+            "routing":{"select_transitions":select_events,"cd_transitions":cd_events,"target_calls":route_calls,
+                       **{key:route[key] for key in ("selected_words","deselected_words","selected_command_words","selected_data_words","selected_reset_words","selected_framed_words")}},
             "note":"Counts accepted by the emulated panel; not physical hardware or a recognizable frame."}
 
 ADDRESSES = frozenset((0xe806, 0xef3a, 0xef3e, 0xf1b2, 0xffd8, 0xf1d4, 0xff9a))
