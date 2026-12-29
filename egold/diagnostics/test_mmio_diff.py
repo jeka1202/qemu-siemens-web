@@ -142,6 +142,15 @@ class TestDiff(unittest.TestCase):
         p=summarize_provenance(rows[:2]+rows[3:],[])["b102_path"]
         self.assertFalse(p["linked"][0]["complete"])
         self.assertEqual(p["linked"][0]["last_blocks"],[])
+    def test_post_store_history(self):
+        rows=["egold-c55-cc7 virtual_ns=150 pc=dc9e6c code=b102",
+              "egold-b102-path ns=200 snapshot=1 expected_pc=dc9e6c entries=1",
+              "egold-b102-path-entry snapshot=1 index=0 pc=dc9e60 repeat=1"]
+        p=summarize_provenance(rows,[])["b102_path"]
+        self.assertTrue(p["linked"][0]["complete"])
+        self.assertEqual(p["linked"][0]["relative_to_cc7_ns"],50)
+        rows[0]=rows[0].replace("pc=dc9e6c","pc=dc9e60")
+        self.assertEqual(summarize_provenance(rows,[])["b102_path"]["linked"],[])
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
