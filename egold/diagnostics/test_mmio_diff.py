@@ -87,6 +87,18 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(r["writes_between_pulses"]["total"],1)
         self.assertEqual(r["before_first_bit3"],1)
         self.assertEqual(r["after_last_bit3"],0)
+    def test_xbus_ordered_signature(self):
+        events=[Access(0,1,0xf1b2,2,"W",0),Access(200000,1,0xf1b2,2,"W",8),
+                Access(200001,1,0xf1b2,2,"W",0),Access(250000,1,0xf1b2,2,"W",8)]
+        r=summarize_xbus_ram(["egold-xbus-ram ns=190000 off=14 width=2",
+             "egold-xbus-ram ns=190000 off=10 width=2",
+             "egold-xbus-ram ns=240000 off=14 width=2",
+             "egold-xbus-ram ns=240000 off=10 width=2"],events)
+        self.assertEqual(r["preceding_signature_count"],1)
+        signature=r["preceding_signatures"][0]
+        self.assertEqual(signature["count"],2)
+        self.assertEqual([x["offset"] for x in signature["offsets"]],[0x14,0x10])
+        self.assertEqual(signature["last_write_lead_ns"],[10000,10000])
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
