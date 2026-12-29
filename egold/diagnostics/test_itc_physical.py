@@ -20,8 +20,10 @@ N=(0x00cc,);RETI=(0x00fb,)
 def ic(i):return 0xff78+2*i
 def control(level,group=0,pending=False):return 0x40|(level<<2)|group|(0x80 if pending else 0)
 
-def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physical_mirror_backing=False,marker_base=0xfd00):
+def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physical_mirror_backing=False,marker_base=0xfd00,main_address=None,handler_address=None):
     if marker_base not in (0xfd00,0xf700):raise ValueError("unsupported diagnostic marker page")
+    if main_address is not None and main_address not in (0xf800,0xfb00):raise ValueError("unsupported main address")
+    if handler_address is not None and handler_address not in (0xf900,0xfc00,0xfc02,0xfc04,0xfc08,0xfc10,0xfc20):raise ValueError("unsupported handler address")
     out={"marker_base":hex(marker_base),"case":kind,"second_level":second_level,"direct_code":direct_code,"physical_mirror_backing":physical_mirror_backing,"vcpu_timers":vcpu_timers,"checks":{}}
     ports=set()
     while len(ports)<3:ports.add(port())
@@ -50,7 +52,8 @@ def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physi
                 ww(0xfe18,0x000a);ww(0xff14,0x0480);reg(0x21,0x9680)
                 reg(0x15,3);reg(0x19,0xfa00);reg(0x1a,0xfd60)
                 reg(0x1b,0xf600);reg(0x1c,0xfdfe);reg(0x11,0)
-                handler_base=0xfc00 if physical_mirror_backing else 0xf900 if direct_code else 0xf400
+                handler_base=handler_address if handler_address is not None else (0xfc00 if physical_mirror_backing else 0xf900 if direct_code else 0xf400)
+                out['handler_base']=hex(handler_base)
                 for i in range(3):
                     ww(ic(i),0)
                     for a in (marker_base,(marker_base+0x10),(marker_base+0x20)):ww(a+2*i,0xbeef)
@@ -77,7 +80,8 @@ def run(binary,board,kind,second_level,direct_code=False,vcpu_timers=False,physi
                     main=mov_imm(4,0)+bitop(0xff10,11,True)+N*8+bitop(ic(0),7,True)
                     if kind=="cancel":main+=bitop(0xff10,11,False)+add_imm(4,1)*32+N*3
                     else:main+=add_imm(4,1)*32+bitop(0xff10,11,False)+N*3
-                start=0xfb00 if physical_mirror_backing else 0xf800 if direct_code else 0xf300;end=start+2*len(main)
+                start=main_address if main_address is not None else (0xfb00 if physical_mirror_backing else 0xf800 if direct_code else 0xf300)
+                out['main_address']=hex(start);end=start+2*len(main)
                 program(start,main+N)
                 reg(0x10,start,4)
                 assert rsp(gs,f"Z0,{end:x},2")=="OK"
