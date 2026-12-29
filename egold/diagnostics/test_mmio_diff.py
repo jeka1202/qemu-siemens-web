@@ -1,5 +1,5 @@
 import unittest
-from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram, vector_edge_associations, summarize_ic41_context, associate_caller_edges
+from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram, vector_edge_associations, summarize_ic41_context, associate_caller_edges, summarize_gpr_window
 
 def line(ns,pc,addr,width,rw,value):
     return f"egold-mmio ns={ns} pc={pc:x} addr={addr:x} width={width} rw={rw} value={value:x}"
@@ -286,6 +286,22 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(p["edges"][0]["association"],"executed_match")
         self.assertTrue(p["edges"][-1]["asynchronous_vector_boundary"])
         self.assertEqual(p["edges"][-1]["association"],"target_mismatch")
+    def test_gpr_provenance_links_selected_cmp_serial(self):
+        record={"entries":[(0,0xdc9152,1),(1,0xdc9166,1),(2,0xdc91c4,1)],
+                "entry_serials":{0:10,1:20,2:30}}
+        src=[(0xdc9168,20,3,2,3,0x86b202,2),(0xdc91d4,30,7,2,3,0x91f558,4)]
+        a=summarize_gpr_window(record,(10,7,64,False),src)
+        self.assertTrue(a["complete"])
+        self.assertEqual(a["sources"][0]["writer_phase"],"first_call")
+        self.assertEqual(a["sources"][1]["writer_phase"],"second_call")
+        a=summarize_gpr_window(record,(10,7,64,True),src)
+        self.assertFalse(a["complete"])
+        self.assertIsNone(a["sources"][0]["writer_pc"])
+        a=summarize_gpr_window(record,(10,7,64,False),[src[0],(0xdc91d4,31,7,2,3,0x91f558,4)])
+        self.assertFalse(a["complete"])
+        a=summarize_gpr_window(record,(10,7,64,False),[src[0],(0xdc91d4,30,7,2,1,0,0)])
+        self.assertTrue(a["complete"])
+        self.assertFalse(a["sources"][1]["single_observed_writer"])
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
