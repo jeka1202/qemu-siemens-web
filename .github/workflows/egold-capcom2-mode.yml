@@ -1,4 +1,4 @@
-name: E-Gold CAPCOM2 actual reload relation
+name: E-Gold 0.65 remaining hardware window observation
 on:
   push:
     branches: [egold-experimental]
@@ -12,16 +12,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        trace: [light]
+        trace: [itc]
     runs-on: windows-2025
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          run-id: 52455092598
+          run-id: 52456618613
           github-token: ${{ github.token }}
-          name: Siemens-EGold-0.64-new-upstream-win-x64
+          name: Siemens-EGold-0.65-new-upstream-win-x64
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -30,7 +30,7 @@ jobs:
           TRACE_MODE: ${{ matrix.trace }}
         run: |
           $ErrorActionPreference = "Stop"
-          $name = "Siemens-EGold-0.64-new-upstream-win-x64"
+          $name = "Siemens-EGold-0.65-new-upstream-win-x64"
           $expected = (Get-Content "$name.zip.sha256").Split(' ')[0]
           if ((Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Archive SHA mismatch" }
           Expand-Archive "$name.zip" dist
@@ -43,7 +43,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "C55 archive unavailable" }
             $hash = "e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f"
             if ((Get-Item c55-test.bin).Length -ne 8388608 -or (Get-FileHash c55-test.bin -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "C55 image mismatch" }
-            python egold/diagnostics/other_egold_cold.py $qemu "$root/pcf8812-synthetic.toml" c55-test.bin --model "C55 FW24 PCF candidate CAPCOM2 counters" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --c55-peripheral-trace --poll-status-live --vcpu-timers --capcom2-live-mode --virtual-key-hold @trace --report c55-capcom2-counter.json
+            python egold/diagnostics/other_egold_cold.py $qemu "$root/pcf8812-synthetic.toml" c55-test.bin --model "C55 FW24 PCF candidate CAPCOM2 counters" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --c55-peripheral-trace --poll-status-live --vcpu-timers --capcom2-live-mode --virtual-key-hold --capcom2-start-reload --hardware-aggregate @trace --report c55-capcom2-counter.json
             if ($LASTEXITCODE -ne 0) { throw "C55 read-only observation failed" }
             if ((Get-FileHash c55-test.bin -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Original image changed" }
           } finally {
@@ -52,6 +52,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EGold-CAPCOM2-reload-${{ matrix.trace }}
+          name: EGold-065-hardware-window-${{ matrix.trace }}
           path: |
             c55-capcom2-counter.json
