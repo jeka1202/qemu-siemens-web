@@ -82,14 +82,14 @@ static bool egold_b102_selected_tb(DisasContext *ctx) {
     }
 }
 
-static void egold_b102_decoder(DisasContext *ctx, const char *kind) {
+static void egold_b102_decoder(DisasContext *ctx, const char *kind, int cc, int extended) {
     static unsigned count;
     if (!egold_b102_selected_tb(ctx)) return;
     if (count < 1024) {
         ++count;
         qemu_log_mask(LOG_GUEST_ERROR,
-            "egold-b102-decoder tb=%06x pc=%06x kind=%s\n",
-            (unsigned)ctx->base.pc_first, ctx->pc, kind);
+            "egold-b102-decoder tb=%06x pc=%06x kind=%s cc=%d extended=%d\n",
+            (unsigned)ctx->base.pc_first, ctx->pc, kind, cc, extended);
     } else if (count == 1024) {
         ++count;
         qemu_log_mask(LOG_GUEST_ERROR, "egold-b102-flow truncated\n");
@@ -109,16 +109,33 @@ static void egold_b102_edge(DisasContext *ctx, unsigned slot, uint32_t target) {
         qemu_log_mask(LOG_GUEST_ERROR, "egold-b102-flow truncated\n");
     }
 }
-'''+a+'\n    egold_b102_edge(ctx, slot, target);')
+
+static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 target) {
+    if (egold_b102_selected_tb(ctx)) {
+        gen_helper_egold_runtime_edge(tcg_env,
+            tcg_constant_i32(ctx->base.pc_first), tcg_constant_i32(ctx->pc),
+            tcg_constant_i32(slot), target);
+    }
+}
+'''+a+'\n    egold_b102_edge(ctx, slot, target);\n    egold_b102_emit_runtime(ctx, slot, tcg_constant_i32(target));')
     a="static void jump_indirect(DisasContext *ctx, TCGv_i32 target) {"
     s=once(s,a,a+"\n    egold_b102_edge(ctx, 2, 0);") # 2 denotes indirect, no target value
+    # The helper is emitted into the chosen runtime path, not into insn_start.
+    a="    gen_set_label(valid);\n    store_ext_state(ctx);\n    tcg_gen_mov_i32(cpu_pc, target);"
+    s=once(s,a,"    gen_set_label(valid);\n    egold_b102_emit_runtime(ctx, 2, target);\n    store_ext_state(ctx);\n    tcg_gen_mov_i32(cpu_pc, target);")
+    a="        case DISAS_UPDATE:\n            store_ext_state(ctx);"
+    s=once(s,a,"        case DISAS_UPDATE:\n            egold_b102_emit_runtime(ctx, 3, tcg_constant_i32(ctx->next_pc));\n            store_ext_state(ctx);")
+    a="        case DISAS_EXIT:\n            store_ext_state(ctx);"
+    s=once(s,a,"        case DISAS_EXIT:\n            egold_b102_emit_runtime(ctx, 4, tcg_constant_i32(ctx->next_pc));\n            store_ext_state(ctx);")
     branch_kinds={"JB","JNB","JBC","JNBS","JMPR","JMPA","JMPS","JMPI",
                   "CALLA","CALLR","CALLS","CALLI","PCALL","TRAP",
                   "RET","RETS","RETP","RETI"}
     def flow_annotate(m):
         name=m.group(1)
         if name not in branch_kinds:return m.group(0)
-        return m.group(0)+f'\n    egold_b102_decoder(ctx, "{name}");'
+        cc="a->cond" if name in ("JMPR","JMPA","JMPI","CALLA","CALLI") else "-1"
+        ext="a->extended" if name in ("JMPA","CALLA") else "-1"
+        return m.group(0)+f'\n    egold_b102_decoder(ctx, "{name}", {cc}, {ext});'
     s=re.sub(r"static bool trans_([A-Z][A-Za-z0-9_]*)\(DisasContext \*ctx, arg_[A-Za-z0-9_]+ \*[A-Za-z_][A-Za-z0-9_]*\) \{",flow_annotate,s)
     # Identify only instruction categories at those fixed access sites.
     masks={"BSET":"1u << a->q","BCLR":"1u << a->q",
