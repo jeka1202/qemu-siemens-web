@@ -28,7 +28,27 @@ def apply(root):
     # for the virtual CAPCOM1 device; only known CC7 diagnostic codes emitted.
     if s.count(a)!=1:raise RuntimeError("Existing hardware diagnostic anchor missing")
     at=s.index(a)
-    s=s[:at]+"""        if (physical == 0xffb2) {
+    s=s[:at]+"""        /* Opt-in, bounded, CPU-only diagnostic. The raw debug file remains
+         * local/temporary. Never include it in a public CI artifact. */
+        if ((physical == 0xe806 || physical == 0xef3a ||
+             physical == 0xef3e || physical == 0xf1b2 ||
+             physical == 0xffd8 || physical == 0xf1d4) &&
+            (size == 1 || size == 2 || size == 4) &&
+            g_strcmp0(g_getenv("EGOLD_MMIO_TRACE"), "1") == 0) {
+            static unsigned mmio_count;
+            if (mmio_count < 65536) {
+                ++mmio_count;
+                qemu_log_mask(LOG_GUEST_ERROR,
+                    "egold-mmio ns=%" PRId64 " pc=%" PRIx64 " addr=%" PRIx64
+                    " width=%u rw=%c value=%" PRIx64 "\\n",
+                    qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), pc, physical,
+                    size, is_write ? 'W' : 'R', value);
+            } else if (mmio_count == 65536) {
+                ++mmio_count;
+                qemu_log_mask(LOG_GUEST_ERROR, "egold-mmio truncated\\n");
+            }
+        }
+        if (physical == 0xffb2) {
             /* Public SSC control/status fields only, not serial payload. */
             qemu_log_mask(LOG_GUEST_ERROR,
                 "egold-ssc-control virtual_ns=%" PRId64 " pc=%" PRIx64 " rw=%c en=%u master=%u busy=%u low=%u err=%u\\n",
