@@ -1,4 +1,4 @@
-name: E-Gold 0.40 PEC odd word physical regression
+name: E-Gold PEC complete trap recovery comparison
 on:
   push:
     branches: [egold-experimental]
@@ -11,25 +11,34 @@ jobs:
   compare:
     runs-on: windows-2025
     timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - run: 52413035880
+            version: '0.40-pec-eop'
+          - run: 52416846401
+            version: '0.41-pec-odd'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.40-pec-eop-win-x64
-          run-id: 52413035880
+          name: Siemens-EGold-${{ matrix.version }}-win-x64
+          run-id: ${{ matrix.run }}
           github-token: ${{ github.token }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - shell: pwsh
         run: |
-          Expand-Archive Siemens-EGold-0.40-pec-eop-win-x64.zip dist
-          $root = "dist/Siemens-EGold-0.40-pec-eop-win-x64"
+          $version = "${{ matrix.version }}"
+          Expand-Archive "Siemens-EGold-$version-win-x64.zip" dist
+          $root = "dist/Siemens-EGold-$version-win-x64"
           python egold/diagnostics/test_pec_odd.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report pec-odd-status.json
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EGold-040-pec-odd-physical-status
+          name: EGold-${{ matrix.version }}-pec-complete-trap-status
           path: pec-odd-status.json
           retention-days: 14
