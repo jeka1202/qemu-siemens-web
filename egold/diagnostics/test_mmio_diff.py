@@ -1,5 +1,5 @@
 import unittest
-from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram
+from mmio_diff import Access, parse, summary, compare, summarize_model, summarize_provenance, summarize_transactions, summarize_xbus_ram, vector_edge_associations
 
 def line(ns,pc,addr,width,rw,value):
     return f"egold-mmio ns={ns} pc={pc:x} addr={addr:x} width={width} rw={rw} value={value:x}"
@@ -238,6 +238,21 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(v["comparisons"][0]["first_divergence"]["final_pc"],"0xdc9e6c")
         rows[-1]=rows[-1].replace("pc=dc9e6c","pc=dc9e66")
         self.assertFalse(summarize_provenance(rows,[])["b102_path"]["linked"][0]["vector_prefix_comparison"]["final_window_linked"])
+    def test_vector_selected_edge_exact_serial(self):
+        w={"serial":10,"expected_edges":2,"entries":[(0,0xa4,1),(1,0x91ef82,2),
+            (2,0x977b2e,1),(3,0x91f55a,1)],
+            "edges":[(0,12,0x91ef82,0x91ef88,1,0x977b2e,0x91ef86,0x91ef86),
+                     (1,13,0x977b2e,0x977b2e,5,0x91f55a,0,0)]}
+        decoders={(0x91ef82,0x91ef88):{"JMPR"},(0x977b2e,0x977b2e):{"RETI"}}
+        conditions={(0x91ef82,0x91ef88):{("JMPR",3,-1)}}
+        writers={(0x91ef82,0x91ef86):{("ALU_rd",4,3)}}
+        complete,rows=vector_edge_associations(w,decoders,conditions,writers)
+        self.assertTrue(complete)
+        self.assertEqual([r["association"] for r in rows],["executed_match","executed_match"])
+        self.assertEqual(rows[1]["decoder_kinds"],["RETI"])
+        self.assertEqual(rows[0]["same_tb_flag_writers"]["Z"]["categories"][0]["alu_name"],"CMP")
+        w["edges"][0]=(0,11,0x91ef82,0x91ef88,1,0x977b2e,0x91ef86,0x91ef86)
+        self.assertEqual(vector_edge_associations(w,decoders,conditions,writers)[1][0]["association"],"missing")
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
