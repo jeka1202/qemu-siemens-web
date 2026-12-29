@@ -594,7 +594,7 @@ def summarize_vector_windows(record, ack_times, marker, decoders=None, condition
 
 GPR_WINDOW_PATTERN=re.compile(r"egold-gpr-window snapshot=(\d+) start_serial=(\d+) phase=(\d+) writes=(\d+) truncated=([01])")
 INPUT_ORIGIN_PATTERN=re.compile(r"egold-input-origin snapshot=(\d+) mapping=([0-7]) retained=(\d+) mask=([0-3]) same=([01]) writer_tb=([0-9a-f]+) writer_serial=(\d+)(?: writer_pc=([0-9a-f]+) kind=(\d+) src_kind=([0-3]) src_mask=([0-3]) src_pc=([0-9a-f]+) src_tb=([0-9a-f]+) src_serial=(\d+)(?: hop_kind=(\d+) hop_op=([0-8]) hop_src=([0-3]) hop_mask=([0-3]) hop_region=([0-7]) hop_public=([0-9a-f]+) hop_pc=([0-9a-f]+) hop_tb=([0-9a-f]+) hop_serial=(\d+))?)?")
-ORIGIN_CHAIN_PATTERN=re.compile(r"egold-origin-(chain|memory-parent) snapshot=(\d+) depth=(\d+) pc=([0-9a-f]+) serial=(\d+) kind=(\d+) op=([0-8]) src=([0-3]) mask=([0-3]) region=([0-7]) public=([0-9a-f]+) writer_pc=([0-9a-f]+) writer_tb=([0-9a-f]+) writer_serial=(\d+)(?: equal=([012]))?$")
+ORIGIN_CHAIN_PATTERN=re.compile(r"egold-origin-(chain|memory-parent) snapshot=(\d+) depth=(\d+) pc=([0-9a-f]+) serial=(\d+) kind=(\d+) op=([0-8]) src=([0-3]) mask=([0-3]) region=([0-7]) public=([0-9a-f]+) writer_pc=([0-9a-f]+) writer_tb=([0-9a-f]+) writer_serial=(\d+)(?: equal=([012])(?: history=([0-4]) history_stores=(\d+))?)?$")
 FIRST_INPUT_PATTERN=re.compile(r"egold-first-input snapshot=(\d+) pc=([0-9a-f]+) serial=(\d+) width=([12]) region=([1-5]) public_addr=([0-9a-f]+)")
 GPR_SOURCE_PATTERN=re.compile(r"egold-gpr-source snapshot=(\d+) pc=([0-9a-f]+) serial=(\d+) phase=(\d+) width=([12]) mask=([0-3]) writer_pc=([0-9a-f]+) writer_phase=(\d+)")
 
@@ -680,6 +680,9 @@ def summarize_gpr_window(record, window, sources, first_input=None, input_origin
                              "operand_kind":("unknown","gpr_backing","memory_address","short_sfr")[hs],
                              "operand_observed_store_bytes":hm.bit_count()}
                         if checks and checks[0]:row["operand_matches_observed_store"]=(checks[0]==1)
+                        if len(checks)>2 and checks[1]:
+                            row["operand_sram_history"]=("not_queried","no_ordinary_store_observed","one_matched_ordinary_store","partial_or_multiple_writers","mapping_out_of_range")[checks[1]]
+                            row["sram_history_store_count"]=checks[2]
                         if kinds[hk] in ("MOV_rd","MOV_ri"):row["operand_kind"]="immediate"
                         if hs==2:
                             row["operand_mapping"]=("unknown_or_split","core_iram","soc_local_sram","xbus_ram","readonly_rom","rom_device_direct","other_ram","io_or_unassigned")[hr]
@@ -708,6 +711,9 @@ def summarize_gpr_window(record, window, sources, first_input=None, input_origin
                                         "source_kind":("unknown","gpr_backing","memory_address","short_sfr")[mks],
                                         "source_observed_store_bytes":mm.bit_count()}
                                 if parent_checks and parent_checks[0]:parent["source_matches_observed_store"]=(parent_checks[0]==1)
+                                if len(parent_checks)>2 and parent_checks[1]:
+                                    parent["source_sram_history"]=("not_queried","no_ordinary_store_observed","one_matched_ordinary_store","partial_or_multiple_writers","mapping_out_of_range")[parent_checks[1]]
+                                    parent["sram_history_store_count"]=parent_checks[2]
                                 if kinds[mk] in ("MOV_rd","MOV_ri"):parent["source_kind"]="immediate"
                                 if mks==2:
                                     parent["source_mapping"]=("unknown_or_split","core_iram","soc_local_sram","xbus_ram","readonly_rom","rom_device_direct","other_ram","io_or_unassigned")[mr]
@@ -802,11 +808,11 @@ def summarize_provenance(lines, events):
                 gpr_windows[ordinal]=(start,phase,writes,bool(loss))
         oc=ORIGIN_CHAIN_PATTERN.search(line.strip())
         if oc:
-            record_kind,ordinal,depth,pc,serial,hk,ho,hs,hm,hr,hpub,hpc,htb,hserial,equality=oc.groups()
+            record_kind,ordinal,depth,pc,serial,hk,ho,hs,hm,hr,hpub,hpc,htb,hserial,equality,history,history_stores=oc.groups()
             ordinal,depth,pc,serial,hk,ho,hs,hm,hr,hpub,hpc,htb,hserial=int(ordinal),int(depth),int(pc,16),int(serial),int(hk),int(ho),int(hs),int(hm),int(hr),int(hpub,16),int(hpc,16),int(htb,16),int(hserial)
             if 1<=ordinal<=8 and depth<16 and pc<=0xffffff and hk<=99 and max(hpc,htb)<=0xffffff and (hpub in ADDRESSES or hpub in (0xff9a,0xf052,0xfe6c,0xf16c,0)):
                 rows=(origin_chains if record_kind=="chain" else origin_parents).setdefault(ordinal,[])
-                if len(rows)<16:rows.append((depth,pc,serial,hk,ho,hs,hm,hr,hpub,hpc,htb,hserial,int(equality or 0)))
+                if len(rows)<16:rows.append((depth,pc,serial,hk,ho,hs,hm,hr,hpub,hpc,htb,hserial,int(equality or 0),int(history or 0),int(history_stores or 0)))
         oi=INPUT_ORIGIN_PATTERN.search(line)
         if oi:
             ordinal,mapping,retained,mask,same,tb,serial,*tag=oi.groups()
