@@ -1,0 +1,41 @@
+name: E-Gold C60 reference AMD bus comparison
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c60-amd-reference.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  synthetic:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.108-new-upstream-win-x64
+          run-id: 52637406070
+          github-token: ${{ github.token }}
+      - name: Compare C60 public command-address assertions against synthetic NOR
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = "Siemens-EGold-0.108-new-upstream-win-x64.zip"
+          $expected = (Get-Content "$zip.sha256").Split(' ')[0]
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Artifact checksum mismatch" }
+          Expand-Archive $zip dist
+          $root = "dist/Siemens-EGold-0.108-new-upstream-win-x64"
+          python egold/amd/test_lv128ml.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --native-upstream --report c60-amd-reference.json
+          if ($LASTEXITCODE -ne 0) { throw "C60 AMD reference comparison mismatch" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-C60-AMD-reference-synthetic-only
+          path: c60-amd-reference.json
+          if-no-files-found: ignore
+          retention-days: 7
