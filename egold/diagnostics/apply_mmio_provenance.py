@@ -50,7 +50,9 @@ static void egold_itc41(C166Itc *p, const char *event, uint32_t node,
     if '#include "qemu/log.h"' not in s:
         s=once(s,'#include "qemu/osdep.h"','#include "qemu/osdep.h"\n#include "qemu/log.h"')
     a="} DisasContext;"
-    s=once(s,a,a+r'''
+    s=once(s,a,'    const char *egold_flag_kind;\n    int egold_flag_op;\n'+a+r'''
+
+static void egold_b102_flag_writer(DisasContext *ctx, unsigned mask);
 
 /* Translator annotation only at three already observed MMIO write PCs.
  * No guest code bytes, branch targets, immediates or full disassembly.
@@ -79,6 +81,24 @@ static bool egold_b102_selected_tb(DisasContext *ctx) {
     case 0xdc938a: case 0xdc9e62: case 0xdc9e66: case 0xdc9e6c:
         return true;
     default: return false;
+    }
+}
+
+static void egold_b102_flag_writer(DisasContext *ctx, unsigned mask) {
+    static unsigned count;
+    if (!egold_b102_selected_tb(ctx)) return;
+    gen_helper_egold_runtime_flags(tcg_env, tcg_constant_i32(ctx->pc),
+        tcg_constant_i32(mask));
+    if (count < 1024) {
+        ++count;
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-b102-flag-writer tb=%06x pc=%06x kind=%s op=%d mask=%u\n",
+            (unsigned)ctx->base.pc_first, ctx->pc,
+            ctx->egold_flag_kind ? ctx->egold_flag_kind : "unknown",
+            ctx->egold_flag_op, mask);
+    } else if (count == 1024) {
+        ++count;
+        qemu_log_mask(LOG_GUEST_ERROR, "egold-b102-flow truncated\n");
     }
 }
 
@@ -137,6 +157,24 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
         ext="a->extended" if name in ("JMPA","CALLA") else "-1"
         return m.group(0)+f'\n    egold_b102_decoder(ctx, "{name}", {cc}, {ext});'
     s=re.sub(r"static bool trans_([A-Z][A-Za-z0-9_]*)\(DisasContext \*ctx, arg_[A-Za-z0-9_]+ \*[A-Za-z_][A-Za-z0-9_]*\) \{",flow_annotate,s)
+    # Capture actual same-TB flag writer PCs, not values, using the committed
+    # flag update sites. Do not count held or suppressed writes.
+    for a,mask in [
+        ("    tcg_gen_mov_i32(cc_e, e);",3),
+        ("    tcg_gen_mov_i32(cc_e, test_end_of_table(value, is_byte));",1),
+        ("    tcg_gen_movi_i32(cc_e, 1);",1),
+        ("            gen_helper_write_csfr(tcg_env, tcg_constant_i32(reg), value);",3)]:
+        extra="\n    egold_b102_flag_writer(ctx, %d);"%mask
+        if "write_csfr" in a:
+            extra="\n            if (reg == C166_PSW) egold_b102_flag_writer(ctx, 3);"
+        s=once(s,a,a+extra)
+    a="    ctx->pc = ctx->next_pc;"
+    s=once(s,a,a+"\n    ctx->egold_flag_kind = NULL;\n    ctx->egold_flag_op = -1;")
+    def flag_annotate(m):
+        name=m.group(1)
+        op="a->op" if name.startswith("ALU_") else "-1"
+        return m.group(0)+f'\n    if (!ctx->egold_flag_kind) {{ ctx->egold_flag_kind = "{name}"; ctx->egold_flag_op = {op}; }}'
+    s=re.sub(r"static bool trans_([A-Z][A-Za-z0-9_]*)\(DisasContext \*ctx, arg_[A-Za-z0-9_]+ \*[A-Za-z_][A-Za-z0-9_]*\) \{",flag_annotate,s)
     # Identify only instruction categories at those fixed access sites.
     masks={"BSET":"1u << a->q","BCLR":"1u << a->q",
         "JB":"1u << (a->word >> 12)","JNB":"1u << (a->word >> 12)",
