@@ -250,6 +250,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
         except Exception as e:report["error_type"]=type(e).__name__
         finally:
             natural_exit=p.poll()
+            if natural_exit is None and report.get("error_type") in ("ConnectionResetError","ConnectionAbortedError","BrokenPipeError","EOFError"):
+                try:natural_exit=p.wait(timeout=.5)
+                except subprocess.TimeoutExpired:pass
             report['process_exit_before_cleanup']=natural_exit
             if natural_exit is not None:
                 report['process_exit_hex']=hex(natural_exit & 0xffffffff)
