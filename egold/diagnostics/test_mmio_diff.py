@@ -408,6 +408,14 @@ class TestDiff(unittest.TestCase):
         self.assertFalse(older2["source_matches_observed_store"])
         self.assertEqual(older2["register_parent"]["source_kind"],"immediate")
         self.assertNotIn("source_matches_observed_store",older2["register_parent"])
+        # Classification is separate from attribution: a multi-write
+        # category can be known without assigning the data source to it.
+        unclassified_source=(1,0x923372,1,53,0,0,0,0,0,0,0,0,0)
+        leaf=row([first,second,last_load,old_gpr,unclassified_source])["memory_parent"]["memory_parent"]["register_parent"]["memory_parent"]["register_parent"]
+        self.assertEqual(leaf["kind"],"CMPX_i")
+        self.assertEqual(leaf["source_kind"],"unknown")
+        self.assertNotIn("source_writer_pc",leaf)
+
 
 
 
