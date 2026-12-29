@@ -1,4 +1,4 @@
-name: E-Gold 0.106 official C166 SCXT, EBU and native AMD flash integration
+name: E-Gold 0.106a upstream flash/core and documented LCD power rails
 on:
   push:
     branches: [egold-experimental]
@@ -61,23 +61,23 @@ jobs:
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/app" -w /app egold-win-cross bash -c '
             set -eux
-            mkdir -p qemu-src/build-win dist/Siemens-EGold-0.106-new-upstream-win-x64/qemu dist/Siemens-EGold-0.106-new-upstream-win-x64/lib/gstreamer-1.0
+            mkdir -p qemu-src/build-win dist/Siemens-EGold-0.106a-new-upstream-win-x64/qemu dist/Siemens-EGold-0.106a-new-upstream-win-x64/lib/gstreamer-1.0
             cd qemu-src/build-win
             ../configure --cross-prefix=x86_64-w64-mingw32- --disable-user --target-list=c166-softmmu --disable-werror --disable-docs --disable-install-blobs --disable-tests --without-default-features -Dbuildtype=release --disable-qom-cast-debug --enable-trace-backends=log --enable-hmp --enable-gtk --enable-pixman --enable-png --enable-gstreamer --enable-iconv --enable-opengl --enable-dsound --enable-sdl --enable-tcg --enable-slirp --enable-vvfat --enable-qcow1
             ninja -j"$(nproc)" qemu-system-c166.exe
             cd /app
-            cp qemu-src/build-win/qemu-system-c166.exe dist/Siemens-EGold-0.106-new-upstream-win-x64/qemu/
-            cp /opt/msys2/clang64/bin/*.dll dist/Siemens-EGold-0.106-new-upstream-win-x64/qemu/
-            cp /opt/msys2/clang64/lib/gstreamer-1.0/*.dll dist/Siemens-EGold-0.106-new-upstream-win-x64/lib/gstreamer-1.0/
-            find /opt/llvm-mingw/x86_64-w64-mingw32/bin -maxdepth 1 -name "*.dll" -exec cp -n {} dist/Siemens-EGold-0.106-new-upstream-win-x64/qemu/ \; || true
+            cp qemu-src/build-win/qemu-system-c166.exe dist/Siemens-EGold-0.106a-new-upstream-win-x64/qemu/
+            cp /opt/msys2/clang64/bin/*.dll dist/Siemens-EGold-0.106a-new-upstream-win-x64/qemu/
+            cp /opt/msys2/clang64/lib/gstreamer-1.0/*.dll dist/Siemens-EGold-0.106a-new-upstream-win-x64/lib/gstreamer-1.0/
+            find /opt/llvm-mingw/x86_64-w64-mingw32/bin -maxdepth 1 -name "*.dll" -exec cp -n {} dist/Siemens-EGold-0.106a-new-upstream-win-x64/qemu/ \; || true
           '
       - name: Package portable Windows build
         run: |
-          d=dist/Siemens-EGold-0.106-new-upstream-win-x64
+          d=dist/Siemens-EGold-0.106a-new-upstream-win-x64
           cp cross/siemens-c60.toml cross/siemens-c60-epson.toml cross/pcf8812-synthetic.toml cross/pcf8812-p76-synthetic.toml "$d/"
           cp qemu-src/COPYING "$d/QEMU-COPYING"
           cp egold/windows/win_smoke.py "$d/"
-          cp egold/E-GOLD-0.2-RU.md "$d/"
+          cp egold/E-GOLD-0.2-RU.md egold/E-GOLD-WINDOWS-RU.md egold/STATUS.md "$d/"
           mkdir -p "$d/egold/nor" "$d/egold/windows" "$d/egold/boot"
           cp egold/boot/*.py "$d/egold/boot/"
           mkdir -p "$d/egold/hardware"
@@ -124,14 +124,14 @@ jobs:
           printf '%s\n' 'Experimental newer upstream C166 QEMU compatibility candidate. Existing peripheral models with upstream core, SCU and memory implementation. No menu claim.' 'Windows 10 x64 target; CI regression checks target Windows Server, not a physical Win10 host.' 'QEMU commit: 39bbb06f377ff44260f2769f627496239165f66e' 'Board hwdb commit: d8b71eca5df305e46f3f96cd2920fab945311d03' > "$d/WINDOWS.txt"
           file "$d/qemu/qemu-system-c166.exe"
           cd dist
-          zip -q -r Siemens-EGold-0.106-new-upstream-win-x64.zip Siemens-EGold-0.106-new-upstream-win-x64
-          sha256sum Siemens-EGold-0.106-new-upstream-win-x64.zip > Siemens-EGold-0.106-new-upstream-win-x64.zip.sha256
+          zip -q -r Siemens-EGold-0.106a-new-upstream-win-x64.zip Siemens-EGold-0.106a-new-upstream-win-x64
+          sha256sum Siemens-EGold-0.106a-new-upstream-win-x64.zip > Siemens-EGold-0.106a-new-upstream-win-x64.zip.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Siemens-EGold-0.106-new-upstream-win-x64
+          name: Siemens-EGold-0.106a-new-upstream-win-x64
           path: |
-            dist/Siemens-EGold-0.106-new-upstream-win-x64.zip
-            dist/Siemens-EGold-0.106-new-upstream-win-x64.zip.sha256
+            dist/Siemens-EGold-0.106a-new-upstream-win-x64.zip
+            dist/Siemens-EGold-0.106a-new-upstream-win-x64.zip.sha256
           retention-days: 14
   smoke-windows:
     needs: build-win-x64
@@ -141,7 +141,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.106-new-upstream-win-x64
+          name: Siemens-EGold-0.106a-new-upstream-win-x64
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -155,11 +155,11 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $expected = (Get-Content Siemens-EGold-0.106-new-upstream-win-x64.zip.sha256).Split(' ')[0]
-          $actual = (Get-FileHash Siemens-EGold-0.106-new-upstream-win-x64.zip -Algorithm SHA256).Hash.ToLower()
+          $expected = (Get-Content Siemens-EGold-0.106a-new-upstream-win-x64.zip.sha256).Split(' ')[0]
+          $actual = (Get-FileHash Siemens-EGold-0.106a-new-upstream-win-x64.zip -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $expected) { throw "Archive SHA mismatch" }
-          Expand-Archive Siemens-EGold-0.106-new-upstream-win-x64.zip dist
-          $root = "dist/Siemens-EGold-0.106-new-upstream-win-x64"
+          Expand-Archive Siemens-EGold-0.106a-new-upstream-win-x64.zip dist
+          $root = "dist/Siemens-EGold-0.106a-new-upstream-win-x64"
           & "$root/qemu/qemu-system-c166.exe" --version
           python "$root/egold/capcom/test_capcom.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --native-i2c --report win-capcom-test.json
           $sramStatus = $LASTEXITCODE
@@ -208,12 +208,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { $regressionFailure = $true }
           python egold/lcd/test_ssc_bit_count.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report ssc-bit-count.json
           if ($LASTEXITCODE -ne 0) { $regressionFailure = $true }
-          python "$root/egold/lcd/test_pcf8812.py" "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-synthetic.toml" --report pcf8812-status.json
+          python "$root/egold/lcd/test_pcf8812.py" "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-synthetic.toml" --native-supply --report pcf8812-status.json
           if ($LASTEXITCODE -ne 0) { $regressionFailure = $true }
-          python "$root/egold/lcd/test_pcf8812.py" "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-synthetic.toml" --half-duplex-tx --report pcf8812-half-duplex-status.json
+          python "$root/egold/lcd/test_pcf8812.py" "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-synthetic.toml" --half-duplex-tx --native-supply --report pcf8812-half-duplex-status.json
           $halfDuplexSyntheticOk = ($LASTEXITCODE -eq 0)
           if (-not $halfDuplexSyntheticOk) { $regressionFailure = $true }
-          python "$root/egold/lcd/test_pcf8812.py" "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" --half-duplex-tx --rs-p76 --report pcf8812-p76-status.json
+          python "$root/egold/lcd/test_pcf8812.py" "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" --half-duplex-tx --rs-p76 --native-supply --report pcf8812-p76-status.json
           $rsP76SyntheticOk = ($LASTEXITCODE -eq 0)
           if (-not $rsP76SyntheticOk) { $regressionFailure = $true }
           python egold/diagnostics/test_scu_einit.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report scu-einit.json
@@ -309,7 +309,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EGold-Windows-0.106-hardware-status-only
+          name: EGold-Windows-0.106a-hardware-status-only
           path: |
             win-capcom-test.json
             win-port6-test.json
