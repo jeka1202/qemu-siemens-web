@@ -568,6 +568,31 @@ def summarize_vector_windows(record, ack_times, marker, decoders=None, condition
                 if common<max(len(earlier),len(final_prefix)) else None})
     return result
 
+GPR_WINDOW_PATTERN=re.compile(r"egold-gpr-window snapshot=(\d+) start_serial=(\d+) phase=(\d+) writes=(\d+) truncated=([01])")
+GPR_SOURCE_PATTERN=re.compile(r"egold-gpr-source snapshot=(\d+) pc=([0-9a-f]+) serial=(\d+) phase=(\d+) width=([12]) mask=([0-3]) writer_pc=([0-9a-f]+) writer_phase=(\d+)")
+
+def summarize_gpr_window(record, window, sources):
+    """Selected actual translated GPR stores only, not complete memory provenance."""
+    if not window:return None
+    start,phase,writes,truncated=window
+    serials=record["entry_serials"]
+    starts=[serials.get(i) for i,pc,n in record["entries"] if pc==0xdc9152 and n==1]
+    linked=(phase==7 and not truncated and start in starts and len(sources)==2)
+    rows=[]
+    for pc,serial,stage,width,mask,writer,writer_phase in sources:
+        expected_tb,expected_stage={0xdc9168:(0xdc9166,3),0xdc91d4:(0xdc91c4,7)}.get(pc,(0,0))
+        matches=[i for i,tb,n in record["entries"] if tb==expected_tb and n==1 and serials.get(i)==serial]
+        source_link=bool(linked and len(matches)==1 and stage==expected_stage)
+        full=source_link and mask==(1<<width)-1 and bool(writer) and 1<=writer_phase<=stage
+        rows.append({"compare_pc":hex(pc),"serial_linked":source_link,"width":width,
+            "observed_store_bytes":mask.bit_count(),"single_observed_writer":full,
+            "writer_pc":hex(writer) if full else None,
+            "writer_phase":("unknown","before_first_call","first_call","between_calls","second_call",
+                "interrupt_handler","after_reti","resumed_caller")[writer_phase] if full else None})
+    return {"complete":linked and all(r["serial_linked"] for r in rows) and len({r["compare_pc"] for r in rows})==2,
+        "writes":writes,"truncated":bool(truncated),"sources":rows,
+        "warning":"Last observed translated GPR store to the same backing bytes only. Direct memory aliases, PEC and helper writes are not covered; no guest values or host addresses."}
+
 IC41_CONTEXT_PATTERN = re.compile(
     r"egold-ic41-context entry_ns=(\d+) return_ns=(\d+) pc_equal=([01]) "
     r"sp_equal=([01]) cp_equal=([01]) psw_equal=([01]) entry_class=([012]) return_class=([012])")
@@ -615,6 +640,8 @@ def summarize_provenance(lines, events):
     ack_times=[]
     context_records=[]
     context_truncated=False
+    gpr_windows={}
+    gpr_sources={}
     paths={}
     branch_edges=set()
     branch_decoders={}
@@ -623,6 +650,18 @@ def summarize_provenance(lines, events):
     branch_metadata_truncated=False
     truncated=False
     for line in lines:
+        gw=GPR_WINDOW_PATTERN.search(line)
+        if gw:
+            ordinal,start,phase,writes,loss=map(int,gw.groups())
+            if 1<=ordinal<=8 and 0<=phase<=7 and writes<=4096:
+                gpr_windows[ordinal]=(start,phase,writes,bool(loss))
+        gs=GPR_SOURCE_PATTERN.search(line)
+        if gs:
+            ordinal,pc,serial,phase,width,mask,writer,writer_phase=gs.groups()
+            ordinal,pc,serial,phase,width,mask,writer,writer_phase=int(ordinal),int(pc,16),int(serial),int(phase),int(width),int(mask),int(writer,16),int(writer_phase)
+            if 1<=ordinal<=8 and pc in (0xdc9168,0xdc91d4) and 0<=phase<=7 and writer<=0xffffff and 0<=writer_phase<=7:
+                rows=gpr_sources.setdefault(ordinal,[])
+                if len(rows)<3:rows.append((pc,serial,phase,width,mask,writer,writer_phase))
         context=IC41_CONTEXT_PATTERN.search(line)
         if context:
             if len(context_records)<8192:context_records.append(tuple(map(int,context.groups())))
@@ -766,7 +805,8 @@ def summarize_provenance(lines, events):
             "runtime_edges_complete":runtime_complete,"runtime_associations":runtime_assoc,
             "caller_associations":associate_caller_edges(record,branch_decoders,branch_conditions,flag_writers) if complete else None,
             "vector_prefix_comparison":summarize_vector_windows(record,ack_times,marker,branch_decoders,branch_conditions,flag_writers) if complete else None,
-            "ic41_context":summarize_ic41_context(context_records,ack_times,marker,context_truncated)})
+            "ic41_context":summarize_ic41_context(context_records,ack_times,marker,context_truncated),
+            "gpr_provenance":summarize_gpr_window(record,gpr_windows.get(ordinal),gpr_sources.get(ordinal,[]))})
     return {"source":"emulated ITC callbacks; decoder categories paired with observed CPU MMIO PCs",
             "b102_path":{"source":"bounded executed translation-block history linked to observed CC7 marker; not stack trace or instruction bytes",
                 "snapshots":len(paths),"b102_markers":len(b102_ns),"linked":linked,
