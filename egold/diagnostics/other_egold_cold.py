@@ -152,11 +152,12 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                         status=t("readw 0xfe8e")
                         if capcom2_live_mode and len(modes)<64:
                             def public_word(a):return int(t(f"readw 0x{a:x}").split()[1],16)
-                            con=public_word(0xff20);ccm=public_word(0xff24);ic=public_word(0xf16c)
+                            con=public_word(0xff20);ccm=public_word(0xff24);ic=public_word(0xf16c);ic55=public_word(0xf16e)
                             fields={"t7_run":bool(con&0x40),"t7_counter":bool(con&8),"t7_divider":con&7,
                                     "t8_run":bool(con&0x4000),"t8_counter":bool(con&0x800),"t8_divider":(con>>8)&7,
                                     "cc22_mode":(ccm>>8)&7,"cc22_timer":(ccm>>11)&1,
-                                    "ic54_enabled":bool(ic&0x40),"ic54_pending":bool(ic&0x80),"ic54_level":(ic>>2)&15}
+                                    "ic54_enabled":bool(ic&0x40),"ic54_pending":bool(ic&0x80),"ic54_level":(ic>>2)&15,
+                                    "ic55_enabled":bool(ic55&0x40),"ic55_pending":bool(ic55&0x80),"ic55_level":(ic55>>2)&15}
                             if fields!=previous_mode:
                                 modes.append({"wall_s":round(time.monotonic()-started,4),**fields});previous_mode=fields
                         if status!=prior:
@@ -311,7 +312,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     marker=re.search(r"egold-io-address pc=([0-9a-fA-F]+) addr=([0-9a-fA-F]+) rw=([RW])",line)
                     if marker:
                         row=tuple(marker.groups())
-                        if row[1].lower() in ('f050','f052','f054','f056','fe6c','ff20','ff22','ff24','f16c'):
+                        if row[1].lower() in ('f050','f052','f054','f056','fe6c','ff20','ff22','ff24','f16a','f16c','f16e'):
                             capcom2_access[(row[1].lower(),row[2])]+=1
                         if not last_io or last_io[-1]!=row:last_io.append(row)
                         if row[1].lower()=="fe8e" and row[2]=="W":fault_accesses.append({"status_write_pc":row[0],"preceding_hardware_access":list(last_io),"preceding_exi_controls":list(exi_controls)})
