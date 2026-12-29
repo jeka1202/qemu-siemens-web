@@ -1,4 +1,4 @@
-name: E-Gold C55 SRAM CS2 board hypothesis
+name: E-Gold C55 CS2 and PCF panel observation
 on:
   push:
     branches: [egold-experimental]
@@ -34,7 +34,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "C55 archive unavailable" }
             $hash = "e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f"
             if ((Get-Item c55-test.bin).Length -ne 8388608 -or (Get-FileHash c55-test.bin -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "C55 archive mismatch" }
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" c55-test.bin --model "C55 FW24 archive candidate" --chip intel-j3 --psram-mib 0.5 --no-io-trace --c55-sram-cs2 --poll-status-live --report c55-cs2-status.json
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-synthetic.toml" c55-test.bin --model "C55 FW24 PCF candidate" --chip intel-j3 --psram-mib 0.5 --no-io-trace --c55-sram-cs2 --report c55-cs2-pcf-status.json
             if ($LASTEXITCODE -ne 0) { throw "C55 observation script failed" }
             if ((Get-FileHash c55-test.bin -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Original image changed" }
           } finally {
@@ -43,6 +43,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EGold-C55-CS2-hardware-status-only
-          path: c55-cs2-status.json
+          name: EGold-C55-CS2-PCF-hardware-status-only
+          path: c55-cs2-pcf-status.json
           retention-days: 14
