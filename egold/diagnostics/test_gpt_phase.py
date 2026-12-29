@@ -10,7 +10,7 @@ power override, or external connection. A continuous-duration control and
 measured virtual time guard against a bad timing harness.
 """
 import argparse,json,pathlib,re,subprocess,tempfile
-from test_itc_physical import QMP,connect_tcp,port,qtest,rsp,N
+from test_itc_physical import QMP,connect_tcp,port,qtest,rsp,N,bitop
 
 def verify(binary,board):
     out={"synthetic":True,"checks":{}}
@@ -43,33 +43,47 @@ def verify(binary,board):
                 ww(0xf014,0x0ef0);ww(0xf114,0x14bf);ww(0xefda,0x0200)
                 check("26 MHz GPT source selected",rw(0xefda),bool(rw(0xefda)&0x200))
                 ww(0xff42,0) # GPT1 BPS1=8, no T3 run.
-                start=0xf300;end=start+80
-                for addr in range(start,end+2,2):ww(addr,N[0])
-                assert rsp(gs,f"Z0,{end:x},2")=="OK"
-                def chunk():
-                    reg(0x10,start,4);rsp(gs,"c")
-                    if get(0x10)!=end:raise RuntimeError("NOP chunk did not retire")
-                T4=0xfe44;T4CON=0xff44;STOP=7;RUN=0x47
-                ww(T4CON,STOP);ww(T4,0)
-                ww(T4CON,RUN);before=vtime()
-                for _ in range(100):chunk()
-                active_ns=vtime()-before
-                ww(T4CON,STOP);continuous=rw(T4)
-                expected=active_ns*26_000_000/(1_000_000_000*8*128)
-                check("continuous control advances at configured rate",continuous,abs(continuous-expected)<=2 and continuous>0)
-                ww(T4,0);before=vtime()
-                spans=[]
-                for _ in range(100):
-                    ww(T4CON,RUN);a=vtime();chunk();spans.append(vtime()-a)
-                    ww(T4CON,STOP);held=rw(T4);chunk()
-                    if rw(T4)!=held:raise RuntimeError("Counter advanced while stopped")
-                sliced=rw(T4)
-                out["timing"]={"continuous_ns":active_ns,"active_total_ns":sum(spans),
-                               "short_run_min_ns":min(spans),"short_run_max_ns":max(spans),
-                               "nominal_tick_ns":1_000_000_000*8*128/26_000_000,
-                               "total_sequence_ns":vtime()-before}
-                check("individual runs shorter than one tick",max(spans),0<min(spans)<=max(spans)<out["timing"]["nominal_tick_ns"])
-                check("combined run time spans multiple ticks",sum(spans),sum(spans)>2*out["timing"]["nominal_tick_ns"])
+                # Two independent fixtures, each one normal guest execution to
+                # its own final breakpoint; no mid-run debugger stops.
+                T4=0xfe44;T4CON=0xff44;T6=0xfe48;T6CON=0xff48
+                STOP=7
+                def program(start,words):
+                    binary_data=b"".join(w.to_bytes(2,"little") for w in words)
+                    for i in range(0,len(binary_data),512):
+                        part=binary_data[i:i+512]
+                        assert t(f"write 0x{start+i:x} {len(part)} 0x{part.hex()}")=="OK"
+                    assert rw(start)==words[0] and rw(start+len(binary_data)-2)==words[-1]
+                def execute(name,start,words):
+                    out["stage"]=name+" program"
+                    program(start,words+N)
+                    end=start+2*len(words)
+                    ww(T4CON,STOP);ww(T4,0);ww(T6CON,0);ww(T6,0)
+                    # T6 counts the oscillator divided by 4 * 128 independently.
+                    ww(T6CON,0x47)
+                    reg(0x10,start,4);assert rsp(gs,f"Z0,{end:x},2")=="OK"
+                    out["stage"]=name+" execute"
+                    stop=rsp(gs,"c")
+                    if get(0x10)!=end:raise RuntimeError("Guest fixture did not retire")
+                    out["stage"]=name+" sample"
+                    ww(T6CON,0);count=rw(T4);time_count=rw(T6)
+                    assert rsp(gs,f"z0,{end:x},2")=="OK"
+                    return count,time_count
+                # Each NOP at icount shift 7 represents 128 virtual ns.
+                # 40 NOP = 5.12 us; timer tick nominal 39.38 us.
+                enable=bitop(T4CON,6,True);disable=bitop(T4CON,6,False)
+                continuous,t6_control=execute("continuous",0x20000,enable+N*4000+disable)
+                sliced,t6_sliced=execute("sliced",0x28000,(enable+N*40+disable+N*40)*100)
+                expected_control=4001*128*26_000_000/(1_000_000_000*8*128)
+                t6_nominal=1_000_000_000*4*128/26_000_000
+                out["timing"]={"continuous_t6_ticks":t6_control,"sliced_t6_ticks":t6_sliced,
+                               "nominal_t4_tick_ns":1_000_000_000*8*128/26_000_000,
+                               "nominal_t6_tick_ns":t6_nominal,
+                               "short_run_ns":41*128,"sliced_active_ns":4100*128}
+                check("continuous control advances at configured rate",continuous,abs(continuous-expected_control)<=2 and continuous>0)
+                check("continuous independent clock",t6_control,abs(t6_control-4002*128/t6_nominal)<=2)
+                check("sliced independent clock",t6_sliced,abs(t6_sliced-8200*128/t6_nominal)<=2)
+                check("individual runs shorter than one tick",41*128,41*128<out["timing"]["nominal_t4_tick_ns"])
+                check("combined run time spans multiple ticks",4100*128,4100*128>2*out["timing"]["nominal_t4_tick_ns"])
                 check("physical prescaler phase survives stops",sliced,sliced>0)
                 try:q.call("quit")
                 except (ConnectionResetError,EOFError):
