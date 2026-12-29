@@ -1,4 +1,4 @@
-name: E-Gold ITC exact artifact independent handler placement
+name: E-Gold ITC exact artifact CP pipeline fixture A/B
 on:
   push:
     branches: [egold-experimental]
@@ -14,16 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {main: f800, handler: f900}
-          - {main: fb00, handler: fc00}
-          - {main: f800, handler: fc00}
-          - {main: fb00, handler: f900}
-          - {main: fb00, handler: fc02}
-          - {main: fb00, handler: fc04}
-          - {main: fb00, handler: fc08}
-          - {main: fb00, handler: fc10}
-          - {main: fb00, handler: fc20}
+        handler: [fc00, fc08, fc10, f900]
+        drain: [false, true]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -42,11 +34,13 @@ jobs:
           if ($actual -ne $expected) { throw "Archive SHA mismatch" }
           Expand-Archive Siemens-EGold-0.78-new-upstream-win-x64.zip dist
           $root = "dist/Siemens-EGold-0.78-new-upstream-win-x64"
-          python egold/diagnostics/test_itc_layout_matrix.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --main "${{ matrix.main }}" --handler "${{ matrix.handler }}" --report itc-marker.json
+          $extra = @()
+          if ("${{ matrix.drain }}" -eq "true") { $extra += "--drain-cp-delay" }
+          python egold/diagnostics/test_itc_layout_matrix.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --main "fb00" --handler "${{ matrix.handler }}" --report itc-marker.json @extra
           if ($LASTEXITCODE -ne 0) { throw "Incomplete synthetic fixture" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ITC-layout-${{ matrix.main }}-${{ matrix.handler }}
+          name: ITC-cp-${{ matrix.handler }}-${{ matrix.drain }}
           path: itc-marker.json
           if-no-files-found: ignore
