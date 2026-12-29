@@ -173,6 +173,36 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
         op="a->op" if name.startswith("ALU_") else "-1"
         return m.group(0)+f'\n    if (!ctx->egold_flag_kind) {{ ctx->egold_flag_kind = "{name}"; ctx->egold_flag_op = {op}; }}'
     s=re.sub(r"static bool trans_([A-Z][A-Za-z0-9_]*)\(DisasContext \*ctx, arg_[A-Za-z0-9_]+ \*[A-Za-z_][A-Za-z0-9_]*\) \{",flag_annotate,s)
+    # Runtime source class for eight already confirmed CMPs, not operand
+    # addresses, values or register indices. No second data access.
+    a="static bool trans_ALU_rd(DisasContext *ctx, arg_ALU_rd *a) {"
+    s=once(s,a,a+r'''
+    if (egold_b102_selected_tb(ctx) && a->op == ALU_CMP &&
+        (ctx->pc == 0x91ef8e || ctx->pc == 0x91ef96 ||
+         ctx->pc == 0x91ef9e || ctx->pc == 0xdc91d4 || ctx->pc == 0xdc9e62)) {
+        gen_helper_egold_compare_source(tcg_env, tcg_constant_i32(ctx->pc),
+            tcg_constant_i32(1), tcg_constant_i32(0), tcg_constant_i32(0));
+    }
+''')
+    a="    TCGv_i32 b = load_direct_operand(ctx, extend_address(ctx, a->mem), a->byte);"
+    s=once(s,a,r'''    TCGv_i32 addr = extend_address(ctx, a->mem);
+    TCGv_i32 b = load_direct_operand(ctx, addr, a->byte);
+    if (egold_b102_selected_tb(ctx) && a->op == ALU_CMP &&
+        ctx->pc == 0x91efb4) {
+        ShortOperand op = decode_reg(ctx, a->r);
+        gen_helper_egold_compare_source(tcg_env, tcg_constant_i32(ctx->pc),
+            tcg_constant_i32(op.is_gpr ? 1 : 2), tcg_constant_i32(1), addr);
+    }''')
+    a="static bool trans_ALU_ri(DisasContext *ctx, arg_ALU_ri *a) {"
+    s=once(s,a,a+r'''
+    if (egold_b102_selected_tb(ctx) && a->op == ALU_CMP &&
+        (ctx->pc == 0xdc9382 || ctx->pc == 0xdc9e66)) {
+        ShortOperand op = decode_reg(ctx, a->r);
+        gen_helper_egold_compare_source(tcg_env, tcg_constant_i32(ctx->pc),
+            tcg_constant_i32(op.is_gpr ? 1 : 2), tcg_constant_i32(0),
+            tcg_constant_i32(0));
+    }
+''')
     # Identify only instruction categories at those fixed access sites.
     masks={"BSET":"1u << a->q","BCLR":"1u << a->q",
         "JB":"1u << (a->word >> 12)","JNB":"1u << (a->word >> 12)",
