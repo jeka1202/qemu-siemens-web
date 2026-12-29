@@ -59,9 +59,16 @@ def run(binary,board,kind):
                     check("destination data",word,0x11ff if kind=="odd_byte" else 0x1102)
                 check("adjacent destination word unaffected",rw(dst+2),0xabcd)
                 if pc==trap:
-                    # Execute one handler instruction then leave the initial trap
-                    # breakpoint installed to catch accidental immediate re-entry.
-                    assert rsp(gs,"s").startswith("T")
+                    # Continue to the RETI under normal TCG rather than debugger
+                    # single stepping, then re-arm trap entry to catch a repeat.
+                    reti_at=trap+2*len(add_imm(7,1)+mov_out(5,tfr))
+                    assert rsp(gs,f"z0,{trap:x},2")=="OK"
+                    assert rsp(gs,f"Z0,{reti_at:x},2")=="OK"
+                    out["handler_stop"]=rsp(gs,"c")[:32]
+                    check("trap handler clears flag before return",rw(tfr),0)
+                    check("trap handler reaches RETI",get(0x10),reti_at)
+                    assert rsp(gs,f"z0,{reti_at:x},2")=="OK"
+                    assert rsp(gs,f"Z0,{trap:x},2")=="OK"
                     out["second_stop"]=rsp(gs,"c")[:32]
                     pc=get(0x10)
                 check("returns from single trap to main",pc,end)
