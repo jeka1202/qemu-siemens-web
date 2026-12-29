@@ -569,7 +569,7 @@ def summarize_vector_windows(record, ack_times, marker, decoders=None, condition
     return result
 
 GPR_WINDOW_PATTERN=re.compile(r"egold-gpr-window snapshot=(\d+) start_serial=(\d+) phase=(\d+) writes=(\d+) truncated=([01])")
-INPUT_ORIGIN_PATTERN=re.compile(r"egold-input-origin snapshot=(\d+) mapping=([0-7]) retained=(\d+) mask=([0-3]) same=([01]) writer_tb=([0-9a-f]+) writer_serial=(\d+)(?: writer_pc=([0-9a-f]+) kind=(\d+) src_kind=([0-3]) src_mask=([0-3]) src_pc=([0-9a-f]+) src_tb=([0-9a-f]+) src_serial=(\d+))?")
+INPUT_ORIGIN_PATTERN=re.compile(r"egold-input-origin snapshot=(\d+) mapping=([0-7]) retained=(\d+) mask=([0-3]) same=([01]) writer_tb=([0-9a-f]+) writer_serial=(\d+)(?: writer_pc=([0-9a-f]+) kind=(\d+) src_kind=([0-3]) src_mask=([0-3]) src_pc=([0-9a-f]+) src_tb=([0-9a-f]+) src_serial=(\d+)(?: hop_kind=(\d+) hop_op=([0-8]) hop_src=([0-3]) hop_mask=([0-3]) hop_region=([0-7]) hop_public=([0-9a-f]+) hop_pc=([0-9a-f]+) hop_tb=([0-9a-f]+) hop_serial=(\d+))?)?")
 FIRST_INPUT_PATTERN=re.compile(r"egold-first-input snapshot=(\d+) pc=([0-9a-f]+) serial=(\d+) width=([12]) region=([1-5]) public_addr=([0-9a-f]+)")
 GPR_SOURCE_PATTERN=re.compile(r"egold-gpr-source snapshot=(\d+) pc=([0-9a-f]+) serial=(\d+) phase=(\d+) width=([12]) mask=([0-3]) writer_pc=([0-9a-f]+) writer_phase=(\d+)")
 
@@ -610,11 +610,13 @@ def summarize_gpr_window(record, window, sources, first_input=None, input_origin
             "writer_tb_distance":source_serial-writer_serial if writer_ok else None,
             "writer_tb_in_path":bool(writer_ok and any(pc==tb and record["entry_serials"].get(i)==writer_serial for i,pc,n in record["entries"])),
             "warning":"Ordinary translated memory stores at same effective address only; aliases and other writers not covered."}
-        if writer_ok and tb==0x9219b2 and len(tag)==7:
-            writer_pc,kind,src_kind,src_mask,src_pc,src_tb,src_serial=tag
+        if writer_ok and tb==0x9219b2 and len(tag) in (7,16):
+            writer_pc,kind,src_kind,src_mask,src_pc,src_tb,src_serial,*hop=tag
             kinds=("unknown","MOV_mr","MOV_indr","MOV_dispr","MOV_predec","MOV_ii","MOV_posti","MOV_ipost",
                 "MOV_imem","MOV_memi","MOVBX_mr","ALU_mr","PUSH","CALLS","CALLA","CALLR","CALLI",
-                "PCALL","BSET","BCLR","BFLDL","BFLDH")
+                "PCALL","BSET","BCLR","BFLDL","BFLDH","MOV_rr","MOV_rd","MOV_ri",
+                "MOV_rm","MOV_rind","MOV_rpost","MOV_rdisp","MOVBX_rr","MOVBX_rm","ALU_rd","ALU_ri","ALU_rr",
+                "ALU_rm","ALU_rind","ALU_rpost","POP")
             if writer_pc and writer_pc>=tb and 0<=kind<len(kinds):
                 origin_row["writer_instruction"]={"pc":hex(writer_pc),"kind":kinds[kind],
                     "source_kind":("unknown","gpr_backing","memory_address","short_sfr")[src_kind],
@@ -623,6 +625,23 @@ def summarize_gpr_window(record, window, sources, first_input=None, input_origin
                     origin_row["writer_instruction"].update({"source_writer_pc":hex(src_pc) if src_pc else None,
                         "source_writer_tb":hex(src_tb),"source_writer_tb_distance":writer_serial-src_serial,
                         "source_writer_tb_in_path":any(pc==src_tb and record["entry_serials"].get(i)==src_serial for i,pc,n in record["entries"])})
+                    if src_pc==0x9219f4 and src_tb==0x9219b2 and len(hop)==9:
+                        hk,ho,hs,hm,hr,hpub,hpc,htb,hserial=hop
+                        if 0<hk<len(kinds):
+                            h={"pc":hex(src_pc),"kind":kinds[hk],
+                                "alu_op":("ADD","ADDC","SUB","SUBC","CMP","XOR","AND","OR")[ho-1] if ho else None,
+                                "operand_kind":("unknown","gpr_backing","memory_address","short_sfr")[hs],
+                                "operand_observed_store_bytes":hm.bit_count(),
+                                "warning":"Selected operand only; ALU may combine additional inputs." if ho else "Observed source of the selected transfer only."}
+                            if kinds[hk] in ("MOV_rd","MOV_ri"):h["operand_kind"]="immediate"
+                            if hs==2:
+                                h["operand_mapping"]=("unknown_or_split","core_iram","soc_local_sram","xbus_ram","readonly_rom","rom_device_direct","other_ram","io_or_unassigned")[hr]
+                                h["public_mmio_address"]=hex(hpub) if hpub else None
+                            if hs in (1,2) and htb and hm and 0<hserial<=src_serial:
+                                h.update({"operand_writer_pc":hex(hpc) if hpc else None,
+                                          "operand_writer_tb":hex(htb),"operand_writer_distance":src_serial-hserial})
+                            origin_row["writer_instruction"]["source_instruction"]=h
+
 
     return {"complete":linked and all(r["serial_linked"] for r in rows) and len({r["compare_pc"] for r in rows})==len(rows),"first_call_input":input_row,"input_origin":origin_row,
         "writes":writes,"truncated":bool(truncated),"sources":rows,
@@ -698,10 +717,15 @@ def summarize_provenance(lines, events):
             ordinal,mapping,retained,mask,same,tb,serial=int(ordinal),int(mapping),int(retained),int(mask),int(same),int(tb,16),int(serial)
             if 1<=ordinal<=8 and 0<=retained<=16384 and tb<=0xffffff:
                 ext=()
-                if all(v is not None for v in tag):
-                    wp,k,sk,sm,sp,st,ss=tag
+                if all(v is not None for v in tag[:7]):
+                    wp,k,sk,sm,sp,st,ss=tag[:7]
                     ext=(int(wp,16),int(k),int(sk),int(sm),int(sp,16),int(st,16),int(ss))
-                    if max(ext[0],ext[4],ext[5])>0xffffff or ext[1]>21:ext=()
+                    if max(ext[0],ext[4],ext[5])>0xffffff or ext[1]>37:ext=()
+                    elif all(v is not None for v in tag[7:]):
+                        hk,ho,hs,hm,hr,hpub,hpc,htb,hserial=tag[7:]
+                        hop=(int(hk),int(ho),int(hs),int(hm),int(hr),int(hpub,16),int(hpc,16),int(htb,16),int(hserial))
+                        if hop[0]<=37 and max(hop[6],hop[7])<=0xffffff and (hop[5] in ADDRESSES or hop[5] in (0xff9a,0xf052,0xfe6c,0xf16c,0)):
+                            ext+=hop
                 input_origins[ordinal]=(mapping,retained,mask,same,tb,serial,*ext)
         fi=FIRST_INPUT_PATTERN.search(line)
         if fi:
