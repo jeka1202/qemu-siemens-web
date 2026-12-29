@@ -21,7 +21,7 @@ def run(binary,board,kind):
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log)
         try:
             with connect_tcp(qp,p) as qs,connect_tcp(tp,p) as ts,connect_tcp(gp,p) as gs:
-                gs.settimeout(12);q=QMP(qs);t=qtest(ts)
+                gs.settimeout(4);q=QMP(qs);t=qtest(ts)
                 def reg(i,v,n=2):assert rsp(gs,f"P{i:x}="+v.to_bytes(n,"little").hex())=="OK"
                 def get(i):return int.from_bytes(bytes.fromhex(rsp(gs,f"p{i:x}")),"little")
                 def rw(a):return int(t(f"readw 0x{a:x}").split()[1],16)
