@@ -230,7 +230,7 @@ static void observe_xram_access(TCGv_i32 addr, bool is_byte, bool is_write) {
     # Static ring is appropriate for this single-vCPU diagnostic only.
     p=root/"target/c166/helper.h";s=p.read_text()
     a="DEF_HELPER_4(egold_xram_access, void, env, i32, i32, i32)"
-    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_1(egold_path_snapshot, void, i32)")
+    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)")
     p.write_text(s)
     p=root/"target/c166/op_helper.c";s=p.read_text()
     a="#define MUL_STEPS 5"
@@ -259,18 +259,20 @@ void HELPER(egold_path_record)(uint32_t pc)
     }
 }
 
-void HELPER(egold_path_snapshot)(uint32_t pc)
+void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
 {
+    (void)env;
     static unsigned snapshots;
     if (snapshots >= 8) {
         return;
     }
     ++snapshots;
+    unsigned used = MIN(egold_path_used, 16u);
     qemu_log_mask(LOG_GUEST_ERROR,
         "egold-b102-path ns=%" PRId64 " snapshot=%u pc=%x entries=%u\\n",
-        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), snapshots, pc, egold_path_used);
-    for (unsigned i = 0; i < egold_path_used; ++i) {
-        unsigned j = (egold_path_next + EGOLD_PATH_CAP - egold_path_used + i) % EGOLD_PATH_CAP;
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), snapshots, pc, used);
+    for (unsigned i = 0; i < used; ++i) {
+        unsigned j = (egold_path_next + EGOLD_PATH_CAP - used + i) % EGOLD_PATH_CAP;
         qemu_log_mask(LOG_GUEST_ERROR,
             "egold-b102-path-entry snapshot=%u index=%u pc=%x repeat=%u\\n",
             snapshots, i, egold_path[j].pc, egold_path[j].repeat);
@@ -285,11 +287,21 @@ void HELPER(egold_path_snapshot)(uint32_t pc)
         gen_helper_egold_path_record(tcg_constant_i32(base->pc_first));
     }
 """)
-    a="    tcg_gen_insn_start(base->pc_next, ctx->ext_state | pipeline_flags(ctx), 0);"
+    # 0.74 instrumentation failed at the pre-instruction snapshot.
+    # Keep the bounded TB ring. Emit only after the real diagnostic-register
+    # word store returns, using the same environment ABI as the XRAM helper.
+    a="    observe_xram_access(addr, is_byte, true);"
     s=once(s,a,a+"""
-    if (base->pc_next == 0xdc9e6c &&
-        g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
-        gen_helper_egold_path_snapshot(tcg_constant_i32(base->pc_next));
+    if (!is_byte && g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
+        TCGLabel *skip_snapshot = gen_new_label();
+        TCGv_i32 physical = tcg_temp_new_i32();
+        TCGv_i32 word = tcg_temp_new_i32();
+        tcg_gen_andi_i32(physical, addr, C166_ADDR_MASK);
+        tcg_gen_brcondi_i32(TCG_COND_NE, physical, 0xfe8e, skip_snapshot);
+        tcg_gen_andi_i32(word, value, 0xffff);
+        tcg_gen_brcondi_i32(TCG_COND_NE, word, 0xb102, skip_snapshot);
+        gen_helper_egold_path_snapshot(tcg_env, tcg_constant_i32(0xdc9e6c));
+        gen_set_label(skip_snapshot);
     }
 """)
     p.write_text(s)
