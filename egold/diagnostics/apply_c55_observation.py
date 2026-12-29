@@ -230,7 +230,7 @@ static void observe_xram_access(TCGv_i32 addr, bool is_byte, bool is_write) {
     # Static ring is appropriate for this single-vCPU diagnostic only.
     p=root/"target/c166/helper.h";s=p.read_text()
     a="DEF_HELPER_4(egold_xram_access, void, env, i32, i32, i32)"
-    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)\nDEF_HELPER_5(egold_runtime_edge, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_runtime_flags, void, env, i32, i32)")
+    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)\nDEF_HELPER_5(egold_runtime_edge, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_runtime_flags, void, env, i32, i32)\nDEF_HELPER_5(egold_compare_source, void, env, i32, i32, i32, i32)")
     p.write_text(s)
     p=root/"target/c166/op_helper.c";s=p.read_text()
     a="#define MUL_STEPS 5"
@@ -244,9 +244,10 @@ static struct {
 static unsigned egold_path_next, egold_path_used;
 static uint64_t egold_tb_serial;
 static uint32_t egold_last_z_pc, egold_last_c_pc;
+static uint32_t egold_cmp_pc, egold_cmp_left, egold_cmp_right;
 static struct {
     uint64_t serial;
-    uint32_t tb, pc, slot, target, z_pc, c_pc;
+    uint32_t tb, pc, slot, target, z_pc, c_pc, cmp_pc, cmp_left, cmp_right;
 } egold_edges[EGOLD_PATH_CAP];
 static unsigned egold_edges_next, egold_edges_used;
 
@@ -254,6 +255,7 @@ void HELPER(egold_path_record)(uint32_t pc)
 {
     ++egold_tb_serial;
     egold_last_z_pc = egold_last_c_pc = 0;
+    egold_cmp_pc = egold_cmp_left = egold_cmp_right = 0;
     unsigned last = (egold_path_next + EGOLD_PATH_CAP - 1) % EGOLD_PATH_CAP;
     if (egold_path_used && egold_path[last].pc == pc) {
         egold_path[last].serial = egold_tb_serial;
@@ -279,6 +281,36 @@ void HELPER(egold_runtime_flags)(CPUC166State *env, uint32_t pc, uint32_t mask)
     if (mask & 2) egold_last_c_pc = pc;
 }
 
+/* Categorize the already accessed address; never record the address or value. */
+void HELPER(egold_compare_source)(CPUC166State *env, uint32_t pc,
+                                 uint32_t left, uint32_t indirect,
+                                 uint32_t address)
+{
+    uint32_t right = 1; /* immediate */
+    if (indirect) {
+        uint32_t physical = address & C166_ADDR_MASK;
+        if ((physical >= C166_IRAM_BASE && physical < C166_IRAM_END) ||
+            (env->model->mirrors_iram && physical >= C166_IRAM_MIRROR_BASE &&
+             physical < C166_IRAM_MIRROR_BASE + C166_IRAM_MIRROR_SIZE)) {
+            right = 2;
+        } else if (physical >= 0xe800 && physical < 0xec00 &&
+                   c166_cpu_is_xbus_ram(env_archcpu(env), physical)) {
+            right = 3;
+        } else if (physical == 0xe806 || physical == 0xef3a ||
+                   physical == 0xef3e || physical == 0xf1b2 ||
+                   physical == 0xffd8 || physical == 0xf1d4 ||
+                   physical == 0xff9a || physical == 0xf052 ||
+                   physical == 0xfe6c || physical == 0xf16c) {
+            right = 4;
+        } else {
+            right = 5;
+        }
+    }
+    egold_cmp_pc = pc;
+    egold_cmp_left = left;
+    egold_cmp_right = right;
+}
+
 /* Record only executed exit metadata for selected translated TBs. */
 void HELPER(egold_runtime_edge)(CPUC166State *env, uint32_t tb, uint32_t pc,
                                uint32_t slot, uint32_t target)
@@ -292,6 +324,9 @@ void HELPER(egold_runtime_edge)(CPUC166State *env, uint32_t tb, uint32_t pc,
     egold_edges[egold_edges_next].target = target;
     egold_edges[egold_edges_next].z_pc = egold_last_z_pc;
     egold_edges[egold_edges_next].c_pc = egold_last_c_pc;
+    egold_edges[egold_edges_next].cmp_pc = egold_cmp_pc;
+    egold_edges[egold_edges_next].cmp_left = egold_cmp_left;
+    egold_edges[egold_edges_next].cmp_right = egold_cmp_right;
     egold_edges_next = (egold_edges_next + 1) % EGOLD_PATH_CAP;
     if (egold_edges_used < EGOLD_PATH_CAP) ++egold_edges_used;
 }
@@ -304,7 +339,7 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
         return;
     }
     ++snapshots;
-    unsigned used = MIN(egold_path_used, 16u);
+    unsigned used = MIN(egold_path_used, 64u);
     unsigned edge_used = MIN(egold_edges_used, 32u);
     qemu_log_mask(LOG_GUEST_ERROR,
         "egold-b102-path ns=%" PRId64 " snapshot=%u expected_pc=%x entries=%u edges=%u\\n",
@@ -319,10 +354,11 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
     for (unsigned i = 0; i < edge_used; ++i) {
         unsigned j = (egold_edges_next + EGOLD_PATH_CAP - edge_used + i) % EGOLD_PATH_CAP;
         qemu_log_mask(LOG_GUEST_ERROR,
-            "egold-b102-runtime-edge snapshot=%u index=%u serial=%" PRIu64 " tb=%x pc=%x slot=%u target=%x zpc=%x cpc=%x\\n",
+            "egold-b102-runtime-edge snapshot=%u index=%u serial=%" PRIu64 " tb=%x pc=%x slot=%u target=%x zpc=%x cpc=%x cmp_pc=%x cmp_left=%u cmp_right=%u\\n",
             snapshots, i, egold_edges[j].serial, egold_edges[j].tb,
             egold_edges[j].pc, egold_edges[j].slot, egold_edges[j].target,
-            egold_edges[j].z_pc, egold_edges[j].c_pc);
+            egold_edges[j].z_pc, egold_edges[j].c_pc,
+            egold_edges[j].cmp_pc, egold_edges[j].cmp_left, egold_edges[j].cmp_right);
     }
 }
 """+a)
