@@ -258,7 +258,7 @@ typedef struct {
 } EGoldDecisionOperand;
 static EGoldDecisionOperand egold_decision_operand_latest;
 #define EGOLD_EARLY_PATH_CAP 16
-#define EGOLD_EARLY_TB_CAP 32
+#define EGOLD_EARLY_TB_CAP 64
 static struct {
     uint64_t serial;
     unsigned used, edge_used;
