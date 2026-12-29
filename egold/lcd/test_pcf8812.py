@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Synthetic PCF8812 SSC/LCD integration test. This is not a firmware boot screenshot."""
-import argparse,json,pathlib,subprocess,sys,tempfile,time
+import argparse,json,os,pathlib,subprocess,sys,tempfile,time
 base=pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(base/"windows"));sys.path.insert(0,str(base/"nor"));sys.path.insert(0,str(base/"boot"))
 from win_smoke import QMP,connect_tcp,port
@@ -9,8 +9,8 @@ from probe_c60_fullflash import rsp
 sys.path.insert(0,str(base/"diagnostics"))
 from mmio_diff import summarize_pcf8812
 
-def verify(binary,board):
-    report={"synthetic":True,"menu_verified":False,"checks":{}}
+def verify(binary,board,half_duplex_tx=False):
+    report={"synthetic":True,"menu_verified":False,"half_duplex_tx_hypothesis":half_duplex_tx,"checks":{}}
     ports=set()
     while len(ports)<3:ports.add(port())
     qp,tp,gp=ports
@@ -24,7 +24,9 @@ def verify(binary,board):
         debug=root/"pcf-debug.log"
         cmd += ["-d","guest_errors","-D",str(debug)]
         with (root/"qemu.log").open("w+b") as log:
-            p=subprocess.Popen(cmd,stdout=log,stderr=log,cwd=binary.resolve().parent)
+            env=os.environ.copy();env.pop("EGOLD_SSC_HALF_DUPLEX_TX",None)
+            if half_duplex_tx:env["EGOLD_SSC_HALF_DUPLEX_TX"]="1"
+            p=subprocess.Popen(cmd,stdout=log,stderr=log,cwd=binary.resolve().parent,env=env)
             try:
                 with connect_tcp(qp,p) as qs,connect_tcp(tp,p) as ts,connect_tcp(gp,p) as gs:
                     q=QMP(qs);t=qtest(ts)
@@ -47,14 +49,18 @@ def verify(binary,board):
                     bit(0xffc8,2,False);bit(0xffca,2,True);run()
                     bit(0xffc8,2,True);run()
                     # Original FW control value 4037, then EN bit.
-                    ww(0xffb2,0x4037);ww(0xf0b4,0);ww(0xffb2,0xc037)
+                    lb=0x80 if half_duplex_tx else 0
+                    ww(0xffb2,0x4037|lb);ww(0xf0b4,0);ww(0xffb2,0xc037|lb)
+                    echo_ok=True
                     bit(0xffc4,11,False)
                     def send(v,dc):
+                        nonlocal echo_ok
                         bit(0xffd4,13,dc)
                         ww(0xf0b0,v)
                         if not (rw(0xffb2)&0x1000):raise RuntimeError("SSC not busy after TB write")
                         run()
                         if rw(0xffb2)&0x1000:raise RuntimeError("SSC stuck busy")
+                        if half_duplex_tx:echo_ok &= rw(0xf0b2)==v
                     def command(c,data=()):
                         send(c,False)
                         for b in data:send(b,True)
@@ -118,6 +124,7 @@ def verify(binary,board):
                     send(0xff,True)
                     _,_,after=frame("deselected")
                     check("deselected transfer preserves visible frame",after==pixels,True)
+                    if half_duplex_tx:check("half duplex RX echo on transmitted bytes",echo_ok,True)
                     report["pass"]=all(x["pass"] for x in report["checks"].values())
                     q.call("quit")
             except Exception as e:report["error"]=repr(e)
@@ -138,6 +145,6 @@ def verify(binary,board):
     return report
 if __name__=="__main__":
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("qemu",type=pathlib.Path);ap.add_argument("board",type=pathlib.Path)
-    ap.add_argument("--report",type=pathlib.Path,required=True);a=ap.parse_args()
-    r=verify(a.qemu,a.board);out=json.dumps(r,indent=2);print(out);a.report.write_text(out+"\n")
+    ap.add_argument("--report",type=pathlib.Path,required=True);ap.add_argument("--half-duplex-tx",action="store_true");a=ap.parse_args()
+    r=verify(a.qemu,a.board,a.half_duplex_tx);out=json.dumps(r,indent=2);print(out);a.report.write_text(out+"\n")
     assert r.get("pass"),"PCF8812 synthetic SSC/LCD test failed"
