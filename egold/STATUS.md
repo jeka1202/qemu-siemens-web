@@ -455,3 +455,10 @@ PCF candidate: 4 resets, 81 select transition, 0 CD transitions, 0 modeled targe
 [Windows run 52616502502](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52616502502): build and smoke successful. With the P7.6 RS candidate, the unchanged C55 FW24 produced 70 selected command words and 1632 accepted DDRAM byte writes. Independent sample at 1.505578632 virtual seconds and sample at B102 (2.628570832 seconds) were identical by RGB SHA-256. Both 101×64 frames contain 336 non-background pixels, bounding rectangle (10,8)–(91,23). This is one actual nonuniform image observed twice, not evidence of two distinct complete frames. Three OCR modes returned no allowlisted words; recognizable content and menu remain unverified. No raw image or unknown OCR text exported. Both controls remained uniform. The two decision operands differ despite the same ordinary observed writer at the same relative distance; earlier branch and final error path are independently observed, not forced.
 
 0.102 extends the earlier bounded path to 64 TB entries to compare the two first-call windows, and crops/flips the actual frame only for OCR inspection. No guest behavior change or forced condition. Pending CI.
+
+
+### 0.102 — paired first-call comparison (2026-12-29 21:48 UTC)
+
+[Windows run 52619004759](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52619004759) build and smoke passed. C55 P7.6 candidate again produced the same 336-pixel image (same RGB SHA256); all twelve allowlisted OCR attempts per sample across normal, X/Y flips and 180° rotation returned no recognized token. This is reproducible display output, not yet a recognized logo or menu. Final B102 remains. Both controls were uniform. All three profiles matched the earlier and final first-call windows: 8 vs 17 executed TB entries, common prefix of 6, first differing branch at the same actual CMP/JMPA (earlier taken, final fall-through). No guest changes or forced state.
+
+0.103 retains a second equality-only operand observation at the first diverging comparison to identify its actual observed writer and source. Pending CI.
