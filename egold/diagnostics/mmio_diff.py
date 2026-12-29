@@ -11,8 +11,8 @@ import json
 import re
 from pathlib import Path
 
-ADDRESSES = frozenset((0xe806, 0xef3a, 0xef3e, 0xf1b2, 0xffd8, 0xf1d4))
-STATUS_BITS = {0xe806: 0x8000, 0xef3a: 1, 0xef3e: 1, 0xf1b2: 1}
+ADDRESSES = frozenset((0xe806, 0xef3a, 0xef3e, 0xf1b2, 0xffd8, 0xf1d4, 0xff9a))
+STATUS_BITS = {0xe806: 0x8000, 0xef3a: 1, 0xef3e: 1, 0xf1b2: 1, 0xff9a: 0xc0}
 LIMIT = 65536
 PATTERN = re.compile(r"egold-mmio ns=(\d+) pc=([0-9a-f]+) addr=([0-9a-f]+) width=(\d+) rw=([RW]) value=([0-9a-f]+)", re.I)
 
@@ -99,9 +99,72 @@ def summary(events, dropped=0, source="emulator"):
             "candidate_status_bit_transitions":[{"address":a,"rw":rw,"count":n}
                 for (a,rw),n in sorted(transitions.items())],
             "candidate_request_rising_edges":potential_requests,
+            "correlations":summarize_correlations(events),
             "time_order_valid":all(a.ns<=b.ns for a,b in zip(events,events[1:])),
             "interpretation":"Selected CPU MMIO only; candidate bits not verified hardware. No IRQ, shared RAM, or branch-mask inference."}
 
+def summarize_correlations(events):
+    """Observed IC41 fields and adjacent F1B2 writes, not inferred IRQ routing."""
+    ic41=Counter()
+    pairs={}
+    last_ic=None
+    previous=None
+    for e in events:
+        if e.address==0xff9a and e.width==2:
+            flags=((e.value>>6)&1,(e.value>>7)&1)
+            ic41[(e.rw,*flags)]+=1
+            last_ic=e
+        if (previous and previous.address==e.address==0xf1b2 and
+                previous.rw==e.rw=="W" and previous.width==e.width==2 and
+                previous.pc!=e.pc and 0<=e.ns-previous.ns<=1000):
+            k=(previous.pc,e.pc,previous.value&1,e.value&1)
+            delta=e.ns-previous.ns
+            row=pairs.setdefault(k,{"first_pc":hex(k[0]),"second_pc":hex(k[1]),
+                "first_bit0":k[2],"second_bit0":k[3],"count":0,
+                "min_ns":delta,"max_ns":delta,"nearby_ic41_preceding":0})
+            row["count"]+=1
+            row["min_ns"]=min(row["min_ns"],delta)
+            row["max_ns"]=max(row["max_ns"],delta)
+            if last_ic is not None and 0<=previous.ns-last_ic.ns<=100000:
+                row["nearby_ic41_preceding"]+=1
+        previous=e
+    return {"ic41_fields":[{"rw":rw,"enabled":en,"pending":ir,"count":n}
+             for (rw,en,ir),n in sorted(ic41.items())],
+            "adjacent_pulse_pairs":sorted(pairs.values(),key=lambda r:-r["count"])[:32],
+            "pair_window_ns":1000,"preceding_ic41_window_ns":100000,
+            "interpretation":"Observed selected CPU accesses; proximity does not establish an interrupt connection."}
+
+MODEL_PATTERN=re.compile(r"egold-mbox-device ns=(\d+) event=(read|write|accept|complete|unsupported) off=(\d+) select=([01]) busy=([01]) done=([01]) pulse=([01])")
+def summarize_model(lines):
+    """Separate provisional device callbacks. No guest values, no physical attribution."""
+    counts=Counter()
+    flags=Counter()
+    timeline=[]
+    events=0
+    truncated=False
+    for line in lines:
+        if "egold-mbox-device truncated" in line:
+            truncated=True
+        m=MODEL_PATTERN.search(line)
+        if not m:
+            continue
+        ns,event,off,sel,busy,done,pulse=m.groups()
+        off=int(off)
+        if off not in (0,2,4,6):
+            continue
+        events+=1
+        counts[(event,off)]+=1
+        flags[(event,off,int(sel),int(busy),int(done),int(pulse))]+=1
+        if event in ("accept","complete","unsupported") and len(timeline)<256:
+            timeline.append({"ns":int(ns),"event":event,"select":int(sel),
+                             "busy":int(busy),"done":int(done),"pulse":int(pulse)})
+    return {"source":"provisional emulator model (includes debugger access)",
+            "events":events,"truncated":truncated,
+            "counts":[{"event":ev,"offset":off,"count":n} for (ev,off),n in sorted(counts.items())],
+            "flag_counts":[{"event":ev,"offset":off,"select":sel,"busy":b,"done":d,"pulse":p,"count":n}
+              for (ev,off,sel,b,d,p),n in sorted(flags.items())],
+            "model_transitions":timeline}
+ 
 def compare(reference, candidate):
     # Same firmware and equivalent stimulus are required for PC comparison.
     # Ignore raw values/timestamps and consecutive duplicate accesses; report
@@ -132,6 +195,9 @@ def main():
     with args.trace.open(encoding="utf-8",errors="replace") as f:
         events,dropped=parse(f)
     out=summary(events,dropped,args.source)
+    if args.source=='emulator':
+        with args.trace.open(encoding='utf-8',errors='replace') as f:
+            out['model_events']=summarize_model(f)
     if args.reference:
         with args.reference.open(encoding="utf-8",errors="replace") as f:
             ref,loss=parse(f)
