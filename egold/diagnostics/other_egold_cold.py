@@ -252,9 +252,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     cm=re.search(r"egold-capcom2-match count=(\d+) virtual_ns=(-?\d+)",line)
                     if cm and len(compare_events)<256:
                         compare_events.append({"count":int(cm[1]),"virtual_ns":int(cm[2])})
-                    cp=re.search(r"egold-capcom2-program count=(\d+) virtual_ns=(-?\d+) scheduled=([01]) delay_ns=(-?\d+)",line)
+                    cp=re.search(r"egold-capcom2-program count=(\d+) virtual_ns=(-?\d+) scheduled=([01]) delay_ns=(-?\d+)(?: relative_to_current=(-?\d+) relative_to_read=(-?\d+) read_age_ns=(-?\d+) clock_hz=(\d+))?",line)
                     if cp and len(compare_programs)<256:
-                        compare_programs.append({"count":int(cp[1]),"virtual_ns":int(cp[2]),"scheduled":cp[3]=="1","delay_ns":int(cp[4])})
+                        row={"count":int(cp[1]),"virtual_ns":int(cp[2]),"scheduled":cp[3]=="1","delay_ns":int(cp[4])}
+                        if cp[5] is not None:row.update({"relative_to_current":int(cp[5]),"relative_to_read":int(cp[6]),"read_age_ns":int(cp[7]),"clock_hz":int(cp[8])})
+                        compare_programs.append(row)
                     ci=re.search(r"egold-cc22-ic54 virtual_ns=(-?\d+) rw=([RW]) enabled=([01]) pending=([01]) level=(\d+)",line)
                     if ci:
                         cc22_ic54_counts[(ci[2],int(ci[3]),int(ci[4]),int(ci[5]))]+=1
