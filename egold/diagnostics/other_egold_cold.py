@@ -149,7 +149,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                                 row={"cc7":status}
                                 try:
                                     q.call("screendump",{"filename":str(frame),"format":"ppm"})
-                                    hdr=frame.read_bytes().split(b"\\n",3)
+                                    hdr=frame.read_bytes().split(b"\n",3)
                                     w,h=map(int,hdr[1].split())
                                     row["size"]=[w,h];row["colors"]=len(set(hdr[3][i:i+3] for i in range(0,len(hdr[3]),3)))
                                 except Exception:row["frame_unavailable"]=True
