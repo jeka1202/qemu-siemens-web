@@ -393,6 +393,14 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(node["register_parent"]["public_mmio_address"],"0xe806")
         backwards=(1,0x92110e,4,*second[3:])
         self.assertNotIn("memory_parent",row([first,backwards,last])["memory_parent"])
+        # Nearby TB in the selected code region; classify only whitelisted SFR.
+        last_load=(1,0x92110c,3,25,0,2,3,2,0,0x9210f2,0x9210f0,2)
+        old_store=(1,0x9210f2,2,1,0,3,0,0,0xff9a,0,0,0)
+        older=row([first,second,last_load,old_store])["memory_parent"]["memory_parent"]["register_parent"]["memory_parent"]
+        self.assertEqual(older["tb"],"0x9210f0")
+        self.assertEqual(older["source_kind"],"short_sfr")
+        self.assertEqual(older["public_mmio_address"],"0xff9a")
+
 
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
