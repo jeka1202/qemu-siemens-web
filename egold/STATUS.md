@@ -2,7 +2,7 @@
 
 Цель: загрузка оригинальной прошивки Siemens C60 до изображения на LCD 101×80, затем работа кнопок, fullflash/VKP и файловой системы в Siemens Universal Web. Windows x64 первая целевая платформа; Linux после аппаратной проверки. Основная ветка S-Gold не изменяется.
 
-**Статус на 2026-12-28 23:56 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. M55 FW91 с экспериментальным входом P7.13=1 проходит 0362 и достигает E002, но без меню. Windows x64 0.39 собран и отдельно проверен в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
+**Статус на 2026-12-29 00:15 UTC:** оригинальная C60 FW27 формирует неоднотонный кадр 101×80; два завершённых LCD-трансфера по 8080 пикселей. Различимое меню пока **не подтверждено**: прошивка завершается с B102. M55 FW91 с экспериментальным входом P7.13=1 проходит 0362 и достигает E002, но без меню. Windows x64 0.40 собран, аппаратная регрессия пройдена в Windows Server CI, не на физическом Windows 10. Эта ветка экспериментальная.
 
 ## Источники и воспроизводимость
 
@@ -117,3 +117,5 @@ The [native build](https://github.com/jeka1202/qemu-siemens-web/actions/runs/524
 
 ### 0.40: PEC completion IRQ candidate
 The [native 0.39 PEC baseline](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52412892598) ran five independent scenarios based on physical C60 reference tests in egold-dev/unit/pec/test.c. Four pass: finite count/ordinary last IRQ, EOP with enable set, linked pair, and endless count. The fifth fails precisely: after a completed transfer with channel interrupt disabled, enabling the subnode incorrectly delivers one stale EOP IRQ; the physical expectation is zero while retaining the latched flag. The candidate restricts EOPIC generation to a new flag with enable set, never merely enabling an already latched flag. A sixth check verifies that after clearing that flag, the next genuine completion still interrupts. Native Windows build and hardware regression underway; no change claimed to original firmware progress. 
+
+[0.40 native build and smoke](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52413035880) both passed. All six PEC physical-reference scenarios now pass, including zero spurious EOP IRQ on late enable and one actual IRQ on a fresh subsequent completion after flag clear. Existing GPIO, ITC, CAPCOM, NOR, synthetic LCD and TPU fixtures pass. The archived M55 comparison remains default 0362 versus proposed P7.13 high E002, with one-color framebuffer; no proven boot/menu improvement. The C60 last verified original pixel result is unchanged. This corrects an independently reproduced peripheral defect, not a confirmed cause of B102.
