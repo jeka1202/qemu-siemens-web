@@ -213,6 +213,31 @@ class TestDiff(unittest.TestCase):
         rows[-1]=rows[-1].replace("zpc=91efb4 cpc=91efb4","zpc=0 cpc=0")
         edge=summarize_provenance(rows,[])["b102_path"]["linked"][0]["runtime_associations"][0]
         self.assertNotIn("compare_source",edge)
+    def test_vector_window_comparison_links_last_actual_path(self):
+        rows=["egold-itc41 ns=1000 event=ack enabled=1 pending=1 level=1 group=0 pec=0 result=-1",
+              "egold-itc41 ns=500000 event=ack enabled=1 pending=1 level=1 group=0 pec=0 result=-1",
+              "egold-c55-cc7 virtual_ns=500100 pc=dc9e6c code=b102",
+              "egold-b102-path ns=500100 snapshot=1 expected_pc=dc9e6c entries=3",
+              "egold-b102-path-entry snapshot=1 index=0 pc=a4 repeat=1 serial=100",
+              "egold-b102-path-entry snapshot=1 index=1 pc=977af6 repeat=1 serial=101",
+              "egold-b102-path-entry snapshot=1 index=2 pc=dc9e6c repeat=1 serial=102",
+              "egold-vector-summary snapshot=1 total=2 retained=2",
+              "egold-vector-window snapshot=1 index=0 ns=1001 serial=10 entries=3 capped=0",
+              "egold-vector-entry snapshot=1 window=0 index=0 pc=a4 repeat=1",
+              "egold-vector-entry snapshot=1 window=0 index=1 pc=977af6 repeat=2",
+              "egold-vector-entry snapshot=1 window=0 index=2 pc=91f55a repeat=1",
+              "egold-vector-window snapshot=1 index=1 ns=500001 serial=100 entries=3 capped=0",
+              "egold-vector-entry snapshot=1 window=1 index=0 pc=a4 repeat=1",
+              "egold-vector-entry snapshot=1 window=1 index=1 pc=977af6 repeat=1",
+              "egold-vector-entry snapshot=1 window=1 index=2 pc=dc9e6c repeat=1"]
+        v=summarize_provenance(rows,[])["b102_path"]["linked"][0]["vector_prefix_comparison"]
+        self.assertTrue(v["final_window_linked"])
+        self.assertEqual(v["final_ack_to_marker_ns"],100)
+        self.assertEqual(v["comparisons"][0]["common_pc_prefix"],2)
+        self.assertEqual(v["comparisons"][0]["repeat_differences"],1)
+        self.assertEqual(v["comparisons"][0]["first_divergence"]["final_pc"],"0xdc9e6c")
+        rows[-1]=rows[-1].replace("pc=dc9e6c","pc=dc9e66")
+        self.assertFalse(summarize_provenance(rows,[])["b102_path"]["linked"][0]["vector_prefix_comparison"]["final_window_linked"])
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
