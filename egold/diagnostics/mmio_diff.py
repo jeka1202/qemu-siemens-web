@@ -390,12 +390,13 @@ PATH_ENTRY=re.compile(r"egold-b102-path-entry snapshot=(\d+) index=(\d+) pc=([0-
 
 B102_DECODER=re.compile(r"egold-b102-decoder tb=([0-9a-f]+) pc=([0-9a-f]+) kind=([A-Z]+)(?: cc=(-?\d+) extended=(-?\d+))?",re.I)
 B102_EDGE=re.compile(r"egold-b102-edge tb=([0-9a-f]+) pc=([0-9a-f]+) slot=([012]) target=([0-9a-f]+)",re.I)
-B102_RUNTIME_EDGE=re.compile(r"egold-b102-runtime-edge snapshot=(\d+) index=(\d+) serial=(\d+) tb=([0-9a-f]+) pc=([0-9a-f]+) slot=([01234]) target=([0-9a-f]+)(?: zpc=([0-9a-f]+) cpc=([0-9a-f]+))?(?: cmp_pc=([0-9a-f]+) cmp_left=([012]) cmp_right=([0-5]))?",re.I)
+B102_RUNTIME_EDGE=re.compile(r"egold-b102-runtime-edge snapshot=(\d+) index=(\d+) serial=(\d+) tb=([0-9a-f]+) pc=([0-9a-f]+) slot=([012345]) target=([0-9a-f]+)(?: zpc=([0-9a-f]+) cpc=([0-9a-f]+))?(?: cmp_pc=([0-9a-f]+) cmp_left=([012]) cmp_right=([0-5]))?",re.I)
 B102_FLAG_WRITER=re.compile(r"egold-b102-flag-writer tb=([0-9a-f]+) pc=([0-9a-f]+) kind=([a-z0-9_]+) op=(-?\d+) mask=([123])",re.I)
 VECTOR_SUMMARY=re.compile(r"egold-vector-summary snapshot=(\d+) total=(\d+) retained=(\d+)",re.I)
-VECTOR_WINDOW=re.compile(r"egold-vector-window snapshot=(\d+) index=(\d+) ns=(\d+) serial=(\d+) entries=(\d+) capped=([01])",re.I)
+VECTOR_WINDOW=re.compile(r"egold-vector-window snapshot=(\d+) index=(\d+) ns=(\d+) serial=(\d+) entries=(\d+) capped=([01])(?: edges=(\d+))?",re.I)
 VECTOR_ENTRY=re.compile(r"egold-vector-entry snapshot=(\d+) window=(\d+) index=(\d+) pc=([0-9a-f]+) repeat=(\d+)",re.I)
-B102_SELECTED=frozenset((0x91ef8a,0x91ef92,0x91ef9a,0x91efa2,0x91f506,0x977b1c,0x977b1e,0x977b2a,0x977b2e,0x91f55a,0xdc91c4,0xdc9376,0xdc938a,0xdc9e62,0xdc9e66,0xdc9e6c))
+VECTOR_EDGE=re.compile(r"egold-vector-edge snapshot=(\d+) window=(\d+) index=(\d+) serial=(\d+) tb=([0-9a-f]+) pc=([0-9a-f]+) slot=([012345]) target=([0-9a-f]+) zpc=([0-9a-f]+) cpc=([0-9a-f]+)",re.I)
+B102_SELECTED=frozenset((0x91ef82,0x91ef8a,0x91ef92,0x91ef9a,0x91efa2,0x91f506,0x977b1c,0x977b1e,0x977b2a,0x977b2e,0x91f55a,0xdc91c4,0xdc9376,0xdc938a,0xdc9e62,0xdc9e66,0xdc9e6c))
 B102_KINDS=frozenset(("JB","JNB","JBC","JNBS","JMPR","JMPA","JMPS","JMPI","CALLA","CALLR","CALLS","CALLI","PCALL","TRAP","RET","RETS","RETP","RETI"))
 
 def associate_path_edges(entries, edges, decoders):
@@ -465,7 +466,40 @@ def associate_runtime_edges(record, decoders, conditions, flag_writers=None):
         result.append(row)
     return complete,result
 
-def summarize_vector_windows(record, ack_times, marker):
+def vector_edge_associations(window, decoders, conditions, flag_writers):
+    """Associate selected runtime exits with exact consecutive vector-prefix TBs."""
+    edges=window.get("edges",[])
+    expected=window.get("expected_edges")
+    if expected is None:return None,[]
+    complete=(len(edges)==expected and [x[0] for x in edges]==list(range(expected)))
+    if not complete:return False,[]
+    serial=window["serial"]
+    matches=[]
+    for (_,src,repeat),(_,dst,_) in zip(window["entries"],window["entries"][1:]):
+        end=serial+repeat-1
+        if src in (0x91ef82,0x977b2e,0x91f55a):
+            candidates=[e for e in edges if e[1]==end and e[2]==src]
+            row={"from_tb":hex(src),"next_tb":hex(dst),"candidate_count":len(candidates)}
+            if len(candidates)==1:
+                _,_,_,pc,slot,target,zpc,cpc=candidates[0]
+                row.update({"association":"executed_match" if target==dst else "target_mismatch",
+                    "instruction_pc":hex(pc),"slot":slot,
+                    "decoder_kinds":sorted(decoders.get((src,pc),set())),
+                    "condition_selectors":[{"kind":kind,"cc":cc,"extended":ext}
+                        for kind,cc,ext in sorted(conditions.get((src,pc),set()))],
+                    "same_tb_flag_writers":{}})
+                for name,writer,mask in zip(("Z","C"),(zpc,cpc),(1,2)):
+                    categories=sorted({(kind,op) for kind,op,bits in flag_writers.get((src,writer),set()) if bits&mask})
+                    row["same_tb_flag_writers"][name]={"pc":hex(writer) if writer else None,
+                        "categories":[{"kind":kind,"alu_op":op if op>=0 else None,
+                            "alu_name":("ADD","ADDC","SUB","SUBC","CMP","XOR","AND","OR")[op] if 0<=op<8 else None}
+                            for kind,op in categories]}
+            else:row["association"]="missing" if not candidates else "ambiguous"
+            matches.append(row)
+        serial=end+1
+    return complete,matches
+
+def summarize_vector_windows(record, ack_times, marker, decoders=None, conditions=None, flag_writers=None):
     """Compare bounded executed vector prefixes, not inferred ISR call stacks."""
     meta=record.get("vector_summary")
     if not meta:return None
@@ -494,6 +528,7 @@ def summarize_vector_windows(record, ack_times, marker):
     result["final_entries"]=len(final_prefix)
     result["final_ack_to_marker_ns"]=marker-final["ack_ns"] if final["ack_ns"] is not None else None
     if not result["final_window_linked"]:return result
+    result["final_edges_complete"],result["final_selected_edges"]=vector_edge_associations(final,decoders or {},conditions or {},flag_writers or {})
     used_ack={final["ack_ns"]}
     for i in range(retained-2,-1,-1):
         prior=windows[i]
@@ -504,7 +539,9 @@ def summarize_vector_windows(record, ack_times, marker):
         prior_ack=prior["ack_ns"]
         distinct=prior_ack is not None and prior_ack not in used_ack
         if distinct:used_ack.add(prior_ack)
+        edge_complete,edge_rows=vector_edge_associations(prior,decoders or {},conditions or {},flag_writers or {})
         result["comparisons"].append({"previous_window_distance":retained-1-i,
+            "selected_edges_complete":edge_complete,"selected_edges":edge_rows,
             "ack_linked":distinct,"entries":len(earlier),"capped":prior["capped"],
             "common_pc_prefix":common,
             "repeat_differences":sum(earlier[j][1]!=final_prefix[j][1] for j in range(common)),
@@ -581,10 +618,12 @@ def summarize_provenance(lines, events):
                 paths[ordinal]["vector_windows"]={}
         vw=VECTOR_WINDOW.search(line)
         if vw:
-            ordinal,index,ns,serial,expected,capped=map(int,vw.groups())
+            ordinal,index,ns,serial,expected,capped,expected_edges=vw.groups()
+            ordinal,index,ns,serial,expected,capped=map(int,(ordinal,index,ns,serial,expected,capped))
             record=paths.get(ordinal)
             if record and "vector_windows" in record and index<4 and 0<expected<=48:
-                record["vector_windows"][index]={"ns":ns,"serial":serial,"expected":expected,"capped":bool(capped),"entries":[]}
+                record["vector_windows"][index]={"ns":ns,"serial":serial,"expected":expected,"capped":bool(capped),"entries":[],
+                    "expected_edges":int(expected_edges) if expected_edges is not None else None,"edges":[]}
         ve=VECTOR_ENTRY.search(line)
         if ve:
             ordinal,index,k,pc,repeat=ve.groups()
@@ -592,6 +631,14 @@ def summarize_provenance(lines, events):
             w=record.get("vector_windows",{}).get(int(index))
             if w and len(w["entries"])<48 and int(k)<48 and int(pc,16)<=0xffffff and 0<int(repeat)<=0xffffffff:
                 w["entries"].append((int(k),int(pc,16),int(repeat)))
+        vx=VECTOR_EDGE.search(line)
+        if vx:
+            ordinal,index,k,serial,tb,pc,slot,target,zpc,cpc=vx.groups()
+            record=paths.get(int(ordinal),{})
+            w=record.get("vector_windows",{}).get(int(index))
+            tb,pc,target,zpc,cpc=map(lambda x:int(x,16),(tb,pc,target,zpc,cpc))
+            if w and len(w["edges"])<8 and int(k)<8 and tb in (0x91ef82,0x977b2e,0x91f55a) and max(pc,target,zpc,cpc)<=0xffffff:
+                w["edges"].append((int(k),int(serial),tb,pc,int(slot),target,zpc,cpc))
         if "egold-b102-flow truncated" in line:
             branch_metadata_truncated=True
         decoder=B102_DECODER.search(line)
@@ -662,7 +709,7 @@ def summarize_provenance(lines, events):
             "last_blocks":[{"pc":hex(pc),"consecutive_tb_entries":n} for _,pc,n in entries[-16:]] if complete else [],
             "edge_associations":associate_path_edges(entries[-16:],branch_edges,branch_decoders) if complete else [],
             "runtime_edges_complete":runtime_complete,"runtime_associations":runtime_assoc,
-            "vector_prefix_comparison":summarize_vector_windows(record,ack_times,marker) if complete else None})
+            "vector_prefix_comparison":summarize_vector_windows(record,ack_times,marker,branch_decoders,branch_conditions,flag_writers) if complete else None})
     return {"source":"emulated ITC callbacks; decoder categories paired with observed CPU MMIO PCs",
             "b102_path":{"source":"bounded executed translation-block history linked to observed CC7 marker; not stack trace or instruction bytes",
                 "snapshots":len(paths),"b102_markers":len(b102_ns),"linked":linked,
