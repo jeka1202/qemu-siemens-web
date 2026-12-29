@@ -6,6 +6,8 @@ sys.path.insert(0,str(base/"windows"));sys.path.insert(0,str(base/"nor"));sys.pa
 from win_smoke import QMP,connect_tcp,port
 from test_w30 import qtest
 from probe_c60_fullflash import rsp
+sys.path.insert(0,str(base/"diagnostics"))
+from mmio_diff import summarize_pcf8812
 
 def verify(binary,board):
     report={"synthetic":True,"menu_verified":False,"checks":{}}
@@ -19,6 +21,8 @@ def verify(binary,board):
          "-gdb",f"tcp:127.0.0.1:{gp}","-qtest-log","NUL"]
     with tempfile.TemporaryDirectory() as tmp:
         root=pathlib.Path(tmp)
+        debug=root/"pcf-debug.log"
+        cmd += ["-d","guest_errors","-D",str(debug)]
         with (root/"qemu.log").open("w+b") as log:
             p=subprocess.Popen(cmd,stdout=log,stderr=log,cwd=binary.resolve().parent)
             try:
@@ -108,6 +112,12 @@ def verify(binary,board):
                     check("reset preserves DDRAM",sample(pixels,w,0,0),ON)
                     check("reset preserves later page",sample(pixels,w,0,8),ON)
                     check("reset preserves zero bits",sample(pixels,w,1,0),OFF)
+                    # Negative route control: data while CS is deasserted
+                    # must not modify the previously verified frame.
+                    bit(0xffc4,11,True)
+                    send(0xff,True)
+                    _,_,after=frame("deselected")
+                    check("deselected transfer preserves visible frame",after==pixels,True)
                     report["pass"]=all(x["pass"] for x in report["checks"].values())
                     q.call("quit")
             except Exception as e:report["error"]=repr(e)
@@ -117,6 +127,14 @@ def verify(binary,board):
                     try:p.wait(3)
                     except subprocess.TimeoutExpired:p.kill();p.wait()
                 log.seek(0);report["log_tail"]=log.read()[-3000:].decode(errors="replace")
+                if "pass" in report:
+                    with debug.open("r",encoding="utf-8",errors="replace") as stream:
+                        report["pcf8812_ddram"]=summarize_pcf8812(stream)
+                    routes=report["pcf8812_ddram"]["routing"]
+                    check("selected command counter",routes["selected_command_words"]>0,True)
+                    check("selected data counter",routes["selected_data_words"]>0,True)
+                    check("accepted DDRAM counter",report["pcf8812_ddram"]["accepted_bytes_observed"]>0,True)
+                    report["pass"]=all(x["pass"] for x in report["checks"].values())
     return report
 if __name__=="__main__":
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("qemu",type=pathlib.Path);ap.add_argument("board",type=pathlib.Path)
