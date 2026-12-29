@@ -32,6 +32,33 @@ def apply(root):
         g_strcmp0(object_get_typename(memory_region_owner(d->mr)),
                   "pmb7850-mailbox") == 0) {
         static unsigned route_count;
+        static unsigned mapped_count;
+        hwaddr actual = memory_region_to_absolute_addr(d->mr, addr);
+        hwaddr off = d->offset + addr;
+        hwaddr mapped = 0;
+        if (has_context && size == 2) {
+            if (off == 0 && actual == 0x06) {
+                mapped = 0xe806;
+            } else if (off == 2 && actual == 0x3a) {
+                mapped = 0xef3a;
+            } else if (off == 4 && actual == 0x3e) {
+                mapped = 0xef3e;
+            }
+        }
+        /* Private selected MMIO trace. A direct record avoids the
+         * downstream SFR-only diagnostic filter. Raw route stays separate.
+         * No guest memory or bus behavior is altered. */
+        if (mapped && mapped_count < 16384) {
+            ++mapped_count;
+            qemu_log_mask(LOG_GUEST_ERROR,
+                "egold-mmio ns=%" PRId64 " pc=%" PRIx64 " addr=%" PRIx64
+                " width=%u rw=%c value=%" PRIx64 "\\n",
+                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), pc, (uint64_t)mapped,
+                size, is_write ? 'W' : 'R', value);
+        } else if (mapped && mapped_count == 16384) {
+            ++mapped_count;
+            qemu_log_mask(LOG_GUEST_ERROR, "egold-mmio truncated\\n");
+        }
         if (route_count < 16384) {
             ++route_count;
             qemu_log_mask(LOG_GUEST_ERROR,
@@ -47,26 +74,6 @@ def apply(root):
         }
     }
 """)
-    # The 0.69 trace proves that XBUS MemoryRegion parent offsets are
-    # reported as 0x06/0x3a/0x3e, despite resolvable CPU context. Normalize
-    # only these verified routing tuples to the configured PMB7850 window.
-    # This changes diagnostic labels only, never actual bus transactions.
-    a="    debug_channel_io(d->ch, memory_region_to_absolute_addr(d->mr, addr),"
-    s=once(s,a,"""    hwaddr traced_addr = memory_region_to_absolute_addr(d->mr, addr);
-    if (has_context &&
-        g_strcmp0(g_getenv("EGOLD_MMIO_TRACE"), "1") == 0 &&
-        g_strcmp0(object_get_typename(memory_region_owner(d->mr)),
-                  "pmb7850-mailbox") == 0) {
-        hwaddr off = d->offset + addr;
-        if (off == 0 && traced_addr == 0x06) {
-            traced_addr = 0xe806;
-        } else if (off == 2 && traced_addr == 0x3a) {
-            traced_addr = 0xef3a;
-        } else if (off == 4 && traced_addr == 0x3e) {
-            traced_addr = 0xef3e;
-        }
-    }
-    debug_channel_io(d->ch, traced_addr,""")
     a="        /* MC60 FW10 observed error-report sites only."
     # Preserve earlier diagnostics. Narrow trace is enabled externally only
     # for the virtual CAPCOM1 device; only known CC7 diagnostic codes emitted.
