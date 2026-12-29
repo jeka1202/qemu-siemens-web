@@ -230,7 +230,7 @@ static void observe_xram_access(TCGv_i32 addr, bool is_byte, bool is_write) {
     # Static ring is appropriate for this single-vCPU diagnostic only.
     p=root/"target/c166/helper.h";s=p.read_text()
     a="DEF_HELPER_4(egold_xram_access, void, env, i32, i32, i32)"
-    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)")
+    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)\nDEF_HELPER_5(egold_runtime_edge, void, env, i32, i32, i32, i32)")
     p.write_text(s)
     p=root/"target/c166/op_helper.c";s=p.read_text()
     a="#define MUL_STEPS 5"
@@ -239,13 +239,22 @@ static void observe_xram_access(TCGv_i32 addr, bool is_byte, bool is_write) {
 static struct {
     uint32_t pc;
     unsigned repeat;
+    uint64_t serial;
 } egold_path[EGOLD_PATH_CAP];
 static unsigned egold_path_next, egold_path_used;
+static uint64_t egold_tb_serial;
+static struct {
+    uint64_t serial;
+    uint32_t tb, pc, slot, target;
+} egold_edges[EGOLD_PATH_CAP];
+static unsigned egold_edges_next, egold_edges_used;
 
 void HELPER(egold_path_record)(uint32_t pc)
 {
+    ++egold_tb_serial;
     unsigned last = (egold_path_next + EGOLD_PATH_CAP - 1) % EGOLD_PATH_CAP;
     if (egold_path_used && egold_path[last].pc == pc) {
+        egold_path[last].serial = egold_tb_serial;
         if (egold_path[last].repeat < UINT_MAX) {
             ++egold_path[last].repeat;
         }
@@ -253,10 +262,26 @@ void HELPER(egold_path_record)(uint32_t pc)
     }
     egold_path[egold_path_next].pc = pc;
     egold_path[egold_path_next].repeat = 1;
+    egold_path[egold_path_next].serial = egold_tb_serial;
     egold_path_next = (egold_path_next + 1) % EGOLD_PATH_CAP;
     if (egold_path_used < EGOLD_PATH_CAP) {
         ++egold_path_used;
     }
+}
+
+/* Record only executed exit metadata for selected translated TBs. */
+void HELPER(egold_runtime_edge)(CPUC166State *env, uint32_t tb, uint32_t pc,
+                               uint32_t slot, uint32_t target)
+{
+    (void)env;
+    if (target > C166_ADDR_MASK || slot > 4) return;
+    egold_edges[egold_edges_next].serial = egold_tb_serial;
+    egold_edges[egold_edges_next].tb = tb;
+    egold_edges[egold_edges_next].pc = pc;
+    egold_edges[egold_edges_next].slot = slot;
+    egold_edges[egold_edges_next].target = target;
+    egold_edges_next = (egold_edges_next + 1) % EGOLD_PATH_CAP;
+    if (egold_edges_used < EGOLD_PATH_CAP) ++egold_edges_used;
 }
 
 void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
@@ -268,14 +293,23 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
     }
     ++snapshots;
     unsigned used = MIN(egold_path_used, 16u);
+    unsigned edge_used = MIN(egold_edges_used, 32u);
     qemu_log_mask(LOG_GUEST_ERROR,
-        "egold-b102-path ns=%" PRId64 " snapshot=%u expected_pc=%x entries=%u\\n",
-        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), snapshots, pc, used);
+        "egold-b102-path ns=%" PRId64 " snapshot=%u expected_pc=%x entries=%u edges=%u\\n",
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), snapshots, pc, used, edge_used);
     for (unsigned i = 0; i < used; ++i) {
         unsigned j = (egold_path_next + EGOLD_PATH_CAP - used + i) % EGOLD_PATH_CAP;
         qemu_log_mask(LOG_GUEST_ERROR,
-            "egold-b102-path-entry snapshot=%u index=%u pc=%x repeat=%u\\n",
-            snapshots, i, egold_path[j].pc, egold_path[j].repeat);
+            "egold-b102-path-entry snapshot=%u index=%u pc=%x repeat=%u serial=%" PRIu64 "\\n",
+            snapshots, i, egold_path[j].pc, egold_path[j].repeat,
+            egold_path[j].serial);
+    }
+    for (unsigned i = 0; i < edge_used; ++i) {
+        unsigned j = (egold_edges_next + EGOLD_PATH_CAP - edge_used + i) % EGOLD_PATH_CAP;
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-b102-runtime-edge snapshot=%u index=%u serial=%" PRIu64 " tb=%x pc=%x slot=%u target=%x\\n",
+            snapshots, i, egold_edges[j].serial, egold_edges[j].tb,
+            egold_edges[j].pc, egold_edges[j].slot, egold_edges[j].target);
     }
 }
 """+a)
