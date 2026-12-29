@@ -259,6 +259,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                             known={"f0":"AMD reset","98":"CFI query","90":"device ID","ff":"Intel read array","aa":"AMD unlock first","55":"AMD unlock second","50":"Intel clear status","70":"Intel read status","60":"Intel lock setup","40":"Intel program setup","10":"Intel alternate program","20":"erase setup","d0":"confirm","b0":"suspend","e8":"buffer write","c0":"protection programming command"}
                             if raw in known:counts["FLASH unsupported "+known[raw]]+=1
                             elif len(raw)==4 and raw[:2]==raw[2:] and raw[:2] in known:counts["FLASH unsupported repeated-byte "+known[raw[:2]]]+=1
+                            elif len(raw)<=4 and raw[-2:] in ("90","98","ff","70","50"):
+                                counts["FLASH unsupported public read-command low byte "+known[raw[-2:]]]+=1
                             else:counts["FLASH unsupported other encoding"]+=1
                     if "[LCD0]" in line:
                         m=re.search(r"\bWR ([0-9a-fA-F]{2}) cd=1\b",line)
