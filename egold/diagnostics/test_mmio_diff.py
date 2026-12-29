@@ -315,6 +315,17 @@ class TestDiff(unittest.TestCase):
         self.assertTrue(a["first_call_input"]["serial_linked"])
         self.assertEqual(a["first_call_input"]["region"],"other_memory")
         self.assertIsNone(a["first_call_input"]["public_mmio_address"])
+    def test_input_origin_same_address_writer(self):
+        record={"entries":[(0,0xdbbfa8,1),(1,0xdc9152,1),(2,0xdc915e,1),(3,0xdc9166,1),(4,0xdc91c4,1)],
+                "entry_serials":{0:8,1:10,2:11,3:20,4:30}}
+        src=[(0xdc9168,20,3,2,3,0xdc9166,3),(0xdc91d4,30,7,2,3,0xdc9166,3)]
+        a=summarize_gpr_window(record,(10,7,38,False),src,(0xdc915e,11,2,5,0),(2,120,3,1,0xdbbfa8,8))
+        self.assertEqual(a["input_origin"]["mapping"],"soc_local_sram")
+        self.assertTrue(a["input_origin"]["single_same_address_store"])
+        self.assertTrue(a["input_origin"]["writer_tb_in_path"])
+        self.assertEqual(a["input_origin"]["writer_tb_distance"],3)
+        a=summarize_gpr_window(record,(10,7,38,False),src,(0xdc915e,11,2,5,0),(2,120,1,1,0xdbbfa8,8))
+        self.assertFalse(a["input_origin"]["single_same_address_store"])
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
