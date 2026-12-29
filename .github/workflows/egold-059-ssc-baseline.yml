@@ -1,4 +1,4 @@
-name: E-Gold 0.59 SCU pin fixture and SSC bit-count baseline
+name: E-Gold 0.59 slow SSC bit-count baseline corrected fixture
 on:
   push:
     branches: [egold-experimental]
