@@ -45,6 +45,85 @@ static void egold_itc41(C166Itc *p, const char *event, uint32_t node,
     s=once(s,a,'    if (offset == 41 * 2) {\n        egold_itc41(p, "register-write", 41, request.is_pending && request.vector == 41 && request.is_pec,\n                    request.is_pending && request.vector == 41);\n    }\n'+a)
     p.write_text(s)
 
+    # Correlate actual IC41 service entry and RETI at the same nesting
+    # depth. Compare only equality of the saved architectural context;
+    # a scheduler may intentionally replace its return frame.
+    p=root/"target/c166/interrupt.c";s=p.read_text()
+    s=once(s,'#include "qemu/main-loop.h"','#include "qemu/main-loop.h"\n#include "qemu/log.h"\n#include "qemu/timer.h"')
+    a="static void enter_service(CPUC166State *env, uint32_t vector, uint32_t return_pc, uintptr_t ra) {"
+    s=once(s,a,r'''
+typedef struct {
+    bool valid;
+    uint32_t return_pc, sp, cp, psw;
+    int64_t entry_ns;
+} EGoldIRQFrame;
+static EGoldIRQFrame egold_irq_frames[256];
+static unsigned egold_irq_returns;
+
+static bool egold_irq_capture(void) {
+    return g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0;
+}
+
+static unsigned egold_return_class(uint32_t pc) {
+    return pc == 0x91f55a ? 1 : pc == 0x91f52c ? 2 : 0;
+}
+'''+a+r'''
+    if (egold_irq_capture() && env->nesting < ARRAY_SIZE(egold_irq_frames)) {
+        egold_irq_frames[env->nesting].valid = false;
+    }
+''')
+    a="    enter_service(env, irq->vector, env->pc, 0);"
+    s=once(s,a,r'''
+    bool observe = irq->vector == 41 && egold_irq_capture() &&
+                   env->nesting < ARRAY_SIZE(egold_irq_frames);
+    unsigned depth = env->nesting;
+    EGoldIRQFrame entry = {0};
+    if (observe) {
+        uint32_t segment = (env->block_flags & C166_TB_UNSEGMENTED) ? 0 :
+            (env->block_flags & C166_TB_CROSSED) ? env->csp : env->pc >> 16;
+        entry.return_pc = c166_make_pc(segment, env->pc & 0xffff);
+        entry.sp = env->sp;
+        entry.cp = env->cp;
+        entry.psw = c166_get_psw(env);
+        entry.valid = true;
+    }
+'''+a+r'''
+    if (observe) {
+        entry.entry_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        egold_irq_frames[depth] = entry;
+    }
+''')
+    a="void HELPER(reti)(CPUC166State *env) {\n    uintptr_t ra = GETPC();"
+    s=once(s,a,a+r'''
+    EGoldIRQFrame entry = {0};
+    if (egold_irq_capture() && env->nesting &&
+        env->nesting <= ARRAY_SIZE(egold_irq_frames)) {
+        entry = egold_irq_frames[env->nesting - 1];
+        egold_irq_frames[env->nesting - 1].valid = false;
+    }
+''')
+    # This is after actual pops and architectural PC restoration. No
+    # guessed stack values or forced return. Exclude failed odd-IP returns.
+    a="    if (is_stack_checked && env->sp > env->stkun)\n        env->tfr |= C166_TFR_STKUF;"
+    s=once(s,a,a+r'''
+    if (entry.valid && egold_irq_returns < 8192) {
+        ++egold_irq_returns;
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-ic41-context entry_ns=%" PRId64 " return_ns=%" PRId64
+            " pc_equal=%u sp_equal=%u cp_equal=%u psw_equal=%u"
+            " entry_class=%u return_class=%u\n",
+            entry.entry_ns, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),
+            (unsigned)(entry.return_pc == env->pc),
+            (unsigned)(entry.sp == env->sp), (unsigned)(entry.cp == env->cp),
+            (unsigned)(entry.psw == psw), egold_return_class(entry.return_pc),
+            egold_return_class(env->pc));
+    } else if (entry.valid && egold_irq_returns == 8192) {
+        ++egold_irq_returns;
+        qemu_log_mask(LOG_GUEST_ERROR, "egold-ic41-context truncated\n");
+    }
+''')
+    p.write_text(s)
+
     p=root/"target/c166/translate.c"
     s=p.read_text()
     if '#include "qemu/log.h"' not in s:
