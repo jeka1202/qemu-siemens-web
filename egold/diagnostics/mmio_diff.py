@@ -641,7 +641,7 @@ def summarize_gpr_window(record, window, sources, first_input=None, input_origin
                 "MOV_imem","MOV_memi","MOVBX_mr","ALU_mr","PUSH","CALLS","CALLA","CALLR","CALLI",
                 "PCALL","BSET","BCLR","BFLDL","BFLDH","MOV_rr","MOV_rd","MOV_ri",
                 "MOV_rm","MOV_rind","MOV_rpost","MOV_rdisp","MOVBX_rr","MOVBX_rm","ALU_rd","ALU_ri","ALU_rr",
-                "ALU_rm","ALU_rind","ALU_rpost","POP","SHL_i","SHR_i","ASHR_i","ROL_i","ROR_i","SHL_r","SHR_r","ASHR_r","ROL_r","ROR_r","NEG","NEGB","CPL","CPLB","PRIOR")
+                "ALU_rm","ALU_rind","ALU_rpost","POP","SHL_i","SHR_i","ASHR_i","ROL_i","ROR_i","SHL_r","SHR_r","ASHR_r","ROL_r","ROR_r","NEG","NEGB","CPL","CPLB","PRIOR","CMPX_i","CMPX_w","CMPX_m","MUL","MULU","DIV","DIVU","DIVL","DIVLU","BCMP","BMOV","BMOVN","BOR","BAND","BXOR","SCXT_ri","SCXT_rm","JB","JNB","JBC","JNBS","JMPR","JMPA","JMPS","JMPI","TRAP","RET","RETS","RETP","RETI","MAC_reg","MAC_mem","MAC_idx","COMOV","COSTORE_reg","COSTORE_mem","NOP","ATOMIC","EXTR","EXT_i","EXT_r","IDLE","PWRDN","DISWDT","SRVWDT","EINIT","SRST")
             if writer_pc and writer_pc>=tb and 0<=kind<len(kinds):
                 origin_row["writer_instruction"]={"pc":hex(writer_pc),"kind":kinds[kind],
                     "source_kind":("unknown","gpr_backing","memory_address","short_sfr")[src_kind],
@@ -804,7 +804,7 @@ def summarize_provenance(lines, events):
         if oc:
             record_kind,ordinal,depth,pc,serial,hk,ho,hs,hm,hr,hpub,hpc,htb,hserial,equality=oc.groups()
             ordinal,depth,pc,serial,hk,ho,hs,hm,hr,hpub,hpc,htb,hserial=int(ordinal),int(depth),int(pc,16),int(serial),int(hk),int(ho),int(hs),int(hm),int(hr),int(hpub,16),int(hpc,16),int(htb,16),int(hserial)
-            if 1<=ordinal<=8 and depth<16 and pc<=0xffffff and hk<=52 and max(hpc,htb)<=0xffffff and (hpub in ADDRESSES or hpub in (0xff9a,0xf052,0xfe6c,0xf16c,0)):
+            if 1<=ordinal<=8 and depth<16 and pc<=0xffffff and hk<=99 and max(hpc,htb)<=0xffffff and (hpub in ADDRESSES or hpub in (0xff9a,0xf052,0xfe6c,0xf16c,0)):
                 rows=(origin_chains if record_kind=="chain" else origin_parents).setdefault(ordinal,[])
                 if len(rows)<16:rows.append((depth,pc,serial,hk,ho,hs,hm,hr,hpub,hpc,htb,hserial,int(equality or 0)))
         oi=INPUT_ORIGIN_PATTERN.search(line)
@@ -816,11 +816,11 @@ def summarize_provenance(lines, events):
                 if all(v is not None for v in tag[:7]):
                     wp,k,sk,sm,sp,st,ss=tag[:7]
                     ext=(int(wp,16),int(k),int(sk),int(sm),int(sp,16),int(st,16),int(ss))
-                    if max(ext[0],ext[4],ext[5])>0xffffff or ext[1]>37:ext=()
+                    if max(ext[0],ext[4],ext[5])>0xffffff or ext[1]>99:ext=()
                     elif all(v is not None for v in tag[7:]):
                         hk,ho,hs,hm,hr,hpub,hpc,htb,hserial=tag[7:]
                         hop=(int(hk),int(ho),int(hs),int(hm),int(hr),int(hpub,16),int(hpc,16),int(htb,16),int(hserial))
-                        if hop[0]<=52 and max(hop[6],hop[7])<=0xffffff and (hop[5] in ADDRESSES or hop[5] in (0xff9a,0xf052,0xfe6c,0xf16c,0)):
+                        if hop[0]<=99 and max(hop[6],hop[7])<=0xffffff and (hop[5] in ADDRESSES or hop[5] in (0xff9a,0xf052,0xfe6c,0xf16c,0)):
                             ext+=hop
                 input_origins[ordinal]=(mapping,retained,mask,same,tb,serial,*ext)
         fi=FIRST_INPUT_PATTERN.search(line)
