@@ -378,8 +378,8 @@ class TestDiff(unittest.TestCase):
         chain=[(0,0x9219f4,20,32,7,1,3,0,0,0x9219f2,0x9219b2,20),
                (1,0x9219f2,20,26,0,2,3,2,0,0xdbbfae,0xdbbfae,9)]
         parent=(1,0xdbbfae,9,6,0,2,0,3,0,0,0,0)
-        def row(parents):
-            return summarize_gpr_window(record,(22,7,38,False),src,(0xdc915e,23,2,5,0),origin,chain,parents)["input_origin"]["writer_instruction"]["primary_operand_chain"][1]
+        def row(parents,early=None):
+            return summarize_gpr_window(record,(22,7,38,False),src,(0xdc915e,23,2,5,0),origin,chain,parents,early)["input_origin"]["writer_instruction"]["primary_operand_chain"][1]
         self.assertEqual(row([parent])["memory_parent"]["kind"],"MOV_posti")
         self.assertEqual(row([parent])["memory_parent"]["source_mapping"],"xbus_ram")
         self.assertNotIn("memory_parent",row([parent,parent]))
@@ -433,6 +433,14 @@ class TestDiff(unittest.TestCase):
         old=row([early_first,early_second,early_load,early_store,early_bit,historic_load,historic_store])["memory_parent"]["memory_parent"]["register_parent"]["memory_parent"]["register_parent"]["register_parent"]["memory_parent"]
         self.assertEqual(old["pc"],"0x92304e")
         self.assertEqual(old["source_kind"],"short_sfr")
+        saved=(1,0xdbbfae,9,2,0,1,3,0,0,0x86b2be,0x86b2be,2)
+        immediate=(1,0x86b2be,2,23,0,0,0,0,0,0,0,0)
+        root={2:[(0,0x86b2a0,1,1),(1,0x86b2be,1,2)]}
+        leaf=row([saved,immediate],root)["memory_parent"]["register_parent"]
+        self.assertEqual(leaf["kind"],"MOV_rd")
+        self.assertTrue(leaf["earlier_path"]["serial_linked"])
+        self.assertNotIn("earlier_path",row([saved,immediate],{2:[(0,0x86b2a0,1,1)]})["memory_parent"]["register_parent"])
+
 
 
 
