@@ -8,6 +8,7 @@ from test_itc_physical import (QMP,connect_tcp,port,qtest,rsp,mov_imm,mov_out,
     bitop,add_imm,mov_in,N,RETI,control,ic)
 
 def run(binary,board,kind):
+    # F500 mirrors FD00 on real C166S; result data must not overwrite handlers.
     out={"case":kind,"checks":{}}
     ports=set()
     while len(ports)<3:ports.add(port())
@@ -42,8 +43,8 @@ def run(binary,board,kind):
                 ww(0xfec0,0x101 if kind=="odd_byte" else 2 if kind=="odd_target_partial" else 0x4001 if kind=="odd_target_eop" else 1)
                 program(4*16,(0x00fa,0xf500));program(0xf500,add_imm(6,1)+RETI)
                 program(4*10,(0x00fa,trap))
-                ww(0xfd00,0xbeef)
-                program(trap,add_imm(7,1)+mov_in(4,tfr)+mov_out(4,0xfd00)+mov_out(5,tfr)+RETI)
+                ww(0xf740,0xbeef)
+                program(trap,add_imm(7,1)+mov_in(4,tfr)+mov_out(4,0xf740)+mov_out(5,tfr)+RETI)
                 main=mov_imm(5,0)+mov_imm(6,0)+mov_imm(7,0)+bitop(0xff10,11,True)+N*8
                 main+=bitop(ic(0),7,True)+N*24+bitop(0xff10,11,False)+N*3
                 start=0xf300;end=start+2*len(main);program(start,main+N);reg(0x10,start,4)
@@ -58,13 +59,13 @@ def run(binary,board,kind):
                     try:
                         q.call("stop")
                         out["timeout_observation"]={"registers":q.hmp("info registers")[-3000:],
-                            "saved_tfr":rw(0xfd00),"tfr":rw(tfr),"word":rw(dst),
+                            "saved_tfr":rw(0xf740),"tfr":rw(tfr),"word":rw(dst),
                             "count":rw(0xfec0)&0xff,"request_pending":bool(rw(ic(0))&0x80)}
                     except Exception as ex:out["timeout_snapshot_error"]=repr(ex)
                     raise
                 pc=get(0x10);flags=rw(tfr);word=rw(dst)
                 odd=kind in ("odd_source","odd_target","odd_target_partial","odd_target_eop")
-                check("handler captured ILLOPA or stayed untouched",rw(0xfd00),4 if odd else 0xbeef)
+                check("handler captured ILLOPA or stayed untouched",rw(0xf740),4 if odd else 0xbeef)
                 check("handler cleared TFR",flags,0)
                 if kind!="odd_source":
                     # Physical corpus asserts word at even destination for odd target.
