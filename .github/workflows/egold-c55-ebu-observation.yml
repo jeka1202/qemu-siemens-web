@@ -1,4 +1,4 @@
-name: E-Gold C55 standard flash command classification
+name: E-Gold J3A command-byte baseline and C55 observation
 on:
   push:
     branches: [egold-experimental]
@@ -29,6 +29,8 @@ jobs:
           if ((Get-FileHash "$pkg.zip" -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "SHA mismatch" }
           Expand-Archive "$pkg.zip" dist
           $root = "dist/$pkg"
+          python egold/nor/test_j3.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --wide-commands --report j3-wide-baseline.json
+          $j3Status = $LASTEXITCODE
           try {
             curl.exe -fLsS --retry 1 --max-time 60 -o c55-test.bin 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
             if ($LASTEXITCODE -ne 0) { throw "C55 archive unavailable" }
@@ -40,9 +42,12 @@ jobs:
           } finally {
             Remove-Item c55-test.bin -Force -ErrorAction SilentlyContinue
           }
+          if ($j3Status -ne 0) { throw "J3A command-byte baseline differs from datasheet" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EGold-C55-flash-commands-status-only
-          path: c55-cc7-sites.json
+          name: EGold-J3A-command-baseline-status-only
+          path: |
+            c55-cc7-sites.json
+            j3-wide-baseline.json
           retention-days: 14
