@@ -10,8 +10,8 @@ from test_itc_physical import QMP,connect_tcp,port,qtest,rsp,N,bitop
 
 NOP_COUNT=4096
 
-def verify(binary,board,kind,divider):
-    report={"synthetic":True,"memory":kind,"core_divider":divider}
+def verify(binary,board,kind,divider,vcpu_timers=False):
+    report={"synthetic":True,"memory":kind,"core_divider":divider,"vcpu_timers":vcpu_timers}
     ports=set()
     while len(ports)<3:ports.add(port())
     qp,tp,gp=ports
@@ -19,7 +19,8 @@ def verify(binary,board,kind,divider):
          "-display","none","-serial","none","-monitor","none","-S","-nic","none",
          "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
          "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off","-qtest-log","NUL",
-         "-gdb",f"tcp:127.0.0.1:{gp}","-icount","shift=7,align=off,sleep=off"]
+         "-gdb",f"tcp:127.0.0.1:{gp}"]
+    cmd+=(["-accel","tcg,thread=single,vcpu-timers=on"] if vcpu_timers else ["-icount","shift=7,align=off,sleep=off"])
     with tempfile.TemporaryDirectory() as d,(pathlib.Path(d)/"log").open("w+b") as log:
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log)
         try:
@@ -72,8 +73,10 @@ def verify(binary,board,kind,divider):
     return report
 
 if __name__=="__main__":
-    p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path);p.add_argument("--report",required=True,type=pathlib.Path);a=p.parse_args()
-    rows=[verify(a.qemu,a.board,k,d) for k,d in (("onchip",1),("onchip",2),("external",1))]
-    result={"cases":rows,"pass":all(x.get("measured_ok") and x.get("reference_match") for x in rows)}
+    p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path);p.add_argument("--report",required=True,type=pathlib.Path);p.add_argument("--vcpu-timers",action="store_true");a=p.parse_args()
+    rows=[verify(a.qemu,a.board,k,d,a.vcpu_timers) for k,d in (("onchip",1),("onchip",2),("external",1))]
+    result={"cases":rows,"pass":all(x.get("measured_ok") and (x.get("reference_match") or (a.vcpu_timers and x["memory"]=="external")) for x in rows)}
+    if a.vcpu_timers:
+        result["external_bus_reference_required"]=False # upstream documents bus fetch timing not implemented
     s=json.dumps(result,indent=2);print(s);a.report.write_text(s+"\n",encoding="utf-8")
     assert result["pass"],"Core/bus timing differs from physical reference or harness failed"
