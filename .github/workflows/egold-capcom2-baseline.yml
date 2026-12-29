@@ -1,0 +1,40 @@
+name: E-Gold CAPCOM2 baseline register and timer observation
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-capcom2-baseline.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  baseline:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52446533793
+          github-token: ${{ github.token }}
+          name: Siemens-EGold-0.60-new-upstream-win-x64
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = "Siemens-EGold-0.60-new-upstream-win-x64"
+          $expected = (Get-Content "$name.zip.sha256").Split(' ')[0]
+          if ((Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Archive SHA mismatch" }
+          Expand-Archive "$name.zip" dist
+          $root = "dist/$name"
+          python egold/capcom/test_capcom2_candidate.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report capcom2-baseline.json
+          $code = $LASTEXITCODE
+          $r = Get-Content capcom2-baseline.json -Raw | ConvertFrom-Json
+          if ($code -eq 0 -or $r.harness_error -or -not $r.checks.'CAPCOM1 CC7 remains distinct'.pass -or $r.checks.'candidate CAPCOM2 CC22 storage'.pass -or $r.checks.'both timers advance'.pass) { throw "CAPCOM2 baseline did not isolate missing registers" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-CAPCOM2-baseline-status
+          path: capcom2-baseline.json
