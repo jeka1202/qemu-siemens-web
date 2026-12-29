@@ -93,6 +93,48 @@ pins = {{
                     assert report["density"]=="0x18"
                     assert report["erase_geometry"]==["0x1","0xff","0x0","0x0","0x1"]
                     assert report["pri"]==["0x50","0x52","0x49","0x31","0x33"]
+                    if native_upstream:
+                        # Match public egold-dev unit/cfi-amd/command-address.c
+                        # expectations on a synthetic image, not the phone dump.
+                        def id_visible():
+                            return [readw(base),readw(base+2)] == [1,0x227e]
+                        def query_visible():
+                            return [readw(base+n*2) for n in (0x10,0x11,0x12)] == [0x51,0x52,0x59]
+                        def reset():
+                            writew(base,0xf0)
+                        def accepted(cycle,bit):
+                            offsets=[0x555,0x2aa,0x555]
+                            offsets[cycle] ^= 1<<bit
+                            for offset,command in zip(offsets,(0xaa,0x55,0x90)):
+                                writew(base+offset*2,command)
+                            result=id_visible()
+                            reset()
+                            return result
+                        masks=[sum(1<<bit for bit in range(15) if not accepted(cycle,bit)) for cycle in range(3)]
+                        query_mask=0
+                        for bit in range(15):
+                            writew(base+(0x55^(1<<bit))*2,0x98)
+                            if not query_visible():query_mask |= 1<<bit
+                            reset()
+                        for offset,command in zip((0x555,0x2aa,0x555),(0x12aa,0x3455,0x5690)):
+                            writew(base+offset*2,command)
+                        high_ignored=id_visible()
+                        reset()
+                        lanes=[]
+                        for lane in (0,1):
+                            writeb(base+0xaaa,0xaa)
+                            writeb(base+0x554+lane,0x55)
+                            writeb(base+0xaaa,0x90)
+                            saw=id_visible()
+                            writeb(base+lane,0xf0)
+                            lanes.append({"lane":lane,"accepted":saw,"reset":not id_visible()})
+                            reset()
+                        report["physical_reference_command_masks"]=[hex(m) for m in masks]
+                        report["physical_reference_query_mask"]=hex(query_mask)
+                        report["physical_reference_high_byte_ignored"]=high_ignored
+                        report["physical_reference_byte_lanes"]=lanes
+                        assert masks==[0x7ff]*3 and query_mask==0xff
+                        assert high_ignored and all(row["accepted"] and row["reset"] for row in lanes)
                     report["pass"] = True
                     q.call("quit")
             except Exception as e:
