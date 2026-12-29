@@ -167,6 +167,7 @@ def summarize_model(lines):
             "model_transitions":timeline}
  
 XRAM_PATTERN=re.compile(r"egold-xbus-ram ns=(\d+) off=([0-9a-f]+) width=(\d+)",re.I)
+XRAM_CPU_PATTERN=re.compile(r"egold-xbus-cpu ns=(\d+) off=([0-9a-f]+) width=(\d+) rw=([RW])",re.I)
 def summarize_xbus_ram(lines, events):
     """Actual emulator XBUS RAM write callbacks, no payload or CPU attribution.
 
@@ -174,10 +175,23 @@ def summarize_xbus_ram(lines, events):
     The physical mapping to DSP shared RAM remains an unverified hypothesis.
     """
     writes=[]
+    cpu_accesses=[]
+    cpu_truncated=False
     truncated=False
     for line in lines:
         if "egold-xbus-ram truncated" in line:
             truncated=True
+        if "egold-xbus-cpu truncated" in line:
+            cpu_truncated=True
+        c=XRAM_CPU_PATTERN.search(line)
+        if c:
+            ns,off,width,rw=c.groups()
+            off,width=int(off,16),int(width)
+            if 0<=off<0x400 and width in (1,2):
+                if len(cpu_accesses)>=65536:
+                    cpu_truncated=True
+                else:
+                    cpu_accesses.append((int(ns),off,width,rw.upper()))
         m=XRAM_PATTERN.search(line)
         if m:
             ns,off,width=m.groups()
@@ -223,6 +237,22 @@ def summarize_xbus_ram(lines, events):
              "signature_length":len(sig),"count":n,
              "last_write_lead_ns":lead_times.get(sig)}
             for sig,n in signatures.most_common(32)]
+    cpu_counts=Counter((rw,off,width) for _,off,width,rw in cpu_accesses)
+    cpu_rw=Counter(rw for _,_,_,rw in cpu_accesses)
+    reads=sorted(ns for ns,_,_,rw in cpu_accesses if rw=="R")
+    read_before=[bisect_left(reads,ns)-bisect_left(reads,max(0,ns-100000)) for ns in rises]
+    read_after=[bisect_right(reads,ns+100000)-bisect_right(reads,ns) for ns in rises]
+    intervals=[b-a for a,b in zip(rises,rises[1:])]
+    from statistics import median
+    cpu_report={"source":"ordinary translated CPU data accesses, excludes odd-word helpers and other masters",
+        "events":len(cpu_accesses),"truncated":cpu_truncated,"rw_counts":dict(cpu_rw),
+        "top_offsets":[{"rw":rw,"offset":off,"width":width,"count":n}
+            for (rw,off,width),n in cpu_counts.most_common(32)],
+        "read_100us_before_pulse":stats(read_before),"read_100us_after_pulse":stats(read_after)}
+    pulse_intervals={"count":len(intervals),"min_ns":min(intervals) if intervals else None,
+        "median_ns":median(intervals) if intervals else None,"max_ns":max(intervals) if intervals else None,
+        "rounded_100us_histogram":[{"bin_ns":n*100000,"count":c} for n,c in
+            Counter(round(v/100000) for v in intervals).most_common(24)]}
     offsets=Counter((off,width) for _,off,width in writes)
     words={(off&~1) for _,off,_ in writes}
     return {"source":"emulated XBUS RAM write callback, not CPU/physical provenance",
@@ -230,7 +260,8 @@ def summarize_xbus_ram(lines, events):
         "last_ns":times[-1] if times else None,"unique_word_offsets":len(words),
         "top_offsets":[{"offset":off,"width":width,"count":n}
             for (off,width),n in offsets.most_common(32)],
-        "bit3_pulses":len(rises),"preceding_signature_count":len(signatures),
+        "bit3_pulses":len(rises),"pulse_intervals":pulse_intervals,"cpu_data_access":cpu_report,
+        "preceding_signature_count":len(signatures),
         "preceding_signatures":groups,"writes_between_pulses":stats(preceding),
         "writes_in_100us_before_pulse":stats(near100),
         "before_first_bit3":bisect_left(times,rises[0]) if rises else None,
