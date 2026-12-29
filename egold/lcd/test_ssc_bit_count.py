@@ -33,13 +33,13 @@ def verify(binary,board):
                 assert rsp(gs,"P21=8016")=="OK"
                 assert rsp(gs,"P15=0300")=="OK"
                 assert rsp(gs,"P19=00fa")=="OK"
-                assert rsp(gs,"P4=5300")=="OK"
                 # A single guest sequence initiates the transfer, samples
                 # its public control register and saves synthetic results.
                 # Do not let debugger handoffs advance peripheral timers.
                 def mov_out(r,a):return (0xf6|((0xf0+r)<<8),a)
                 def mov_in(r,a):return (0xf2|((0xf0+r)<<8),a)
-                start=0x40000;words=mov_out(4,TB)
+                def mov_imm(r,v):return (0xe0|(r<<8)|(v<<12),)
+                start=0x40000;words=mov_imm(4,5)+mov_out(4,TB)
                 points=(0,800,1600,6000);previous=0
                 for i,n in enumerate(points):
                     words+=(0xcc,)*(n-previous)+mov_in(5,CON)+mov_out(5,0xf740+2*i)
@@ -63,7 +63,8 @@ def verify(binary,board):
                 check("slow frame busy at all interior samples",all(x["busy"] for x in rows[:3]))
                 check("operational bit count changes during shift",len({x["count"] for x in rows[:3]})==3)
                 check("frame completes",not rows[3]["busy"])
-                check("loopback data preserved",rw(RB)&0xff==0x53)
+                out["synthetic_tx"]=rw(TB)&255;out["synthetic_rx"]=rw(RB)&255
+                check("loopback data preserved",out["synthetic_tx"]==5 and out["synthetic_rx"]==5)
                 try:q.call("quit")
                 except (ConnectionResetError,EOFError):
                     if p.wait(timeout=5)!=0:raise
