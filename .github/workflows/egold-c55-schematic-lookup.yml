@@ -1,4 +1,4 @@
-name: E-Gold C55 schematic OCR net review
+name: E-Gold C55 full diagram targeted OCR
 on:
   push:
     branches: [egold-experimental]
@@ -56,12 +56,12 @@ jobs:
             pages=$(pdfinfo "$pdf" | awk '/^Pages:/ {print $2}')
             echo "pages=$pages text_bytes=$(wc -c < "$pdf.txt")"
             # Scan only short diagram files, not long service manuals.
-            if [ "$pages" -le 12 ]; then
+            if [ "$pages" -le 16 ] && [[ "$pdf" == *"C55 2.pdf" || "$pdf" == *"C55 3.pdf" ]]; then
               for page in $(seq 1 "$pages"); do
-                pdftoppm -f "$page" -l "$page" -r 240 -singlefile -png "$pdf" ocr-page >/dev/null 2>&1 || continue
+                pdftoppm -f "$page" -l "$page" -r 320 -singlefile -png "$pdf" ocr-page >/dev/null 2>&1 || continue
                 tesseract ocr-page.png stdout --psm 11 2>/dev/null > ocr.txt || continue
                 echo "OCR $(basename "$pdf") page $page"
-                grep -inE -C2 'LCD[ _-]?(RS|CS|RESET|DAT|CLK)|LCD.?[Rr][Ss]|D171|PMB.?7850|EGOLD' ocr.txt | head -80 || true
+                grep -inE -C2 'LCD[ _-]?(RS|CS|RESET|DAT|CLK)|LCD.?[Rr][Ss]|D171|PMB.?7850|EGOLD' ocr.txt | head -100 || true
               done
             fi
           done
