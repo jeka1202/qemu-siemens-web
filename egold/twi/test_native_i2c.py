@@ -32,7 +32,7 @@ def verify(binary,board):
                     # the real open-drain SDA mode. P6.12/P6.13 wire D0950.
                     ww(0xf01a,0x0ec1);ww(0xf11a,0x14bf)
                     ww(0xf09c,rw(0xf09c)|0x40)
-                    check("I2C module ID",rw(0xec08),0x00a3)
+                    check("I2C module ID",rw(0xec08),0xa300)
                     check("I2C status reset",rw(0xec12)&0xf,0)
                     ww(0xec10,0x0700);ww(0xec18,0x10)
                     check("8-bit control",rw(0xec10)&0x0f00,0x0700)
