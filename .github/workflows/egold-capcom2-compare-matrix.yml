@@ -1,0 +1,56 @@
+name: E-Gold fresh guest CAPCOM2 compare request matrix
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-capcom2-compare-matrix.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - run: 52447609204
+            artifact: Siemens-EGold-0.61-new-upstream-win-x64
+            expected: missing
+          - run: 52450142913
+            artifact: Siemens-EGold-0.62-new-upstream-win-x64
+            expected: working
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          name: ${{ matrix.artifact }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        env:
+          ARTIFACT: ${{ matrix.artifact }}
+          EXPECTED: ${{ matrix.expected }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = $env:ARTIFACT
+          $hash = (Get-Content "$name.zip.sha256").Split(' ')[0]
+          if ((Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Archive SHA mismatch" }
+          Expand-Archive "$name.zip" dist
+          $root = "dist/$name"
+          python egold/capcom/test_capcom2_compare.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report compare.json
+          $code = $LASTEXITCODE
+          $r = Get-Content compare.json -Raw | ConvertFrom-Json
+          if ($env:EXPECTED -eq "missing") {
+            if ($code -eq 0 -or $r[0].harness_error -or -not $r[0].checks.'all three samples written'.pass -or -not $r[0].checks.'timer advances only when enabled'.pass -or -not $r[0].checks.'request before match'.pass -or $r[0].checks.'request after equality with IE clear'.pass -or -not $r[0].checks.'no repeated request after clear'.pass -or -not $r[1].pass -or -not $r[2].pass) { throw "Baseline did not isolate the missing compare flag" }
+            exit 0
+          } elseif ($code -ne 0) { throw "Candidate compare behavior unverified" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-CAPCOM2-compare-${{ matrix.expected }}
+          path: compare.json
