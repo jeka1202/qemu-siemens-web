@@ -492,11 +492,11 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
     # the early path and B102. Keep bytes private and publish equality only.
     a="static bool trans_ALU_rd(DisasContext *ctx, arg_ALU_rd *a) {"
     s=once(s,a,a+r'''
-    if (ctx->pc == 0xdc9e62 && a->op == ALU_CMP &&
+    if ((ctx->pc == 0xdc9e62 || ctx->pc == 0x86b0dc) && a->op == ALU_CMP &&
         g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0)
         gen_helper_egold_decision_operand(ctx->write_bank,
             tcg_constant_i32(a->byte ? a->n : a->n * 2),
-            tcg_constant_i32(a->byte ? 1 : 2));
+            tcg_constant_i32(a->byte ? 1 : 2), tcg_constant_i32(ctx->pc));
 ''')
     # Runtime source class for eight already confirmed CMPs, not operand
     # addresses, values or register indices. No second data access.
@@ -504,7 +504,7 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
     s=once(s,a,a+r'''
     if (egold_b102_selected_tb(ctx) && a->op == ALU_CMP &&
         (ctx->pc == 0x91ef8e || ctx->pc == 0x91ef96 ||
-         ctx->pc == 0x91ef9e || ctx->pc == 0xdc91d4 || ctx->pc == 0xdc9e62)) {
+         ctx->pc == 0x91ef9e || ctx->pc == 0xdc91d4 || ctx->pc == 0xdc9e62 || ctx->pc == 0x86b0dc)) {
         gen_helper_egold_compare_source(tcg_env, tcg_constant_i32(ctx->pc),
             tcg_constant_i32(1), tcg_constant_i32(0), tcg_constant_i32(0));
     }
