@@ -384,6 +384,16 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(row([parent])["memory_parent"]["source_mapping"],"xbus_ram")
         self.assertNotIn("memory_parent",row([parent,parent]))
         self.assertNotIn("memory_parent",row([(1,0xdbbfae,10,*parent[3:])]))
+        # A copy from a second SRAM writer and its register producer.
+        first=(1,0xdbbfae,9,7,0,2,3,2,0,0x92110e,0x92110c,3)
+        second=(1,0x92110e,3,2,0,1,3,0,0,0x92110c,0x92110c,3)
+        last=(1,0x92110c,3,25,0,2,0,7,0xe806,0,0,0)
+        node=row([first,second,last])["memory_parent"]["memory_parent"]
+        self.assertEqual(node["kind"],"MOV_indr")
+        self.assertEqual(node["register_parent"]["public_mmio_address"],"0xe806")
+        backwards=(1,0x92110e,4,*second[3:])
+        self.assertNotIn("memory_parent",row([first,backwards,last])["memory_parent"])
+
     def test_empty(self):
         self.assertEqual(summary([])["events"],0)
         self.assertEqual(compare([],[])["equal_prefix"],0)
