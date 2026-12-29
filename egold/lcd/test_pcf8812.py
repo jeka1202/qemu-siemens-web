@@ -9,8 +9,8 @@ from probe_c60_fullflash import rsp
 sys.path.insert(0,str(base/"diagnostics"))
 from mmio_diff import summarize_pcf8812
 
-def verify(binary,board,half_duplex_tx=False):
-    report={"synthetic":True,"menu_verified":False,"half_duplex_tx_hypothesis":half_duplex_tx,"checks":{}}
+def verify(binary,board,half_duplex_tx=False,rs_p76=False):
+    report={"synthetic":True,"menu_verified":False,"half_duplex_tx_hypothesis":half_duplex_tx,"rs_p76_hypothesis":rs_p76,"checks":{}}
     ports=set()
     while len(ports)<3:ports.add(port())
     qp,tp,gp=ports
@@ -45,7 +45,8 @@ def verify(binary,board,half_duplex_tx=False):
                     check("P7.5 pull high",rw(0xffd0)&0x20,0x20)
                     check("P7.7 pull high",rw(0xffd0)&0x80,0x80)
                     bit(0xffc4,11,True);bit(0xffc6,11,True)
-                    bit(0xffd4,13,False);bit(0xffd6,13,True)
+                    rs,rs_dir,rs_bit=(0xffd0,0xffd2,6) if rs_p76 else (0xffd4,0xffd6,13)
+                    bit(rs,rs_bit,False);bit(rs_dir,rs_bit,True)
                     bit(0xffc8,2,False);bit(0xffca,2,True);run()
                     bit(0xffc8,2,True);run()
                     # Original FW control value 4037, then EN bit.
@@ -55,7 +56,7 @@ def verify(binary,board,half_duplex_tx=False):
                     bit(0xffc4,11,False)
                     def send(v,dc):
                         nonlocal echo_ok
-                        bit(0xffd4,13,dc)
+                        bit(rs,rs_bit,dc)
                         ww(0xf0b0,v)
                         if not (rw(0xffb2)&0x1000):raise RuntimeError("SSC not busy after TB write")
                         run()
@@ -145,6 +146,6 @@ def verify(binary,board,half_duplex_tx=False):
     return report
 if __name__=="__main__":
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("qemu",type=pathlib.Path);ap.add_argument("board",type=pathlib.Path)
-    ap.add_argument("--report",type=pathlib.Path,required=True);ap.add_argument("--half-duplex-tx",action="store_true");a=ap.parse_args()
-    r=verify(a.qemu,a.board,a.half_duplex_tx);out=json.dumps(r,indent=2);print(out);a.report.write_text(out+"\n")
+    ap.add_argument("--report",type=pathlib.Path,required=True);ap.add_argument("--half-duplex-tx",action="store_true");ap.add_argument("--rs-p76",action="store_true");a=ap.parse_args()
+    r=verify(a.qemu,a.board,a.half_duplex_tx,a.rs_p76);out=json.dumps(r,indent=2);print(out);a.report.write_text(out+"\n")
     assert r.get("pass"),"PCF8812 synthetic SSC/LCD test failed"
