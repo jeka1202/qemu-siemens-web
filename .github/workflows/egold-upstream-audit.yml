@@ -1,4 +1,4 @@
-name: E-Gold newer upstream compatibility audit
+name: E-Gold upstream LCD compatibility second audit
 on:
   push:
     branches: [egold-experimental]
