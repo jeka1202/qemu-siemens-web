@@ -1290,6 +1290,22 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
     s=s.replace("push(value);","push(ctx, value);")
     p.write_text(s)
 
+    # Timestamp only AMD's public autoselect selector, not returned words,
+    # raw physical addresses, sector protection values or SecSi contents.
+    p=root/"hw/block/cfi-flash/amd.c";s=p.read_text()
+    a="""static uint16_t cfi_amd_read_autoselect(CFIAmdPart *ap, uint32_t offset) {
+    CFIFlashPart *p = &ap->parent;
+    CFIFlashState *flash = p->flash;
+    uint16_t index = (offset >> 1) & CFI_INDEX_MASK;"""
+    s=once(s,a,a+"""
+    if (index <= 0x0f) {
+        DEBUG_LOG(&flash->dbg,
+                  "egold-amd-autoselect virtual_ns=%" PRId64 " index=%02x\\n",
+                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), (unsigned)index);
+    }
+""")
+    p.write_text(s)
+
     # Replace upstream verbose Intel OTP read logging with category/time only
     # for this experiment. Device data and returned value remain unchanged.
     p=root/"hw/block/cfi-flash/intel.c";s=p.read_text()
