@@ -1,4 +1,4 @@
-name: E-Gold C55 public schematic download review
+name: E-Gold C55 public schematic PDF net extraction
 on:
   push:
     branches: [egold-experimental]
@@ -45,7 +45,7 @@ jobs:
             echo "archive $f"
             7z l "$f" | grep -Ei 'pdf|rar|zip' | head -60 || true
             mkdir -p "${f}.pdfs"
-            7z e -y "-o${f}.pdfs" "$f" '*.pdf' >/dev/null || true
+            7z e -r -y "-o${f}.pdfs" "$f" '*.pdf' '*.PDF' || true
           done
           find . -type f -iname '*.pdf' -print0 | while IFS= read -r -d '' pdf; do
             echo "PDF: $pdf"
