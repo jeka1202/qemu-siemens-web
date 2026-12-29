@@ -110,6 +110,7 @@ static void reset(LCDState *lcd)
     s->vertical = false;
     s->x = s->page = s->display_mode = 0;
     s->ram_bytes = 0;
+    qemu_log_mask(LOG_GUEST_ERROR, "egold-pcf8812-reset\n");
     lcd_set_pixel_format(lcd, LCD_PIXEL_FORMAT_RGB888);
     /* Base LCD allocates GRAM and the visible console surface here,
      * even for an unrotated panel. Without this, the default VGA-sized
