@@ -209,7 +209,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             if debug.exists():
                 from collections import Counter,deque
-                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];c55_cc7_marks=[];pcl_marks=[];protection_read_marks=[];ssc_control_marks=[];ssc_transmit_count=0;ssc_completion_marks=[]
+                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];c55_cc7_marks=[];pcl_marks=[];protection_read_marks=[];ssc_control_marks=[];ssc_transmit_count=0;ssc_completion_marks=[];capcom2_access=Counter()
                 # Hypothetical P6.12 clock / P6.13 data. Decode only standard
                 # I2C device addresses and ACK flags; never emit data payloads.
                 latch=direction=0;pull=(p6_pulls&3)<<12;prev_bits=(pull>>12)&3
@@ -286,6 +286,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     marker=re.search(r"egold-io-address pc=([0-9a-fA-F]+) addr=([0-9a-fA-F]+) rw=([RW])",line)
                     if marker:
                         row=tuple(marker.groups())
+                        if row[1].lower() in ('f050','f052','f054','f056','fe6c','ff20','ff22','ff24'):
+                            capcom2_access[(row[1].lower(),row[2])]+=1
                         if not last_io or last_io[-1]!=row:last_io.append(row)
                         if row[1].lower()=="fe8e" and row[2]=="W":fault_accesses.append({"status_write_pc":row[0],"preceding_hardware_access":list(last_io),"preceding_exi_controls":list(exi_controls)})
                     trap=re.search(r"c166: trap ([0-9a-fA-F]+) at ([0-9a-fA-F]+)",line)
@@ -324,6 +326,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                 report["ssc_control_marks"]=ssc_control_marks
                 report["ssc_transmit_count"]=ssc_transmit_count
                 report["ssc_completion_marks"]=ssc_completion_marks
+                report["capcom2_access_counts"]=[[list(k),v] for k,v in sorted(capcom2_access.items())]
                 report["trap_sites"]=[[list(k),v] for k,v in sites.most_common(16)]
                 report["last_hardware_io"]=list(last_io)
                 report["status_write_io"] = fault_accesses[-16:] if narrow_cc7_trace or c55_peripheral_trace else fault_accesses[-3:]
