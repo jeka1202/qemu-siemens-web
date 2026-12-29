@@ -385,7 +385,7 @@ INSN_PATTERN=re.compile(r"egold-mmio-insn pc=([0-9a-fA-F]+) kind=([A-Za-z0-9_]+)
 IO_ADDRESS_PATTERN=re.compile(r"egold-io-address pc=([0-9a-f]+) addr=([0-9a-f]+) rw=([RW])",re.I)
 CC7_PATTERN=re.compile(r"egold-c55-cc7 virtual_ns=(\d+) pc=([0-9a-f]+) code=([0-9a-f]+)",re.I)
 DOMINANT_IC={0xff9c:"IC32",0xff60:"IC34",0xff6c:"IC42"}
-PATH_HEADER=re.compile(r"egold-b102-path ns=(\d+) snapshot=(\d+) pc=([0-9a-f]+) entries=(\d+)",re.I)
+PATH_HEADER=re.compile(r"egold-b102-path ns=(\d+) snapshot=(\d+) (?:pc|expected_pc)=([0-9a-f]+) entries=(\d+)",re.I)
 PATH_ENTRY=re.compile(r"egold-b102-path-entry snapshot=(\d+) index=(\d+) pc=([0-9a-f]+) repeat=(\d+)",re.I)
 
 def summarize_provenance(lines, events):
@@ -408,7 +408,7 @@ def summarize_provenance(lines, events):
         status=CC7_PATTERN.search(line)
         if status:
             phase=status[3].lower()
-            if phase=="b102":b102_ns.append(int(status[1]))
+            if phase=="b102" and int(status[2],16)==0xdc9e6c:b102_ns.append(int(status[1]))
             last_ic_site=None
             ic_streak=0
         header=PATH_HEADER.search(line)
@@ -462,17 +462,17 @@ def summarize_provenance(lines, events):
     linked=[]
     for marker in b102_ns:
         candidates=[(record["ns"],ordinal,record) for ordinal,record in paths.items()
-            if 0<=marker-record["ns"]<=100000]
+            if abs(marker-record["ns"])<=100000]
         if not candidates:continue
-        _,ordinal,record=max(candidates,key=lambda row:row[0])
+        _,ordinal,record=min(candidates,key=lambda row:abs(row[0]-marker))
         entries=record["entries"]
         complete=(len(entries)==record["expected_entries"] and
                   [i for i,_,_ in entries]==list(range(len(entries))))
-        linked.append({"snapshot":ordinal,"before_cc7_ns":marker-record["ns"],
+        linked.append({"snapshot":ordinal,"before_cc7_ns":marker-record["ns"],"relative_to_cc7_ns":record["ns"]-marker,
             "complete":complete,"entries":len(entries),"distinct_pcs":len({pc for _,pc,_ in entries}),
             "last_blocks":[{"pc":hex(pc),"consecutive_tb_entries":n} for _,pc,n in entries[-16:]] if complete else []})
     return {"source":"emulated ITC callbacks; decoder categories paired with observed CPU MMIO PCs",
-            "b102_path":{"source":"bounded executed translation-block entries before known PC; not a stack trace or instruction bytes",
+            "b102_path":{"source":"bounded executed translation-block history linked to observed CC7 marker; not stack trace or instruction bytes",
                 "snapshots":len(paths),"b102_markers":len(b102_ns),"linked":linked},
             "truncated":truncated,
             "mailbox_routes":{"events":sum(routes.values()),"truncated":route_truncated,
