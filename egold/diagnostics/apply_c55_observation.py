@@ -306,7 +306,7 @@ static void egold_ancestry_prepend(EGoldAncestry *dest, const EGoldOriginHop *he
 static bool egold_selected_source_tb(uint32_t tb)
 {
     return tb == 0x9219b2 || tb == 0xdbbfae || (tb >= 0x921000 && tb < 0x921200) ||
-           (tb >= 0x923000 && tb < 0x923800);
+           (tb >= 0x923000 && tb < 0x923800) || (tb >= 0xdc9e00 && tb < 0xdc9f00);
 }
 /* Exclude architectural pointer updates in postincrement/predecrement
  * instructions: the data source is not the source of those GPR stores. */
