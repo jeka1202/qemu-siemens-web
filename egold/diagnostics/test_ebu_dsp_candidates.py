@@ -3,8 +3,8 @@
 import argparse,json,pathlib,subprocess,tempfile,time
 from test_itc_physical import QMP,connect_tcp,port,qtest,rsp
 
-def run(binary,board,mode):
-    out={"mode":mode,"synthetic":True,"checks":{}}
+def run(binary,board,mode,command_kind):
+    out={"mode":mode,"command_kind":command_kind,"synthetic":True,"checks":{}}
     ports=set()
     while len(ports)<3: ports.add(port())
     qp,tp,gp=ports
@@ -56,17 +56,19 @@ def run(binary,board,mode):
                     reg(0x10,start,4)
                     rsp(gs,"c")
                     assert int.from_bytes(bytes.fromhex(rsp(gs,"p10")),"little")==end
-                pulse(1)
-                check("known command busy",rw(0xef3e)&1,1)
-                advance()
-                check("known command completes same as baseline",rw(0xe806),0x8001)
-                check("known command idle",rw(0xef3e)&1,0)
-                pulse(0x1234)
-                check("unknown transport candidate busy only",rw(0xef3e)&1,1 if mode=="dsp" else 0)
-                check("unknown command unmodified while pending",rw(0xe806),0x1234)
-                advance()
-                check("unknown transport becomes idle",rw(0xef3e)&1,0)
-                check("unknown command never completed or modified",rw(0xe806),0x1234)
+                if command_kind=="known":
+                    pulse(1)
+                    check("known command busy",rw(0xef3e)&1,1)
+                    advance()
+                    check("known command completes same as baseline",rw(0xe806),0x8001)
+                    check("known command idle",rw(0xef3e)&1,0)
+                else:
+                    pulse(0x1234)
+                    check("unknown transport candidate busy only",rw(0xef3e)&1,1 if mode=="dsp" else 0)
+                    check("unknown command unmodified while pending",rw(0xe806),0x1234)
+                    advance()
+                    check("unknown transport becomes idle",rw(0xef3e)&1,0)
+                    check("unknown command never completed or modified",rw(0xe806),0x1234)
                 q.call("quit")
         except Exception as e:out["harness_error"]=repr(e)
         finally:
@@ -80,6 +82,6 @@ def run(binary,board,mode):
 
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path);p.add_argument("--report",type=pathlib.Path,required=True);a=p.parse_args()
-    results=[run(a.qemu,a.board,m) for m in ("off","ebu","dsp")]
+    results=[run(a.qemu,a.board,m,k) for m,k in (("off","known"),("dsp","known"),("off","unknown"),("ebu","unknown"),("dsp","unknown"))]
     s=json.dumps(results,indent=2);a.report.write_text(s+"\n",encoding="utf-8");print(s)
     assert all(r["pass"] for r in results),"candidate or baseline fixture failed"
