@@ -4,7 +4,7 @@ import unittest
 
 from collections import Counter
 from lcd_call_trace import (
-    BASE, GAP, Interrupt, Page, collect, compare, covering_interrupts, dispatches,
+    BASE, GAP, Interrupt, Page, collect, compare, compare_services, covering_interrupts, dispatches,
     edge, entrance, entry_boundary, public_result, scopes, trace_pc, verify_image,
 )
 
@@ -105,12 +105,29 @@ class TestLCD(unittest.TestCase):
             return covering_interrupts(trace, irqs, code, BASE, pages, (0, 10))
         r = result()
         self.assertTrue(r["same_path_to_first_irq"] and r["same_expected_resume"])
+        services = r["service_controls"]
+        self.assertEqual(services["intervals"], {"both": 1, "neither": 1, "partial": 0})
+        self.assertEqual(services["first_prefix"]["neither"], 1)
+        self.assertEqual(services["second_prefix"]["both"], 1)
         self.assertEqual([x["cd"]["IC41"] for x in r["rasters"]], [0, 1])
         self.assertEqual([x["first_irq"]["cd_before_resume"] for x in r["rasters"]], [False, True])
         self.assertFalse(r["rasters"][1]["first_irq"]["last_route_before_resume"])
         trace[17] = BASE+38
         self.assertFalse(result()["rasters"][1]["first_irq"]["reti_resume_match"])
         self.assertEqual(result()["rasters"][1]["cd"]["IC41"], 0)
+
+    def test_repeated_prefix_is_not_display_specific(self):
+        code = bytearray(80)
+        code[0:4] = bytes.fromhex("ca002000")
+        pcs = [BASE+i for i in (0, 32, 48, 0, 32, 50, 0, 32, 50, 0, 32, 52)]
+        irqs = {i: Interrupt(41, BASE+70) for i in range(0, 12, 3)}
+        spans = {i: i+3 for i in irqs}
+        pair = [[Page(2, 3, 4, 0)], [Page(8, 8, 9, 1)]]
+        out = compare_services(pcs, irqs, code, BASE, pair, [0, 6], spans)
+        self.assertEqual(out["intervals"], {"both": 1, "partial": 2, "neither": 1})
+        self.assertEqual(out["shared_direct_edges_before_cd"], 1)
+        self.assertEqual(out["shared_direct_edges_unseen_in_controls"], 0)
+        self.assertEqual(out["second_prefix"], {"both": 1, "partial": 1, "neither": 0})
 
     def test_irq_marker_input(self):
         _, lines = synthetic()

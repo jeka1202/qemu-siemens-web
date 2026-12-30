@@ -523,6 +523,76 @@ def irq_class(vector):
     return "other"
 
 
+def compare_services(pcs, irqs, image, base, pair, chosen, spans):
+    """Negative control for the two observed IC41 service paths.
+
+    Only paired IC41 intervals in the two existing LCD windows. Cases contain
+    both CD and the first transfer of at least one page. Controls contain
+    neither marker (possibly other LCD activity). Keep partials separate.
+    """
+    pages = pair[0] + pair[1]
+    intervals = {lo: hi for lo, hi in spans.items() if irqs[lo].vector == 41}
+    rows = Counter()
+    groups = {}
+    truncated = Counter()
+    paths = {}
+    common_calls = None
+    control_calls = set()
+    for lo, hi in intervals.items():
+        markers = [p for p in pages if lo <= p.cd <= p.first < hi]
+        if markers:
+            group = "both"
+        elif any(lo <= p.cd < hi or lo <= p.first < hi for p in pages):
+            group = "partial"
+        else:
+            group = "neither"
+        groups[lo] = group
+        rows[group] += 1
+        # Drop only verified nested IRQ intervals without a CD or first
+        # transfer. Unresolved nesting terminates the comparable prefix.
+        i = lo
+        path = []
+        stop = min((p.cd for p in markers), default=hi)
+        calls = set()
+        while i < hi:
+            if i != lo and i in irqs:
+                if i not in spans or spans[i] >= hi or any(
+                        i <= a < spans[i] for p in pages for a in (p.cd, p.first)):
+                    break
+                i = spans[i]
+                continue
+            path.append(pcs[i])
+            if i+1 < stop and i+1 not in irqs:
+                kind, continuation = edge(image, base, pcs[i], pcs[i+1])
+                if continuation and kind != "CALLI":
+                    calls.add((pcs[i], pcs[i+1]))
+            i += 1
+        if i != hi or GAP in path:
+            truncated[group] += 1
+        paths[lo] = path
+        if group == "both":
+            common_calls = calls if common_calls is None else common_calls & calls
+        elif group == "neither":
+            control_calls.update(calls)
+    out = {"intervals": {key: rows[key] for key in ("both", "partial", "neither")},
+           "incomplete_or_rejected": {key: truncated[key] for key in ("both", "partial", "neither")},
+           "shared_direct_edges_before_cd": len(common_calls or ()),
+           "shared_direct_edges_unseen_in_controls": len((common_calls or set())-control_calls)}
+    if not all(k in paths for k in chosen):
+        return out
+    selected = [paths[k] for k in chosen]
+    boundary = entry_boundary(selected, ((), ()), [irqs[k].resume for k in chosen],
+                              image, base, pcs, pair)
+    n = boundary["common_dispatch_prefix"]
+    out["prefix_dispatches"] = n
+    out["difference_category"] = boundary["category"]
+    if n and all(len(path) > n and path[n] != GAP for path in selected):
+        for label, seq in zip(("first_prefix", "second_prefix"), selected):
+            hits = Counter(groups[k] for k, p in paths.items() if p[:n+1] == seq[:n+1])
+            out[label] = {key: hits[key] for key in ("both", "partial", "neither")}
+    return out
+
+
 def covering_interrupts(pcs, irqs, image, base, pair, starts):
     """Look beyond C/D for RETI. Do not erase any handlers from the LCD path.
 
@@ -532,12 +602,14 @@ def covering_interrupts(pcs, irqs, image, base, pair, starts):
     """
     rows = []
     first = []
+    spans = {}
     for group, start in zip(pair, starts):
         page = group[0]
         begin = max(0, page.cd - CONTEXT)
         end = min(len(pcs), group[-1].last + CONTEXT + 1)
         exits = {}
         complete = irq_spans(pcs, irqs, image, base, begin, end, set(), exits)
+        spans.update(complete)
         row = {}
         for label in ("cd", "first", "last"):
             anchors = [getattr(p, label) for p in group]
@@ -580,6 +652,8 @@ def covering_interrupts(pcs, irqs, image, base, pair, starts):
         rows.append(row)
     result = {"rasters": rows}
     if None not in first:
+        result["service_controls"] = compare_services(
+            pcs, irqs, image, base, pair, first, spans)
         a, b = first
         result["same_vector"] = irqs[a].vector == irqs[b].vector
         result["same_expected_resume"] = irqs[a].resume == irqs[b].resume

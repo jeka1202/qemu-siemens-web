@@ -39,7 +39,7 @@ jobs:
         run: |
           python -c 'import sys;sys.path.insert(0,"egold/diagnostics");from other_egold_cold import summarize_display_memory_map as f;s=f("FlatView #0\n AS \"memory\", root: system\n 0000000000800000-0000000000ffffff (prio 0, romd): cfi-flash[synthetic][0]\n");assert not s["ambiguous"] and all(x["ordinary_cfi_romd"] and x["high_8m_linear_consistent"] for x in s["matches"])'
           if ($LASTEXITCODE -ne 0) { throw "Display topology fixture failed" }
-      - name: Verify synthetic IRQ spans around CD, prior exits and display call ordering
+      - name: Verify IRQ coverage, incomplete intervals and repeated service prefixes
         run: python egold/diagnostics/test_lcd_call_trace.py
       - name: Validate the native CPU sequence before downloading the reference
         shell: pwsh
@@ -52,7 +52,7 @@ jobs:
           $root = "dist/Siemens-EGold-0.121-new-upstream-win-x64"
           python egold/diagnostics/test_lcd_native_calls.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "CPU fixture failed" }
-      - name: C55 FW24 verify whether interrupted display entries resume before or after actual transfers
+      - name: C55 FW24 compare IC41 intervals with and without LCD transfer onset
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
