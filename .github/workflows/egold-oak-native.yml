@@ -1,0 +1,31 @@
+name: E-Gold native Oak execution engine
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['egold/oakdsp/*.c','egold/oakdsp/*.h','egold/oakdsp/gen_native_decode.py','.github/workflows/egold-oak-native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: egold-oak-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Generate native table and compile, execute portable C
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python egold/oakdsp/gen_native_decode.py native-build
+          clang -std=c11 -O2 -Wall -Wextra -I native-build -I egold/oakdsp egold/oakdsp/oak_native_decode.c egold/oakdsp/oak_native.c egold/oakdsp/test_native.c -o native-build/oak_native_test.exe
+          ./native-build/oak_native_test.exe
