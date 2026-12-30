@@ -63,7 +63,8 @@ def run(binary, board, golden):
     cases = reference(golden)
     report = {"synthetic": True, "physical_reference": "C60 flow B8D0C750",
               "scope": "JMPI/CALLA/CALLI path, PSW and relative stack effects; all 32 flags",
-              "selected": len(cases), "executed": 0, "failed": 0, "groups": {}}
+              "selected": len(cases), "executed": 0, "failed": 0, "groups": {},
+              "failure_component_counts": {"destination":0,"psw":0,"sp":0,"word":0}}
     ps = set()
     while len(ps) < 3:
         ps.add(port())
@@ -94,7 +95,19 @@ def run(binary, board, golden):
                 t("writew 0xff14 0x480")
                 for i,v in ((0x21,0x9680),(0x15,3),(0x19,0xfa00),(0x1b,0xf600),(0x1c,0xfdfe)):
                     reg(i,v)
-                sp, sentinel = 0xfd60, 0xa5c3
+                # Physical reference layout.h: STKSZ=512 words maps FD60
+                # to F960. Observe the real physical top word F95E, not FD5E.
+                sp, sentinel, top = 0xfd60, 0xa5c3, 0xf95e
+                # Retire dummy NOPs after CP/SYSCON initialization, so the
+                # first independent indirect case does not see an old bank.
+                t("writew 0xf3c0 0xcc")
+                t("writew 0xf3c2 0xcc")
+                reg(0x11,0)
+                reg(0x10,0xf3c0,4)
+                rsp(gs,"s")
+                rsp(gs,"s")
+                if snapshot()[0] != 0xf3c4:
+                    raise RuntimeError("fixture setup NOPs did not retire")
                 for form, cond, flags, taken, pushed in cases:
                     if form == "JMPI":
                         inst = (0x9c | cond<<12 | 5<<8,)
@@ -104,7 +117,7 @@ def run(binary, board, golden):
                         inst = (0xab | cond<<12 | 5<<8,)
                     reg(5,dest)
                     reg(0x1a,sp)
-                    t(f"writew 0x{sp-2:x} 0x{sentinel:x}")
+                    t(f"writew 0x{top:x} 0x{sentinel:x}")
                     for i,w in enumerate(inst):
                         t(f"writew 0x{code+2*i:x} 0x{w:x}")
                     reg(0x11, flags)
@@ -113,12 +126,16 @@ def run(binary, board, golden):
                         raise RuntimeError("synthetic branch initial state mismatch")
                     rsp(gs,"s")
                     pc, observed_flags, observed_sp = snapshot()
-                    stored = int(t(f"readw 0x{sp-2:x}").split()[1],16)
+                    stored = int(t(f"readw 0x{top:x}").split()[1],16)
                     expected = dest if taken else code+2*len(inst)
                     key = form + " " + COND[cond]
                     group = report["groups"].setdefault(key, {"pass":0,"fail":0})
-                    ok = (pc == expected and observed_flags == flags and observed_sp == sp - (2 if pushed else 0)
-                          and stored == (code+2*len(inst) if pushed else sentinel))
+                    checks = {"destination":pc == expected, "psw":observed_flags == flags,
+                              "sp":observed_sp == sp - (2 if pushed else 0),
+                              "word":stored == (code+2*len(inst) if pushed else sentinel)}
+                    for component,passed in checks.items():
+                        report["failure_component_counts"][component] += int(not passed)
+                    ok = all(checks.values())
                     group["pass" if ok else "fail"] += 1
                     report["executed"] += 1
                     report["failed"] += int(not ok)
