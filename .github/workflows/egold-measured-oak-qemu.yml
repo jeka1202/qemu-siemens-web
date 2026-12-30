@@ -166,7 +166,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify measured accumulator flags, fixed status bits and original ROM integration
+      - name: Verify measured ACS hardware and actual DSP boot beyond PROM 1952
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
