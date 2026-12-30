@@ -53,7 +53,7 @@ typedef struct OakCPU {
     OakBlock blocks[4];
     uint16_t irq_sp[4], shadow_st0,shadow_st1,shadow_st2;
     uint8_t irq_depth,shadow_page,shadow_owner;
-    bool irq_context[4],shadow_valid;
+    bool irq_context[4],shadow_valid,delay_return,delay_irq_return;
     uint64_t cycles;
     OakBus bus;
 } OakCPU;
