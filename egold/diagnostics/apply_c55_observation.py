@@ -1328,6 +1328,20 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
     for i in (0,1):
         a=f'DEBUG_LOG(&flash->dbg, "<%d> OTP{i} %02X: %04X\\n", p->n, index - flash->otp{i}.addr, value);'
         b=f'DEBUG_LOG(&flash->dbg, "egold-protection-region-read region={i} virtual_ns=%" PRId64 "\\n", qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));'
+        if i == 0:
+            # Public Intel J3A partition metadata only. Do not emit address,
+            # returned word, serial or user data. Configuration is distinct
+            # from verification of authentic matching hardware contents.
+            b = """{
+            uint32_t region_offset = (index - flash->otp0.addr) * sizeof(uint16_t);
+            const char *kind = region_offset < flash->otp0.lock_size ? "lock" :
+                region_offset < flash->otp0.lock_size + flash->otp0.factory_size ? "factory" : "user";
+            bool provisioning_configured = (flash->otp0_file && *flash->otp0_file) ||
+                (flash->hex_otp0_data && *flash->hex_otp0_data);
+            DEBUG_LOG(&flash->dbg,
+                "egold-protection-region-read region=0 virtual_ns=%" PRId64 " category=%s configured=%u\\n",
+                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), kind, (unsigned)provisioning_configured);
+        }"""
         s=once(s,a,b)
     p.write_text(s)
 
