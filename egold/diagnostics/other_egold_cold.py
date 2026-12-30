@@ -288,7 +288,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                                 early=report.setdefault("early_frame_samples",[])
                                 targets=(750000000,1000000000,1250000000)
                                 ready=[target for target in targets if stamp-hold_start>=target and
-                                       all(row["requested_ns"]!=target for row in early)]
+                                       (not early or target>early[-1]["requested_ns"])]
                                 if ready and len(early)<3:
                                     target=max(ready)
                                     row=sample_live_frame(status,f"virtual_{target//1000000}ms")
