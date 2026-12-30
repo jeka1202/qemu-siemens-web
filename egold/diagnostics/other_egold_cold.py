@@ -150,6 +150,43 @@ def summarize_display_differential(lines):
         result["anchor_comparison"]={"exact_common_suffix_tb_entries":suffix,
           "shared_unique_tb_count":len(common),"first_only_unique_tb_count":len(set(a)-common),
           "second_only_unique_tb_count":len(set(b)-common)}
+        # Equal-length windows avoid mistaking a larger retained history for
+        # a difference in code path. Only common display path landmarks are
+        # emitted, never the private distinct branch history or operands.
+        equal=[]
+        for size in (128,512,2048,8192,32768):
+            n=min(size,len(a),len(b))
+            if not n:continue
+            aa,bb=set(a[-n:]),set(b[-n:])
+            equal.append({"tb_entries_each":n,"common_unique":len(aa&bb),
+                          "first_only_unique":len(aa-bb),"second_only_unique":len(bb-aa)})
+        result["equal_windows"]=equal
+        if suffix:
+            result["common_transfer_landmark"]={"entry_tb_pc":hex(a[-suffix]),
+                "end_tb_pc":hex(a[-1]),"consecutive_tb_entries":suffix,
+                "both_have_predecessor":len(a)>suffix and len(b)>suffix,
+                "predecessors_differ":len(a)>suffix and len(b)>suffix and a[-suffix-1]!=b[-suffix-1]}
+        # Find the closest common 8-entry context *before* the terminal
+        # identical transfer run. Recurrence can be a polling loop or IRQ,
+        # so even an exact earlier match is not a call-stack reconstruction.
+        n=min(4096,len(a)-suffix,len(b)-suffix)
+        if n>=8:
+            x=a[len(a)-suffix-n:len(a)-suffix]
+            y=b[len(b)-suffix-n:len(b)-suffix]
+            prior={}
+            for i in range(n-7):prior[tuple(x[i:i+8])]=i
+            candidates=[]
+            for j in range(n-7):
+                key=tuple(y[j:j+8])
+                if key in prior:
+                    i=prior[key]
+                    candidates.append((max(n-i-8,n-j-8), (n-i-8)+(n-j-8), i,j))
+            if candidates:
+                _,_,i,j=min(candidates)
+                result["prior_common_landmark"]={"common_tb_entries":8,"entry_tb_pc":hex(x[i]),
+                   "end_tb_pc":hex(x[i+7]),"first_gap_tb_entries":n-i-8,
+                   "second_gap_tb_entries":n-j-8,"candidate_matches":len(candidates),
+                   "window_tb_entries_each":n}
         shared=set(route_pcs[0])&set(route_pcs[1])
         common_routes=sorted(shared,key=lambda p:(-min(route_pcs[0][p],route_pcs[1][p]),p))[:8]
         result["shared_route_predecessors"]=[{"tb_pc":hex(p),"first_count":route_pcs[0][p],"second_count":route_pcs[1][p]} for p in common_routes]
