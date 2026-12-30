@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: MIT
 """Initial executable OakDSPCore reference subset (not a finished OAK78 SoC).
 Separate word-addressed program and data buses; missing memory faults instead of
-manufacturing ROM or responses. Only documented simple data/control instructions.
+manufacturing ROM or responses. Only documented data/control and arithmetic subsets.
 Unsupported operations stop before changing architectural state.
 """
 from dataclasses import dataclass, field
 try:
     from .decoder import decode, TruncatedInstruction, sx
+    from . import alu
 except ImportError:
     from decoder import decode, TruncatedInstruction, sx
+    import alu
 
 class ExecutionFault(RuntimeError): pass
 class UnsupportedInstruction(ExecutionFault): pass
@@ -43,6 +45,8 @@ class Core:
     st0: int = 0
     st1: int = 0
     st2: int = 0
+    acc: dict[str,int] = field(default_factory=lambda: {a:0 for a in ("A0","A1","B0","B1")})
+    product: int = 0
 
     def condition(self, cond):
         z,m,n,v,c,e,l,r=(bool(self.st0 & mask) for mask in (Z,M,N,V,C,E,L,R))
@@ -80,6 +84,170 @@ class Core:
         else:
             self.data.write(self.address(operand),value)
 
+    def accumulator(self,name):
+        if name not in self.acc:
+            raise UnsupportedInstruction(f"invalid accumulator {name}")
+        return self.acc[name]&alu.MASK36
+
+    def put_acc(self,name,value):
+        self.accumulator(name)
+        value &= alu.MASK36
+        self.acc[name]=value
+        # A0E and A1E are the extension nibbles of ST0 and ST1.
+        if name=="A0": self.st0=(self.st0&0x0fff)|((value>>32)<<12)
+        elif name=="A1": self.st1=(self.st1&0x0fff)|((value>>32)<<12)
+
+    def product_value(self,aligned=False):
+        return alu.shifted_product(self.product,(self.st1>>10)&3,aligned)
+
+    def bus_word(self,operand):
+        if operand.kind=="reg" and operand.reg and operand.reg[:2] in self.acc and operand.reg[-1] in "LH":
+            return alu.accumulator_bus(self.accumulator(operand.reg[:2]),
+                                       operand.reg.endswith("H"),bool(self.st0&alu.SAT))
+        return self.read_operand(operand),False
+
+    def move(self,insn):
+        source,dest=insn.operands
+        sr=source.reg if source.kind=="reg" else None
+        dr=dest.reg if dest.kind=="reg" else None
+        if sr is not None and sr==dr:
+            raise UnsupportedInstruction("same register MOV not legal")
+        if sr in self.acc or sr=="P":
+            if dr not in self.acc or (sr=="P" and dr not in ("A0","A1")):
+                raise UnsupportedInstruction("unsupported full accumulator/product move")
+            value=self.product_value() if sr=="P" else self.accumulator(sr)
+            self.st0=alu.update_flags(self.st0,value)
+            self.put_acc(dr,value)
+            return
+        value,limited=self.bus_word(source)
+        if source.kind=="imm" and insn.words==1:
+            if dr in GPR or (dr and dr[:2] in self.acc and dr.endswith("H")):
+                value=sx(value,8)&MASK
+            elif not (dr and dr[:2] in self.acc and dr.endswith("L")):
+                raise UnsupportedInstruction("unsupported short MOV destination")
+        if dr in self.acc:
+            value=alu.signed(value,16)&alu.MASK36
+            self.st0=alu.update_flags(self.st0,value)
+            self.put_acc(dr,value)
+        elif dr and dr[:2] in self.acc and dr[-1] in "LH":
+            # Normal accumulator-half moves clear the other half. The EU
+            # variant has distinct semantics and stays explicitly unsupported.
+            if dr.endswith("H"):
+                value=(alu.signed(value,16)<<16)&alu.MASK36
+            else:
+                value &= MASK
+            self.put_acc(dr[:2],value)
+        else:
+            self.write_operand(dest,value)
+        if limited: self.st0|=L
+
+    def arith_operand(self,operand,insn,operation):
+        name=operand.reg if operand.kind=="reg" else None
+        if name in ("A0","A1"):
+            if operation in ("addh","addl","subh","subl","cmpu"):
+                raise UnsupportedInstruction("wide operand not valid for this instruction")
+            return self.accumulator(name),True
+        if name=="P":
+            if operation in ("addh","addl","subh","subl","cmpu"):
+                raise UnsupportedInstruction("product operand not valid for this instruction")
+            return self.product_value(),True
+        # Only documented plain word operands; accumulator-half transfers
+        # with operation-specific saturation remain outside this subset.
+        value=self.read_operand(operand)&MASK
+        if operation in ("or","xor","and","addl","subl","cmpu"):
+            return value,False
+        if operand.kind=="imm" and insn.words==1:
+            return value,False
+        value=alu.signed(value,16)
+        if operation in ("addh","subh"): value <<=16
+        return value,False
+
+    def arithmetic(self,insn):
+        source,dest=insn.operands
+        if dest.kind!="reg" or dest.reg not in ("A0","A1"):
+            raise UnsupportedInstruction("invalid arithmetic destination")
+        if source.kind=="reg" and source.reg==dest.reg:
+            raise UnsupportedInstruction("same accumulator arithmetic forbidden")
+        op=insn.mnemonic
+        a=self.accumulator(dest.reg)
+        b,wide=self.arith_operand(source,insn,op)
+        if op in ("and","or","xor"):
+            if op=="and":
+                result=a&b
+                # short AND masks the low byte, preserves bits 15..8 in
+                # destination, but flags reflect the low-byte ALU result.
+                self.st0=alu.update_flags(self.st0,result,Z|M|E)
+                if source.kind=="imm" and insn.words==1:
+                    result=(result&0xff)|(a&0xff00)
+            else:
+                result=a|b if op=="or" else a^b
+                self.st0=alu.update_flags(self.st0,result)
+        else:
+            result,self.st0=alu.addsub(self.st0,a,b,op in ("sub","subh","subl","cmp","cmpu"))
+        if op not in ("cmp","cmpu"):
+            self.put_acc(dest.reg,result)
+
+    def modify_accumulator(self,insn):
+        dest=insn.operands[0]
+        if dest.kind!="reg" or dest.reg not in self.acc:
+            raise UnsupportedInstruction("invalid modification target")
+        if not self.condition(insn.condition): return
+        op=insn.mnemonic
+        a=self.accumulator(dest.reg)
+        if op in ("clr","clrr","not"):
+            value=0 if op=="clr" else 0x8000 if op=="clrr" else ~a
+            value &= alu.MASK36
+            self.st0=alu.update_flags(self.st0,value)
+        elif op in ("inc","dec","neg","rnd","pacr"):
+            if op=="neg":
+                value,self.st0=alu.addsub(self.st0,0,a,True)
+            else:
+                left=self.product_value() if op=="pacr" else a
+                value,self.st0=alu.addsub(self.st0,left,0x8000 if op in ("rnd","pacr") else 1,op=="dec")
+        else:
+            raise UnsupportedInstruction("unsupported accumulator modification")
+        self.put_acc(dest.reg,value)
+
+    def multiply(self,insn):
+        op=insn.mnemonic
+        operands=insn.operands
+        acc_dest=None
+        if op not in ("mpy","mpysu","mpyi"):
+            if operands[-1].kind!="reg" or operands[-1].reg not in ("A0","A1"):
+                raise UnsupportedInstruction("invalid multiply-accumulate destination")
+            acc_dest=operands[-1].reg
+            operands=operands[:-1]
+        if len(operands)==1 and insn.form=="alm_msu":
+            y=self.reg("Y")
+            x=self.read_operand(operands[0])
+        elif len(operands)==2:
+            y_op,x_op=operands
+            # The documented y,REG/memory/immediate forms and dual-read
+            # (rJ),(rI) forms with no post-modification. No invented pins.
+            if y_op.kind=="reg" and y_op.reg=="Y":
+                y=self.reg("Y")
+                x=self.read_operand(x_op)
+            elif y_op.kind=="indirect" and x_op.kind=="imm":
+                y=self.read_operand(y_op)
+                x=x_op.value&MASK
+            elif y_op.kind=="indirect" and x_op.kind=="indirect" and y_op.reg in ("R4","R5") and x_op.reg in ("R0","R1","R2","R3"):
+                y=self.read_operand(y_op)
+                x=self.read_operand(x_op)
+            else:
+                raise UnsupportedInstruction("unsupported multiply source form")
+        else:
+            raise UnsupportedInstruction("unsupported multiply operands")
+        y,x=y&MASK,x&MASK
+        if acc_dest:
+            previous=self.product_value(op in ("maa","maasu"))
+            value,self.st0=alu.addsub(self.st0,self.accumulator(acc_dest),previous,op=="msu")
+            self.put_acc(acc_dest,value)
+        # Multiply updates the product after the old product was consumed.
+        ys=y if op in ("macus","macuu") else alu.signed(y,16)
+        xs=x if op in ("mpysu","macsu","macuu","maasu") else alu.signed(x,16)
+        self.regs["Y"],self.regs["X"]=y,x
+        self.product=(ys*xs)&0xffffffff
+
     def push(self,value):
         sp=(self.reg("SP")-1)&MASK
         self.data.write(sp,value)
@@ -109,20 +277,23 @@ class Core:
         elif m=="load" and len(op)==2 and op[1].reg=="PS":
             self.st1=(self.st1 & ~(3<<10))|((op[0].value & 3)<<10)
         elif m=="mov" and insn.form=="mov" and len(op)==2:
-            source,dest=op
-            # Only simple word registers and addressing modes, not accumulator,
-            # status/ICR, pipeline-sensitive PC writes or external user registers.
-            if source.kind=="reg" and dest.kind=="reg" and source.reg==dest.reg:
-                raise UnsupportedInstruction("same register MOV not legal")
-            val=self.read_operand(source)
-            # AT75C MOV short immediate to Rn/Y/SV sign extends the 8-bit value.
-            if source.kind=="imm" and insn.words==1:
-                if dest.kind!="reg" or dest.reg not in GPR:
-                    raise UnsupportedInstruction("unsupported short MOV destination")
-                val=sx(val,8)
-            self.write_operand(dest,val)
+            self.move(insn)
+        elif m in ("add","addh","addl","sub","subh","subl","cmp","cmpu","or","xor","and") and len(op)==2:
+            self.arithmetic(insn)
+        elif m in ("clr","clrr","not","inc","dec","neg","rnd","pacr") and len(op)==1:
+            self.modify_accumulator(insn)
+        elif m=="lim" and len(op) in (1,2) and all(o.kind=="reg" and o.reg in ("A0","A1") for o in op):
+            source=self.accumulator(op[0].reg)
+            result=alu.limit32(source)
+            self.st0=alu.update_flags(self.st0,result)
+            if source!=result: self.st0|=L
+            self.put_acc(op[-1].reg,result)
+        elif m in ("mpy","mpyi","mpysu","mac","macsu","macus","macuu","maa","maasu","msu"):
+            self.multiply(insn)
         elif m=="push":
-            self.push(self.read_operand(op[0]))
+            val,limited=self.bus_word(op[0])
+            self.push(val)
+            if limited: self.st0|=L
         elif m=="pop":
             dst=op[0]
             if dst.kind!="reg" or dst.reg not in GPR or dst.reg=="SP":
