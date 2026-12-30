@@ -112,8 +112,29 @@ static void irq_context(void) {
     assert(oak_step(&cpu)==OAK_OK&&cpu.acc[1]==0x4568);
     assert(oak_step(&cpu)==OAK_OK&&cpu.pc==2&&cpu.acc[1]==0x1234&&cpu.acc[3]==0x4568);
 }
+static void delayed_return(void) {
+    Fixture f;OakCPU cpu;bool accepted;
+    const uint16_t a[]={0x41c0,4,0,0,0xd780,0x67d0,0x67d0};
+    init(&cpu,&f,a,7);cpu.reg[OAK_REG_SP]=0x100;
+    assert(oak_step(&cpu)==OAK_OK&&cpu.pc==4);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.pc==5&&cpu.reg[OAK_REG_SP]==0x100&&cpu.delay_slots==2);
+    cpu.st0|=6;
+    assert(oak_accept_irq(&cpu,1,&accepted)==OAK_OK&&!accepted);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.pc==6&&cpu.acc[0]==1);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.pc==2&&cpu.acc[0]==2&&cpu.cycles==6);
+    const uint16_t b[]={0x41c0,4,0,0,0xd780,0x5e00,0xface};
+    init(&cpu,&f,b,7);cpu.reg[OAK_REG_SP]=0x100;
+    assert(oak_step(&cpu)==OAK_OK&&oak_step(&cpu)==OAK_OK);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.pc==2&&cpu.reg[OAK_REG_R0]==0xface&&cpu.cycles==6);
+    const uint16_t c[]={0,0,0,0,0,0,0xd7c0,0x67d0,0x67d0};
+    init(&cpu,&f,c,9);cpu.pc=2;cpu.reg[OAK_REG_SP]=0x100;cpu.st0=6;
+    assert(oak_accept_irq(&cpu,1,&accepted)==OAK_OK&&accepted);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.pc==7&&(cpu.st0&2));
+    assert(oak_accept_irq(&cpu,1,&accepted)==OAK_OK&&!accepted);
+    assert(oak_step(&cpu)==OAK_OK&&oak_step(&cpu)==OAK_OK&&cpu.pc==2&&cpu.irq_depth==0);
+}
 int main(void) {
-    decode_test();roundtrip();control();alu();additional_isa();irq_context();
+    decode_test();roundtrip();control();alu();additional_isa();irq_context();delayed_return();
     puts("Native Oak: 65536 first-word classification, shared RAM execution, stack/control, arithmetic and fault atomicity passed");
     return 0;
 }
