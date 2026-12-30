@@ -61,6 +61,7 @@ class Core:
     icr_pending: int | None = None
     _icr_written: bool = field(default=False,init=False,repr=False)
     _post: dict[str,int] = field(default_factory=dict,init=False,repr=False)
+    delayed_pc: tuple[int,int] | None = None
 
     def condition(self, cond):
         z,m,n,v,c,e,l,r=(bool(self.st0 & mask) for mask in (Z,M,N,V,C,E,L,R))
@@ -456,7 +457,7 @@ class Core:
         Atmel vectors are core-reference values, not PMB7850 wiring.
         """
         owner=len(self.irq_frames)
-        if not interruptible or not self.st0&IE or not self.loops.irq_allowed(owner): return None
+        if not interruptible or self.delayed_pc is not None or not self.st0&IE or not self.loops.irq_allowed(owner): return None
         for line,vector in enumerate((0x0006,0x000e,0x0016)):
             pending=bool(self.st2&(1<<(14,15,13)[line]))
             mask=bool((self.st0&(1<<(2+line))) if line<2 else (self.st2&(1<<6)))
@@ -493,6 +494,9 @@ class Core:
         except TruncatedInstruction:
             insn=decode(first,self.program.read((self.pc+1)&MASK),self.pc)
         m=insn.mnemonic
+        prior_pc=self.delayed_pc
+        if prior_pc is not None and m!="nop":
+            raise UnsupportedInstruction("non-NOP in MOV PC delay slots")
         op=insn.operands
         next_pc=(self.pc+insn.words)&MASK
         ticks=insn.nominal_cycles
@@ -507,7 +511,7 @@ class Core:
         if m=="nop":
             pass
         elif m=="rep":
-            count=self.read_operand(op[0])
+            count=self.raw_word(op[0])
             try:
                 repeated=decode(self.program.read(next_pc),pc=next_pc)
             except TruncatedInstruction as e:
@@ -517,7 +521,7 @@ class Core:
             try: self.loops.start_repeat(owner,next_pc,count)
             except ValueError as e: raise UnsupportedInstruction(str(e)) from e
         elif m=="bkrep":
-            count=self.read_operand(op[0])
+            count=self.raw_word(op[0])
             if block and op[0].reg=="LC":
                 raise UnsupportedInstruction("LC cannot initialize nested block repeat")
             try: self.loops.start_block(owner,next_pc,op[1].value,count)
@@ -552,7 +556,14 @@ class Core:
         elif m in ("movp","movd") and len(op)==2:
             self.move_program(insn)
         elif m=="mov" and insn.form=="mov" and len(op)==2:
-            self.move(insn)
+            if op[1].kind=="reg" and op[1].reg=="PC":
+                # AT75C requires two NOPs after a write to PC. Execute both
+                # delay slots before transferring to the selected address.
+                if any(self.program.read((next_pc+k)&MASK)!=0 for k in (0,1)):
+                    raise UnsupportedInstruction("MOV PC without documented NOPs")
+                self.delayed_pc=(self.raw_word(op[0]),2)
+            else:
+                self.move(insn)
         elif m in ("add","addh","addl","sub","subh","subl","cmp","cmpu","or","xor","and") and len(op)==2:
             self.arithmetic(insn)
         elif m in ("clr","clrr","not","inc","dec","neg","rnd","pacr","shr","shr4","shl","shl4","rol","ror") and len(op)==1:
@@ -622,6 +633,10 @@ class Core:
             raise UnsupportedInstruction(f"{m} execution not implemented")
         for reg,value in self._post.items(): self.regs[reg]=value
         self._post={}
+        if prior_pc is not None:
+            target,remaining=prior_pc
+            self.delayed_pc=(target,remaining-1) if remaining>1 else None
+            if remaining==1: next_pc=target
         self.pc=self.loops.finish(owner,self.pc,(self.pc+insn.words-1)&MASK,next_pc,hold_before)&MASK
         if prior_icr is not None:
             self.icr_active=prior_icr
