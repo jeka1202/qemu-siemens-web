@@ -27,11 +27,13 @@ jobs:
             rom/dsp/1203-data-rom.bin
             unit/dsp/instructions-images.bin
             unit/dsp/instructions-golden.bin
+            unit/dsp/interrupts.inc
+            unit/dsp/idle.inc
           sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Validate measured C/V branch mapping and AND normalization flag
+      - name: Audit physical IRQ ordering and clock stop with genuine public test images
         shell: bash
         run: |
           set -euxo pipefail
@@ -39,3 +41,5 @@ jobs:
           python egold/oakdsp/gen_native_decode.py native-build
           clang -std=c11 -O2 -Wall -Wextra -I native-build -I egold/oakdsp egold/oakdsp/oak_native_decode.c egold/oakdsp/oak_native.c egold/oakdsp/pmb7850_dsp.c egold/oakdsp/test_physical_corpus.c -o native-build/oak_corpus
           ./native-build/oak_corpus upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin upstream-dsp/unit/dsp/instructions-images.bin upstream-dsp/unit/dsp/instructions-golden.bin
+          clang -std=c11 -O2 -Wall -Wextra -I native-build -I egold/oakdsp -I upstream-dsp/unit/dsp egold/oakdsp/oak_native_decode.c egold/oakdsp/oak_native.c egold/oakdsp/pmb7850_dsp.c egold/oakdsp/test_physical_irq.c -o native-build/oak_irq
+          ./native-build/oak_irq upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
