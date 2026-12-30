@@ -1,0 +1,41 @@
+name: E-Gold captured physical Oak instruction comparison
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-oak-golden.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: egold-oak-golden-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/egold-dev
+          ref: f9381964e53715fa596cb05ae04a21f261b9f3a0
+          path: upstream-dsp
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            rom/dsp/1203-program-rom.bin
+            rom/dsp/1203-data-rom.bin
+            unit/dsp/instructions-images.bin
+            unit/dsp/instructions-golden.bin
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify original ROM images and physical fixture
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python egold/oakdsp/pmb7850_boot.py upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          python egold/oakdsp/gen_native_decode.py native-build
+          clang -std=c11 -O2 -Wall -Wextra -I native-build -I egold/oakdsp egold/oakdsp/oak_native_decode.c egold/oakdsp/oak_native.c egold/oakdsp/pmb7850_dsp.c egold/oakdsp/test_physical_corpus.c -o native-build/oak_corpus
+          ./native-build/oak_corpus upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin upstream-dsp/unit/dsp/instructions-images.bin upstream-dsp/unit/dsp/instructions-golden.bin
