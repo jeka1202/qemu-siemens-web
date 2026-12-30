@@ -1,0 +1,29 @@
+name: E-Gold independent Oak DSP ISA reference
+on:
+  push:
+    branches: [egold-experimental]
+    paths:
+      - '.github/workflows/egold-oak-isa.yml'
+      - 'egold/oakdsp/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  oak-isa:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile and test the independent documented instruction subset
+        run: |
+          python -m compileall -q egold/oakdsp
+          python egold/oakdsp/test_oak.py
