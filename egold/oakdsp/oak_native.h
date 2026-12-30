@@ -37,6 +37,8 @@ typedef struct OakBus {
     void *opaque;
     OakRead program_read, data_read;
     OakWrite program_write, data_write;
+    OakRead ext_read;
+    OakWrite ext_write;
 } OakBus;
 typedef struct OakBlock {
     uint16_t first,last;
