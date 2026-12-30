@@ -284,6 +284,18 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                         if live_frame_summary and virtual_key_hold and released and "independent_frame" not in report and now>=next_clock_check:
                             next_clock_check=now+.02
                             stamp=guest_clock()
+                            if model.startswith("C55 FW24"):
+                                early=report.setdefault("early_frame_samples",[])
+                                targets=(750000000,1000000000,1250000000)
+                                ready=[target for target in targets if stamp-hold_start>=target and
+                                       all(row["requested_ns"]!=target for row in early)]
+                                if ready and len(early)<3:
+                                    target=max(ready)
+                                    row=sample_live_frame(status,f"virtual_{target//1000000}ms")
+                                    row["requested_ns"]=target
+                                    row["before_capture_ns"]=stamp-hold_start
+                                    row["after_capture_ns"]=guest_clock()-hold_start
+                                    early.append(row)
                             if stamp-hold_start>=1500000000:
                                 report["independent_frame"]=sample_live_frame(status,"virtual_1p5s")
                                 report["independent_frame"]["virtual_ns"]=stamp-hold_start
