@@ -408,7 +408,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     with debug.open('r',encoding='utf-8',errors='replace') as stream:
                         report['mmio_diff']['xbus_ram']=summarize_xbus_ram(stream,events)
                 from collections import Counter,deque
-                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];pmic_access=[];pmic_bus=[];i2c_rxb=[];pmic_path=[];pmic_insns=[];pmic_writes=[];pmic_lifetime=[];pmic_counts=Counter();c55_cc7_marks=[];pcl_marks=[];protection_read_marks=[];ssc_control_marks=[];ssc_transmit_count=0;ssc_completion_marks=[];capcom2_access=Counter();compare_events=[];compare_programs=[];cc22_ic54_counts=Counter();hardware_access=Counter();hardware_group=Counter();undefined_autoselect=Counter();mc60_status_seen=False;amd_autoselect_marks=[]
+                counts=Counter();flash_phase_counts=Counter();flash_phase='before_first_complete_error_raster';sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];pmic_access=[];pmic_bus=[];i2c_rxb=[];pmic_path=[];pmic_insns=[];pmic_writes=[];pmic_lifetime=[];pmic_counts=Counter();c55_cc7_marks=[];pcl_marks=[];protection_read_marks=[];ssc_control_marks=[];ssc_transmit_count=0;ssc_completion_marks=[];capcom2_access=Counter();compare_events=[];compare_programs=[];cc22_ic54_counts=Counter();hardware_access=Counter();hardware_group=Counter();undefined_autoselect=Counter();mc60_status_seen=False;amd_autoselect_marks=[]
                 # Hypothetical P6.12 clock / P6.13 data. Decode only standard
                 # I2C device addresses and ACK flags; never emit data payloads.
                 latch=direction=0;pull=(p6_pulls&3)<<12;prev_bits=(pull>>12)&3
@@ -419,6 +419,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                                              "acks":dict(ack_counts)})
                     ack_counts.clear()
                 for line in debug.open("r",encoding="utf-8",errors="replace"):
+                    raster=re.search(r"\begold-pcf8812-aggregate bytes=(\d+)\b",line)
+                    if raster and int(raster[1])>=1632 and flash_phase=="before_first_complete_error_raster":
+                        flash_phase="after_second_raster_before_b102"
+                    if re.search(r"egold-c55-cc7 virtual_ns=-?\d+ pc=[0-9a-fA-F]+ code=b102\b",line,re.I):
+                        flash_phase="after_b102"
                     life=re.search(r"egold-pmic-lifetime ns=(-?\d+) event=(store|read|overwrite) slot=([0-2]) region=(\d+) mask=([1-3]) tb=([0-9a-fA-F]+) pc=([0-9a-fA-F]+)",line)
                     if life and len(pmic_lifetime)<15:
                         pmic_lifetime.append({"virtual_ns":int(life[1]),"event":life[2],"slot":int(life[3]),"region":int(life[4]),"byte_mask":int(life[5]),"tb":hex(int(life[6],16)),"pc":hex(int(life[7],16)) if int(life[7],16) else None})
@@ -565,7 +570,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                             ("cmd program word","ordinary word program setup"),("cmd buffered program","ordinary buffer program setup"),
                             ("cmd block erase","ordinary block erase setup"),("cmd clear status","clear status"),
                             ("cmd read status","read status"),("cmd suspend","suspend"),("cmd resume","resume")):
-                            if marker in line:counts["FLASH Intel "+label]+=1;break
+                            if marker in line:
+                                counts["FLASH Intel "+label]+=1
+                                flash_phase_counts[(flash_phase,label)]+=1
+                                break
+                        if "buffered program finished" in line:flash_phase_counts[(flash_phase,"buffer data accepted")]+=1
                         rejected=re.search(r"command ([0-9a-fA-F]+) is not declared by CFI, ignored",line)
                         if rejected:
                             # Expose only known standard flash command classes;
@@ -586,6 +595,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                 report["observed_p7_bits"]=[{"bit":int(bit),"level":int(level),"count":n} for (bit,level),n in p7_bits.items()]
                 report["observed_p7_inputs"]=dict(p7_inputs)
                 report["event_counts"]=dict(counts)
+                report["ordinary_flash_command_phases"]={"counts":[{"phase":phase,"category":category,"count":n} for (phase,category),n in sorted(flash_phase_counts.items())],
+                    "note":"ordered native command logger phases relative to second complete PCF raster count 1632 and B102; no address, data or exact command timestamps"} 
                 report["watchdog_edges"]=watchdog_edges
                 report["pmic_access_marks"]=pmic_access
                 report["pmic_bus_marks"]=pmic_bus
