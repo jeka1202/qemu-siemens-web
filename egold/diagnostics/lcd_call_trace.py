@@ -133,7 +133,7 @@ def dispatches(lines, counts):
     pending = rewind = None
     for line in lines:
         if not any(item in line for item in ("Trace ", "c166:", "egold-pcf8812-",
-                                             "Stopped execution", "cpu_io_recompile:", "egold-display-control")):
+                                             "Stopped execution", "cpu_io_recompile:", "egold-display-control", "egold-display-nor")):
             continue
         if pending is not None:
             stop = STOP.search(line)
@@ -171,7 +171,7 @@ def dispatches(lines, counts):
         yield "Trace unfinished rewind"
 
 
-def collect(lines, control_events=None, control_stats=None):
+def collect(lines, control_events=None, control_stats=None,nor_events=None,nor_stats=None):
     """Require the complete observed 16 x 102 curve in one epoch.
 
     CD changes are synchronous in lcd_handle_cd, SSC completion is timed,
@@ -186,6 +186,15 @@ def collect(lines, control_events=None, control_stats=None):
     for line in lines:
         was_trace=previous_trace
         previous_trace="Trace " in line
+        if nor_events is not None and line.startswith("egold-display-nor "):
+            m=re.fullmatch(r"egold-display-nor ns=(-?\d+) event=(setup|submit|complete) failed=([01])\s*",line)
+            if not m:nor_stats["rejected"]+=1;continue
+            nor_stats[m[2]]+=1
+            nor_stats["failed"]+=int(m[3])
+            if len(nor_events)<4096:
+                nor_events.append((len(pcs)-1,int(m[1]),m[2],int(m[3])))
+            else:nor_stats["truncated"]+=1
+            continue
         if control_events is not None and line.startswith("egold-display-control "):
             if line.rstrip()=="egold-display-control truncated":
                 control_stats["truncated"]+=1
@@ -957,7 +966,7 @@ def summarize_display_ram_boundaries(pcs,irqs,pages,image,controls,low_maps):
     return {"available":True,"windows":rows,
             "note":"Observed adjacent crossing and static original first-opcode class only. No addresses, operands, instruction bytes or actual runtime data. Mapping sampled, not continuously verified."}
 
-def summarize_display_ram_return_intervals(pcs,irqs,pages,image,controls,low_maps):
+def summarize_display_ram_return_intervals(pcs,irqs,pages,image,controls,low_maps,nor_events=None):
     """Structural coverage of low RAM intervals between observed far-return endpoints.
     Compare sequence equality only; neither PCs nor sequence digests are emitted.
     This is not a scheduler identification or restored stack.
@@ -1003,7 +1012,7 @@ def summarize_display_ram_return_intervals(pcs,irqs,pages,image,controls,low_map
     # sequence identity and endpoints; never emit the sequence or digest.
     recurrence=[]
     for sig in sorted((k for k in bb if k not in shared),key=lambda k:(len(k),-bb[k])):
-        phases=Counter()
+        phases=Counter();overlap=Counter();with_event=Counter()
         length=len(sig)
         for i in range(1,len(pcs)-length):
             if pcs[i]!=sig[0] or tuple(pcs[i:i+length])!=sig:continue
@@ -1019,8 +1028,20 @@ def summarize_display_ram_return_intervals(pcs,irqs,pages,image,controls,low_map
             elif pages[15].last<i:phase="after_second_raster"
             else:phase="crosses_phase_boundary"
             phases[phase]+=1
-        recurrence.append({"ram_entries":length,"second_window_instances":bb[sig],
-                           "exact_interval_instances_by_phase":dict(phases)})
+            if nor_events is not None:
+                inside=[(category,failed) for ordinal,ns,category,failed in nor_events
+                        if i<=ordinal<=last]
+                if inside:with_event["any"]+=1
+                for category in set(x[0] for x in inside):with_event[category]+=1
+                for category,failed in inside:
+                    overlap[category]+=1
+                    overlap["failed"]+=failed
+        row={"ram_entries":length,"second_window_instances":bb[sig],
+             "exact_interval_instances_by_phase":dict(phases)}
+        if nor_events is not None:
+            row["ordinary_nor_in_interval"]={"intervals_with_event":dict(with_event),
+                "event_counts":dict(overlap)}
+        recurrence.append(row)
     return {"available":True,"rasters":[a,b],
         "second_only_recurrence":recurrence,
         "shared_sequence_types":len(shared),
@@ -1029,16 +1050,17 @@ def summarize_display_ram_return_intervals(pcs,irqs,pages,image,controls,low_map
         "second_shared_instances":sum(bb[key] for key in shared),
         "note":"Adjacent original-image RETS-class high entry, snapshot-compatible RAM sequence, adjacent marked RETS to high exit, excluding observed IRQ/gaps. Counts only, not physical instruction contents or causal."}
 
-def summarize(lines, image, low_maps=(),control_kind=False):
+def summarize(lines, image, low_maps=(),control_kind=False,nor_categories=False):
     verify_image(image)
     counts = Counter()
     controls={} if control_kind else None
-    ctrl_stats=Counter()
-    pcs, irqs, pages = collect(dispatches(lines, counts),controls,ctrl_stats)
+    ctrl_stats=Counter();nor_stats=Counter();nor_events=[] if nor_categories else None
+    pcs, irqs, pages = collect(dispatches(lines, counts),controls,ctrl_stats,nor_events,nor_stats)
     extra={"ram_control_categories":summarize_control_windows(pcs,pages,controls,ctrl_stats),
            "ram_return_endpoint_pairs":summarize_display_ram_return_endpoints(pcs,irqs,pages,image,controls,low_maps),
            "ram_crossing_categories":summarize_display_ram_boundaries(pcs,irqs,pages,image,controls,low_maps),
-           "ram_return_intervals":summarize_display_ram_return_intervals(pcs,irqs,pages,image,controls,low_maps)} if control_kind else {}
+           "ram_return_intervals":summarize_display_ram_return_intervals(pcs,irqs,pages,image,controls,low_maps,nor_events)} if control_kind else {}
+    if nor_categories:extra["ordinary_nor_category_counts"]={"counts":dict(nor_stats),"retained":len(nor_events)}
     return {**extra,"stopped_before_start": counts["stopped_before_start"],
             "recompiled_io": counts["recompiled_io"], "dispatch_records": len(pcs), "rejected_records": pcs.count(GAP),
             "verified_blocks": len(pages), "lower_window_coverage":summarize_lower_window_coverage(pcs,pages,low_maps), **compare(pcs, irqs, pages, image)}
