@@ -1,4 +1,4 @@
-name: E-Gold independent bus and DSP transport candidates
+name: E-Gold independent bus and DSP candidates (registered offsets and bounded fixture)
 on:
   push:
     branches: [egold-experimental]
