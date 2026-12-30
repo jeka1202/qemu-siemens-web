@@ -46,6 +46,7 @@ class TestLCD(unittest.TestCase):
         self.assertEqual(r["rasters"][1]["counts"]["complete_candidates"],2)
         self.assertEqual(r["shared_sequence_types"],1)
         self.assertEqual(r["second_only_types"],1)
+        self.assertEqual(r["second_only_recurrence"],[{"ram_entries":2,"second_window_instances":1,"exact_interval_instances_by_phase":{"between_rasters":1}}])
         q=summarize_display_ram_return_intervals(pcs,{2:Interrupt(41,0x20002)},pages,image,controls,maps)
         self.assertEqual(q["rasters"][0]["counts"]["interrupted_or_rejected"],1)
         self.assertEqual(q["rasters"][0]["unique_sequences"],0)
