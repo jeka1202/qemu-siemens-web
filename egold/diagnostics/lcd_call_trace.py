@@ -133,7 +133,7 @@ def dispatches(lines, counts):
     pending = rewind = None
     for line in lines:
         if not any(item in line for item in ("Trace ", "c166:", "egold-pcf8812-",
-                                             "Stopped execution", "cpu_io_recompile:")):
+                                             "Stopped execution", "cpu_io_recompile:", "egold-display-control")):
             continue
         if pending is not None:
             stop = STOP.search(line)
@@ -171,7 +171,7 @@ def dispatches(lines, counts):
         yield "Trace unfinished rewind"
 
 
-def collect(lines):
+def collect(lines, control_events=None, control_stats=None):
     """Require the complete observed 16 x 102 curve in one epoch.
 
     CD changes are synchronous in lcd_handle_cd, SSC completion is timed,
@@ -182,7 +182,20 @@ def collect(lines):
     pages = []
     cd = first = last = -1
     words = 0
+    previous_trace=False
     for line in lines:
+        was_trace=previous_trace
+        previous_trace="Trace " in line
+        if control_events is not None and line.startswith("egold-display-control "):
+            if line.rstrip()=="egold-display-control truncated":
+                control_stats["truncated"]+=1
+                continue
+            m=re.fullmatch(r"egold-display-control kind=([0-8])\s*",line)
+            if m and was_trace and pcs and pcs[-1]<BASE and len(pcs)-1 not in control_events:
+                control_events[len(pcs)-1]=int(m[1])
+                control_stats["associated"]+=1
+            else:control_stats["unassociated"]+=1
+            continue
         if "Trace " in line:
             if len(pcs) >= LIMIT:
                 raise ValueError("trace capacity")
@@ -841,11 +854,28 @@ def summarize_lower_window_coverage(pcs, pages, low_maps):
     return {"available":True,"snapshot_count":2,"windows":out,
             "note":"Observed PC counts compatible with both topology samples, not verified memory contents or continuous mapping."}
 
-def summarize(lines, image, low_maps=()):
+def summarize_control_windows(pcs,pages,controls,stats):
+    """Fixed class-only attempted-instruction counts, no targets or stack."""
+    names=("CALLA","CALLR","CALLS","CALLI","PCALL","RET","RETS","RETP","RETI")
+    result={"associated":stats["associated"],"unassociated":stats["unassociated"],
+            "truncated":bool(stats["truncated"]),"windows":[]}
+    for raster,page in ((1,pages[0]),(2,pages[8])):
+        for width in (2048,8192,32768):
+            lo=max(0,page.cd-width)
+            counts=Counter(names[k] for i,k in controls.items() if lo<=i<page.cd)
+            result["windows"].append({"raster":raster,"retained_entries":page.cd-lo,
+                                      "category_counts":dict(counts)})
+    result["note"]="Associated category marker denotes attempted execution of one decoded control instruction, not retirement or a verified call stack."
+    return result
+
+def summarize(lines, image, low_maps=(),control_kind=False):
     verify_image(image)
     counts = Counter()
-    pcs, irqs, pages = collect(dispatches(lines, counts))
-    return {"stopped_before_start": counts["stopped_before_start"],
+    controls={} if control_kind else None
+    ctrl_stats=Counter()
+    pcs, irqs, pages = collect(dispatches(lines, counts),controls,ctrl_stats)
+    extra={"ram_control_categories":summarize_control_windows(pcs,pages,controls,ctrl_stats)} if control_kind else {}
+    return {**extra,"stopped_before_start": counts["stopped_before_start"],
             "recompiled_io": counts["recompiled_io"], "dispatch_records": len(pcs), "rejected_records": pcs.count(GAP),
             "verified_blocks": len(pages), "lower_window_coverage":summarize_lower_window_coverage(pcs,pages,low_maps), **compare(pcs, irqs, pages, image)}
 
