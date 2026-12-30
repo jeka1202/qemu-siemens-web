@@ -35,11 +35,19 @@ typedef struct OakBus {
     OakRead program_read, data_read;
     OakWrite program_write, data_write;
 } OakBus;
+typedef struct OakBlock {
+    uint16_t first,last;
+    uint32_t remaining;
+} OakBlock;
 typedef struct OakCPU {
     uint16_t pc, st0, st1, st2;
     uint16_t reg[OAK_REG_PAGE+1];
     uint64_t acc[4]; /* A0,A1,B0,B1; 36 bits. */
     uint32_t product;
+    uint16_t icr, repeat_pc, delay_pc;
+    uint8_t block_depth, delay_slots;
+    uint32_t repeat_remaining;
+    OakBlock blocks[4];
     uint64_t cycles;
     OakBus bus;
 } OakCPU;
