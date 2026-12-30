@@ -11,7 +11,11 @@ concurrency:
   cancel-in-progress: true
 jobs:
   boot:
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -31,3 +35,10 @@ jobs:
           python-version: '3.12'
       - name: Execute original immutable DSP ROM and verify its actual output
         run: python egold/oakdsp/pmb7850_boot.py upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+      - name: Compile native C backend and execute exact same original ROMs
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python egold/oakdsp/gen_native_decode.py native-build
+          clang -std=c11 -O2 -Wall -Wextra -I native-build -I egold/oakdsp egold/oakdsp/oak_native_decode.c egold/oakdsp/oak_native.c egold/oakdsp/pmb7850_dsp.c egold/oakdsp/test_native_rom.c -o native-build/oak_native_rom.exe
+          ./native-build/oak_native_rom.exe upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
