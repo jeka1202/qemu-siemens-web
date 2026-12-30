@@ -25,6 +25,9 @@ typedef struct OakInstruction {
 typedef enum OakResult {
     OAK_OK=0, OAK_UNRECOGNIZED, OAK_TRUNCATED, OAK_UNSUPPORTED, OAK_MEMORY_FAULT
 } OakResult;
+const char *oak_form_name(unsigned);
+const char *oak_reg_name(unsigned);
+const char *oak_kind_name(unsigned);
 OakResult oak_decode(uint16_t pc, uint16_t first, bool have_second,
                      uint16_t second, OakInstruction *out);
 
