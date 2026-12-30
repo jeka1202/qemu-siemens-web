@@ -96,8 +96,24 @@ static void additional_isa(void) {
     assert(oak_step(&cpu)==OAK_OK&&cpu.st2==0x40);
     assert(oak_step(&cpu)==OAK_OK&&(cpu.st0&0x000e)==0x000e);
 }
+static void irq_context(void) {
+    Fixture f;OakCPU cpu;bool accepted;
+    const uint16_t prog[]={0,0,0,0,0,0,0x45c0,0};
+    init(&cpu,&f,prog,8);
+    cpu.pc=2;cpu.reg[OAK_REG_SP]=0x100;cpu.st0=6;
+    assert(oak_accept_irq(&cpu,1,&accepted)==OAK_OK&&accepted&&cpu.pc==6);
+    assert(f.stack[15]==2&&cpu.reg[OAK_REG_SP]==0xff&&!(cpu.st0&2));
+    assert(oak_step(&cpu)==OAK_OK&&cpu.pc==2&&cpu.reg[OAK_REG_SP]==0x100&&(cpu.st0&2));
+    const uint16_t context[]={0,0,0,0,0,0,0x77d0,0x45d0};
+    init(&cpu,&f,context,8);
+    cpu.pc=2;cpu.reg[OAK_REG_SP]=0x100;cpu.st0=6;
+    cpu.icr=2;cpu.acc[1]=0x1234;cpu.acc[3]=0x4567;
+    assert(oak_accept_irq(&cpu,1,&accepted)==OAK_OK&&accepted&&cpu.acc[1]==0x4567);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[1]==0x4568);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.pc==2&&cpu.acc[1]==0x1234&&cpu.acc[3]==0x4568);
+}
 int main(void) {
-    decode_test();roundtrip();control();alu();additional_isa();
+    decode_test();roundtrip();control();alu();additional_isa();irq_context();
     puts("Native Oak: 65536 first-word classification, shared RAM execution, stack/control, arithmetic and fault atomicity passed");
     return 0;
 }
