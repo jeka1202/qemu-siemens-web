@@ -286,7 +286,7 @@ static void egold_b102_emit_runtime(DisasContext *ctx, unsigned slot, TCGv_i32 t
     # instruction marker in actual decoded execution, not insn_start
     # (the latter would break TCG marker bookkeeping). Source probes for
     # moves use the same architectural bank or address as the real operand.
-    selected_guard='(ctx->base.pc_first == 0x9219b2 || ctx->base.pc_first == 0xdbbfae || (ctx->base.pc_first >= 0x921000 && ctx->base.pc_first < 0x921200) || (ctx->base.pc_first >= 0x923000 && ctx->base.pc_first < 0x923800) || (ctx->base.pc_first >= 0xdc9e00 && ctx->base.pc_first < 0xdc9f00) || (ctx->base.pc_first >= 0x86b200 && ctx->base.pc_first < 0x86b400)) && g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0'
+    selected_guard='((ctx->base.pc_first >= 0x90a300 && ctx->base.pc_first < 0x90a800) || (ctx->base.pc_first >= 0x944400 && ctx->base.pc_first < 0x944500) || ctx->base.pc_first == 0x9219b2 || ctx->base.pc_first == 0xdbbfae || (ctx->base.pc_first >= 0x921000 && ctx->base.pc_first < 0x921200) || (ctx->base.pc_first >= 0x923000 && ctx->base.pc_first < 0x923800) || (ctx->base.pc_first >= 0xdc9e00 && ctx->base.pc_first < 0xdc9f00) || (ctx->base.pc_first >= 0x86b200 && ctx->base.pc_first < 0x86b400)) && g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0'
     for name,bank in [("MOV_indr","write_bank"),("MOV_dispr","write_bank"),("MOV_predec","write_bank")]:
         a=f"static bool trans_{name}(DisasContext *ctx, arg_{name} *a) {{"
         s=once(s,a,a+f'''
