@@ -18,8 +18,8 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.109-new-upstream-win-x64
-          run-id: 52641107131
+          name: Siemens-EGold-0.110-new-upstream-win-x64
+          run-id: 52643579200
           github-token: ${{ github.token }}
       - name: Optional OCR
         continue-on-error: true
@@ -28,11 +28,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $zip = "Siemens-EGold-0.109-new-upstream-win-x64.zip"
+          $zip = "Siemens-EGold-0.110-new-upstream-win-x64.zip"
           $expected = (Get-Content "$zip.sha256").Split(' ')[0]
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Artifact checksum mismatch" }
           Expand-Archive $zip dist
-          $root = "dist/Siemens-EGold-0.109-new-upstream-win-x64"
+          $root = "dist/Siemens-EGold-0.110-new-upstream-win-x64"
           $img = "c55-test.bin"
           $hash = "e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f"
           try {
