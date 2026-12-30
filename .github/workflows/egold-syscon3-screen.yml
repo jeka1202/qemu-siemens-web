@@ -1,0 +1,73 @@
+name: E-Gold F1D4 candidate original screen comparison
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-syscon3-screen.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 34514c198e54d7e5eeab60750e0670b09b47195e
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.125-syscon3-candidate-win-x64
+          run-id: 52840466413
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare optional hardware switch wrapper
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          p=Path('egold/diagnostics/other_egold_cold.py')
+          s=p.read_text()
+          a="        stderr=root/'private-stderr.log'"
+          assert s.count(a)==1
+          s=s.replace(a,"        if os.environ.get('EGOLD_SYSCON3_CANDIDATE') == '1':\n            cmd += ['-global','c166-scu.egold-syscon3-candidate=on']\n"+a,1)
+          compile(s,'syscon3_candidate_boot.py','exec')
+          Path('egold/diagnostics/syscon3_candidate_boot.py').write_text(s,encoding='utf-8')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "Candidate wrapper creation failed" }
+      - name: Actual unchanged C55 reference, switch off and on
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip='Siemens-EGold-0.125-syscon3-candidate-win-x64.zip'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Artifact checksum mismatch" }
+          Expand-Archive $zip dist
+          $root='dist/Siemens-EGold-0.125-syscon3-candidate-win-x64'
+          $img='c55-test.bin'
+          $expected='e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f'
+          try {
+            curl.exe -fLsS --retry 2 --max-time 90 -o $img 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Reference mismatch" }
+            foreach ($flag in '0','1') {
+              $env:EGOLD_SYSCON3_CANDIDATE=$flag
+              python egold/diagnostics/syscon3_candidate_boot.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 P7.6 RS candidate" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --capcom2-start-reload --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "syscon3-screen-$flag.json"
+              if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
+              $s=(Get-Content "syscon3-screen-$flag.json" -Raw|ConvertFrom-Json)[0]
+              if (!$s.unchanged_image -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Original changed" }
+              if ($s.observation_host_error -or !($s.frame_samples|Where-Object {$_.available})) { throw "No verified screen" }
+              Write-Output "Candidate=$flag KnownWrongSoftware=$($s.known_error_frame_seen) AcceptedBytes=$($s.native_display_accepted_bytes)"
+            }
+          } finally {
+            Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-SYSCON3-screen-only
+          path: |
+            syscon3-screen-0.json
+            syscon3-screen-1.json
+          retention-days: 7
