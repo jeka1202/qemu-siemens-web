@@ -19,7 +19,7 @@ def qtest(sock):
         return reply
     return call
 
-def verify(binary, board, mib, pid, wide_commands=False,pcl_gate=False,protection_fixture=False,ordinary_buffer_fixture=False,busy_array_reject=False):
+def verify(binary, board, mib, pid, wide_commands=False,pcl_gate=False,protection_fixture=False,ordinary_buffer_fixture=False,busy_array_reject=False,buffer_bounds_fixture=False):
     report = {"mib": mib, "pid": hex(pid), "synthetic": True,
               "upper_address_line_strapped_low": True,"wide_commands":wide_commands,"pcl_gate":pcl_gate,"protection_fixture":protection_fixture}
     with tempfile.TemporaryDirectory() as tmp:
@@ -193,6 +193,40 @@ pins = {{
                         writew(addr,0xff)
                         assert ready and readw(addr)==0x1357 and flash.read_bytes()==image
                         report["ordinary_buffer_fixture_verified"]=True
+                    if buffer_bounds_fixture:
+                        # Independent erased dummy, no boot or original data.
+                        addr=base+0x300
+                        # Seventeen words exceeds J3A's sixteen-word buffer.
+                        writew(addr,0xe8)
+                        writew(addr,0x10)
+                        assert readw(addr)&0xb0==0xb0
+                        writew(addr,0x50)
+                        writew(addr,0xff)
+                        assert readw(addr)==0xffff
+                        # A second word outside the declared two-word window
+                        # is invalid even when it remains within the block.
+                        writew(addr,0xe8)
+                        writew(addr,1)
+                        writew(addr,0x2468)
+                        writew(addr+4,0x1357)
+                        assert readw(addr)&0xb0==0xb0
+                        writew(addr,0x50)
+                        writew(addr,0xff)
+                        assert all(readw(addr+i)==0xffff for i in (0,2,4))
+                        # The legal ordinary two-word window must still work.
+                        writew(addr,0xe8)
+                        writew(addr,1)
+                        writew(addr,0x2468)
+                        writew(addr+2,0x1357)
+                        writew(addr,0xd0)
+                        q.call("cont")
+                        time.sleep(.04)
+                        q.call("stop")
+                        assert readw(addr)&0xb0==0x80
+                        writew(addr,0xff)
+                        assert [readw(addr+i) for i in (0,2,4)]==[0x2468,0x1357,0xffff]
+                        assert flash.read_bytes()==image
+                        report["ordinary_buffer_bounds_verified"]=True
                     report["pass"] = True
                     q.call("quit")
             except Exception as e:
@@ -227,9 +261,10 @@ if __name__ == "__main__":
     parser.add_argument("--protection-fixture",action="store_true")
     parser.add_argument("--ordinary-buffer-fixture",action="store_true")
     parser.add_argument("--busy-array-reject",action="store_true")
+    parser.add_argument("--buffer-bounds-fixture",action="store_true")
     a = parser.parse_args()
     if a.busy_array_reject and not a.ordinary_buffer_fixture:parser.error("requires ordinary dummy fixture")
-    results = [verify(a.qemu, a.board, m, pid,a.wide_commands,a.pcl_gate,a.protection_fixture,a.ordinary_buffer_fixture,a.busy_array_reject) for m,pid in ((8,0x0017),)]
+    results = [verify(a.qemu, a.board, m, pid,a.wide_commands,a.pcl_gate,a.protection_fixture,a.ordinary_buffer_fixture,a.busy_array_reject,a.buffer_bounds_fixture) for m,pid in ((8,0x0017),)]
     s=json.dumps(results,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8")
     print(s)
