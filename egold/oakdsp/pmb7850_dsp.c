@@ -19,7 +19,8 @@ static bool program_write(void *opaque,uint16_t a,uint16_t v) {
     return true;
 }
 /* ACS is measured on PMB7850 A030. The port write path aliases IN0-3;
- * ext1 reads commit the step. Disabled readback is not established. */
+ * ext1 reads commit the step. Physical case665 reads ext3=0 outside
+ * enabled ACS; output latches remain visible, disabled ext0/1 unknown. */
 static int32_t acs_signed(uint16_t v){return (v&0x8000)?(int32_t)v-65536:v;}
 static uint16_t acs_max(uint16_t a,uint16_t b){return acs_signed(a)>=acs_signed(b)?a:b;}
 static bool ext_write(void *opaque,uint16_t port,uint16_t v){
@@ -31,8 +32,9 @@ static bool ext_write(void *opaque,uint16_t port,uint16_t v){
 }
 static bool ext_read(void *opaque,uint16_t port,uint16_t *v){
     PMB7850DSP *s=opaque;
-    if(port>3||!(s->acs_ctrl&1))return false;
+    if(port>3)return false;
     if(port>=2){*v=s->acs_out[port-2];return true;}
+    if(!(s->acs_ctrl&1))return false;
     uint16_t a0=(uint16_t)(s->acs_path[0]+s->acs_in[2]+s->acs_in[3]);
     uint16_t b0=(uint16_t)(s->acs_path[1]-s->acs_metric_b+s->acs_in[3]);
     uint16_t a1=(uint16_t)(s->acs_path[0]-s->acs_in[2]-s->acs_in[3]);
