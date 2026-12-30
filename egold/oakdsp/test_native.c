@@ -77,8 +77,27 @@ static void alu(void) {
     OakCPU before=cpu;
     assert(oak_step(&cpu)==OAK_UNSUPPORTED&&!memcmp(&cpu,&before,sizeof(cpu)));
 }
+static void additional_isa(void) {
+    Fixture f;OakCPU cpu;
+    const uint16_t mult[]={0x08fe,0x8240,0x8240,0x4d82,0x5b0b};
+    init(&cpu,&f,mult,5);cpu.reg[OAK_REG_Y]=3;cpu.reg[OAK_REG_R0]=4;
+    assert(oak_step(&cpu)==OAK_OK&&cpu.product==0xfffffffa);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==UINT64_C(0xffffffffa)&&cpu.product==12);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==6);
+    assert(oak_step(&cpu)==OAK_OK&&oak_step(&cpu)==OAK_OK&&cpu.acc[0]==24);
+    const uint16_t scale[]={0x9440,0x0140,0x40c2};
+    init(&cpu,&f,scale,3);cpu.reg[OAK_REG_R0]=0x800;
+    assert(oak_step(&cpu)==OAK_OK&&cpu.reg[OAK_REG_SV]==3);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==0x4000);
+    cpu.reg[OAK_REG_R0]=0xfffe;
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==UINT64_C(0xffffffff8));
+    const uint16_t bits[]={0x81ea,0x0040,0x81e8,0x000e};
+    init(&cpu,&f,bits,4);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.st2==0x40);
+    assert(oak_step(&cpu)==OAK_OK&&(cpu.st0&0x000e)==0x000e);
+}
 int main(void) {
-    decode_test();roundtrip();control();alu();
+    decode_test();roundtrip();control();alu();additional_isa();
     puts("Native Oak: 65536 first-word classification, shared RAM execution, stack/control, arithmetic and fault atomicity passed");
     return 0;
 }
