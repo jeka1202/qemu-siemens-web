@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Compare physical Oak corpus and measured ACS decision vectors
+      - name: Compare physical Oak corpus including reset ACS output latch
         shell: bash
         run: |
           set -euxo pipefail
