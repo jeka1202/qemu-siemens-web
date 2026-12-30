@@ -812,13 +812,42 @@ def verify_image(image):
         raise ValueError("exact C55 FW24 required")
 
 
-def summarize(lines, image):
+def summarize_lower_window_coverage(pcs, pages, low_maps):
+    """Count observed low-PC categories consistent in two topology snapshots.
+    No byte/code reads, no arbitrary addresses or raw mappings returned.
+    Snapshot consistency does not establish continuous mapping at execution.
+    """
+    if len(low_maps)!=2 or len(pages)!=16:
+        return {"available":False,"snapshot_count":len(low_maps)}
+    def one(pc, ranges):
+        hits=[kind for lo,hi,kind in ranges if lo<=pc<hi]
+        return hits[0] if len(hits)==1 else "unknown"
+    out=[]
+    for page in (pages[0],pages[8]):
+        for n in (2048,8192,32768):
+            window=pcs[max(0,page.cd-n):page.cd]
+            counts=Counter()
+            for pc in window:
+                if pc==GAP:
+                    counts["rejected"]+=1
+                elif BASE<=pc<2*BASE:
+                    counts["high_window"]+=1
+                elif 0<=pc<BASE:
+                    aa,bb=(one(pc,regions) for regions in low_maps)
+                    counts[aa if aa==bb else "snapshot_disagrees"]+=1
+                else:counts["other"]+=1
+            out.append({"raster":1 if page is pages[0] else 2,
+                        "requested_entries":n,"retained_entries":len(window),"classes":dict(counts)})
+    return {"available":True,"snapshot_count":2,"windows":out,
+            "note":"Observed PC counts compatible with both topology samples, not verified memory contents or continuous mapping."}
+
+def summarize(lines, image, low_maps=()):
     verify_image(image)
     counts = Counter()
     pcs, irqs, pages = collect(dispatches(lines, counts))
     return {"stopped_before_start": counts["stopped_before_start"],
             "recompiled_io": counts["recompiled_io"], "dispatch_records": len(pcs), "rejected_records": pcs.count(GAP),
-            "verified_blocks": len(pages), **compare(pcs, irqs, pages, image)}
+            "verified_blocks": len(pages), "lower_window_coverage":summarize_lower_window_coverage(pcs,pages,low_maps), **compare(pcs, irqs, pages, image)}
 
 
 def public_result(report):
