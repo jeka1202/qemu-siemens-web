@@ -5,7 +5,7 @@ import unittest
 from collections import Counter
 from lcd_call_trace import (
     BASE, GAP, Interrupt, Page, collect, compare, compare_services, covering_interrupts, dispatches,
-    edge, entrance, entry_boundary, public_result, scopes, trace_pc, verify_image, summarize_control_windows, summarize_display_ram_return_endpoints,
+    edge, entrance, entry_boundary, public_result, scopes, trace_pc, verify_image, summarize_control_windows, summarize_display_ram_return_endpoints, summarize_display_ram_boundaries,
 )
 
 
@@ -36,6 +36,19 @@ def synthetic():
 
 
 class TestLCD(unittest.TestCase):
+    def test_ram_crossing_categories(self):
+        image=bytes.fromhex("fa020000")+bytes(12)
+        pcs=[BASE,0x20000,0x20002,BASE+4]*2
+        pages=[Page(4,4,4,0)]*8+[Page(8,8,8,1)]*8
+        controls={2:6,6:6}
+        maps=[[(0,0x80000,"ram")]]*2
+        r=summarize_display_ram_boundaries(pcs,{},pages,image,controls,maps)
+        self.assertEqual(r["windows"][0]["incoming_categories"],{"JMPS_matching_observed_destination":1})
+        self.assertEqual(r["windows"][0]["outgoing_categories"],{"marked_RETS":1})
+        q=summarize_display_ram_boundaries(pcs,{1:Interrupt(41,BASE+4)},pages,image,controls,maps)
+        self.assertEqual(q["windows"][0]["incoming_categories"],{"interrupt_marker":1})
+        self.assertNotIn(str(BASE),json.dumps(r))
+
     def test_ram_return_endpoint_pairs(self):
         image=bytes.fromhex("da020000")+bytes(12)
         pcs=[BASE,0x20000,0x20002,BASE+4]*2
