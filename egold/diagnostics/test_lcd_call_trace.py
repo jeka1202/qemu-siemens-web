@@ -2,7 +2,8 @@
 import json
 import unittest
 
-from lcd_call_trace import (BASE, GAP, Page, collect, compare, edge, public_result,
+from collections import Counter
+from lcd_call_trace import (BASE, GAP, Page, collect, compare, dispatches, edge, public_result,
                             scopes, trace_pc, verify_image)
 
 
@@ -39,6 +40,8 @@ class TestLCD(unittest.TestCase):
         result = compare(pcs, irqs, pages, image)
         for label in ("cd", "first"):
             pairs = result["comparison"][label]["pairs_inside_out"]
+            boundary = result["comparison"][label]["preceding_different_direct_pair"]
+            self.assertTrue(boundary["same_target"] and boundary["second_edge_encloses_anchor"])
             self.assertEqual([p["same_site"] for p in pairs], [True, False])
             self.assertTrue(all(p["same_target"] and p["both_continuous"] for p in pairs))
             for row in result["rasters"]:
@@ -48,6 +51,50 @@ class TestLCD(unittest.TestCase):
                 self.assertEqual([p["same_site_and_target_pages"] for p in detail], [8, 8])
         self.assertNotIn("private", json.dumps(result))
         self.assertNotIn(str(BASE), json.dumps(result))
+
+    def test_cancelled_dispatches(self):
+        start = tr(BASE)
+        stopped = f"Stopped execution of TB chain before private_host [{BASE:016x}]"
+        rewind = f"cpu_io_recompile: rewound execution of TB to {BASE:016x}"
+        retry = tr(BASE, cflags=0x11201)
+        counts = Counter()
+        result = list(dispatches([start, stopped, start, rewind, retry, start, start], counts))
+        self.assertEqual(result, [retry, start, start])
+        self.assertEqual(counts, {"stopped_before_start": 1, "recompiled_io": 1})
+        # A nonmatching marker or an interposed event is a hard boundary.
+        for lines in ([start, stopped.replace("private_host", "other")],
+                      [start, rewind, start], [start, rewind, tr(BASE+2, cflags=0x11201)],
+                      [start, "egold-pcf8812-cd command=0", stopped]):
+            self.assertTrue(any(trace_pc(line) == GAP for line in dispatches(lines, Counter())
+                                if "Trace " in line))
+
+    def test_replay_correction_preserves_all_lcd_anchors(self):
+        image, lines = synthetic()
+        replay = []
+        for line in lines:
+            if line == tr(BASE+64):
+                replay.extend([line, f"Stopped execution of TB chain before private_host [{BASE+64:016x}]"])
+            replay.append(line)
+        counts = Counter()
+        pcs, irqs, pages = collect(dispatches(replay, counts))
+        self.assertEqual(counts["stopped_before_start"], 16)
+        self.assertEqual(compare(pcs, irqs, pages, image), compare(*collect(lines), image))
+        # An unexplained repeat remains a break, even at the identical PC.
+        indices = [line for line in replay if not line.startswith("Stopped execution")]
+        actual = compare(*collect(dispatches(indices, Counter())), image)
+        self.assertEqual(actual["rasters"][0]["cd"]["pages_with_continuous_pairs"], 0)
+
+    def test_full_linear_coverage(self):
+        from other_egold_cold import summarize_display_memory_map
+        start = 'FlatView #0\n AS "memory", root: system\n'
+        first = " 00800000-00bfffff (prio 0, romd): cfi-flash[syn]\n"
+        second = " 00c00000-00ffffff (prio 0, romd): cfi-flash[syn] @00400000\n"
+        def full(ranges):
+            return summarize_display_memory_map(start+ranges, True)["full_linear"]
+        self.assertTrue(full(first+second))
+        self.assertFalse(full(first))
+        self.assertFalse(full(first+second.replace("00400000", "00300000")))
+        self.assertFalse(full(first+second+second))
 
     def test_damaged_epoch(self):
         _, lines = synthetic()
@@ -65,7 +112,7 @@ class TestLCD(unittest.TestCase):
         trace = [BASE+n for n in (0, 32, 48, 34, 36, 4)]
         pages = [Page(1, 3, 3, 0)]
         for expected, strict in ((BASE+34, True), (BASE+38, False)):
-            pairs, _ = scopes(trace, {2: expected}, pages, code, BASE)
+            pairs, _, _ = scopes(trace, {2: expected}, pages, code, BASE)
             self.assertEqual([ok for c, ok in pairs[1]], [strict])
         trace[-1] += 2
         self.assertFalse(scopes(trace, {}, pages, code, BASE)[0][1])

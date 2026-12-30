@@ -115,6 +115,56 @@ class Page:
     ns: int
 
 
+# QEMU 09e8144 accel/tcg/cpu-exec.c:521-544 and translate-all.c:694-739.
+# A matching "Stopped ... before" explicitly cancels the preceding dispatch.
+# A rewound IO attempt must be followed by the same PC with MEMI_ONLY|NOIRQ.
+STOP = re.compile(r"Stopped execution of TB chain before (\S+) \[([a-fA-F0-9]{1,16})\]")
+REWIND = re.compile(r"cpu_io_recompile: rewound execution of TB to ([a-fA-F0-9]{1,16})\b")
+
+
+def dispatches(lines, counts):
+    """Never collapse identical PCs based on repetition alone."""
+    pending = rewind = None
+    for line in lines:
+        if not any(item in line for item in ("Trace ", "c166:", "egold-pcf8812-",
+                                             "Stopped execution", "cpu_io_recompile:")):
+            continue
+        if pending is not None:
+            stop = STOP.search(line)
+            io = REWIND.search(line)
+            if stop or io:
+                previous = trace_pc(pending)
+                if stop and previous == int(stop[2], 16) and (
+                        f"Trace 0: {stop[1]} [" in pending):
+                    counts["stopped_before_start"] += 1
+                    pending = None
+                    continue
+                if io and previous == int(io[1], 16):
+                    rewind = previous
+                    pending = None
+                    continue
+            yield pending
+            pending = None
+        if rewind is not None:
+            retry = TRACE.search(line)
+            if (retry and trace_pc(line) == rewind and
+                    int(retry[3], 16) & 0x11000 == 0x11000):
+                counts["recompiled_io"] += 1
+            else:
+                yield "Trace unmatched rewind"
+            rewind = None
+        if "Trace " in line:
+            pending = line
+        elif "Stopped execution" in line or "cpu_io_recompile:" in line:
+            yield "Trace unmatched stop"
+        else:
+            yield line
+    if pending is not None:
+        yield pending
+    if rewind is not None:
+        yield "Trace unfinished rewind"
+
+
 def collect(lines):
     """Require the complete observed 16 x 102 curve in one epoch.
 
@@ -177,6 +227,16 @@ class Call:
     target: int
     kind: str
     continuation: int
+    # Prefix counts at the call, used to localize breaks without emitting PCs.
+    prefix: tuple
+
+
+METRICS = ("joined_irq", "unpaired_irq", "rejected", "outside_window",
+           "unexpected_edge", "retries", "unmatched_return")
+
+
+def snapshot(stats):
+    return tuple(stats[key] for key in METRICS)
 
 
 def irq_spans(pcs, irqs, image, base, begin, end, anchors):
@@ -217,6 +277,7 @@ def scopes(pcs, irqs, pages, image, base):
     stack = []
     candidates = defaultdict(list)
     stats = Counter()
+    health = {}
     i = begin
     while i + 1 < end:
         j = i + 1
@@ -228,12 +289,20 @@ def scopes(pcs, irqs, pages, image, base):
         if j in irqs:
             kind, cont = "gap", 0
         if cont:
-            call = Call(i, pc, dest, kind, cont)
+            call = Call(i, pc, dest, kind, cont, snapshot(stats))
             stack.append(call)
             candidates[PAIR[kind], cont].append(call)
         elif kind in ("gap", "ambiguous"):
             stack.clear()
             stats["gaps"] += 1
+            if j in irqs:
+                stats["unpaired_irq"] += 1
+            elif GAP in (pc, dest):
+                stats["rejected"] += 1
+            elif not (base <= pc < base+len(image) and base <= dest < base+len(image)):
+                stats["outside_window"] += 1
+            else:
+                stats["unexpected_edge"] += 1
         elif kind == "repeat":
             stats["retries"] += 1
             stack.clear()
@@ -249,11 +318,16 @@ def scopes(pcs, irqs, pages, image, base):
                 for a in anchors:
                     if call.start < a < i:
                         found[a].append((call, strict))
+                        if call.start not in health:
+                            health[call.start] = dict(zip(
+                                METRICS, (v-u for v, u in zip(snapshot(stats), call.prefix))))
+            if not strict:
+                stats["unmatched_return"] += 1
         i = j
-    return found, stats
+    return found, stats, health
 
 
-def _describe(pcs, pages, found, stats):
+def _describe(pcs, pages, found, stats, health, other):
     """Project only fixed category names, counts and booleans."""
     first = pages[0]
     result = {
@@ -266,6 +340,8 @@ def _describe(pcs, pages, found, stats):
         "max_cd_to_route_dispatches": max(p.first - p.cd for p in pages),
         "cd_and_first_route_share_pair": sum(
             any(c == d for c, _ in found[p.cd] for d, _ in found[p.first]) for p in pages),
+        "cd_and_first_route_continuous_pair": sum(
+            any(c == d and ok for c, ok in found[p.cd] for d, _ in found[p.first]) for p in pages),
         "known_transfer_landmark_before_first_data": sum(
             any(pc in (0x91aa50, 0x91aa68, 0x91aac4) for pc in pcs[p.cd:p.first+1])
             for p in pages),
@@ -284,6 +360,12 @@ def _describe(pcs, pages, found, stats):
                 "dispatches_to_anchor": indices[0] - call.start,
                 "direct_target_match": call.kind != "CALLI",
                 "continuous_nesting": strict,
+                "interval": health[call.start],
+                "same_site_and_target_other_raster": sum(
+                    pcs[i] == call.site and pcs[i+1] == call.target
+                    for i in range(max(0, other[0].cd - 8192), other[-1].last)),
+                "covers_both_first_anchors": all(
+                    any(c == call for c, _ in found[a]) for a in (first.cd, first.first)),
                 "same_site_and_target_pages": site_hits,
                 "pages_inside_one_invocation": sum(
                     any(c == call for c, _ in found[a]) for a in indices),
@@ -302,10 +384,10 @@ def compare(pcs, irqs, pages, image, base=BASE):
     pair = [pages[:8], pages[8:]]
     histories = []
     rasters = []
-    for group in pair:
-        found, stats = scopes(pcs, irqs, group, image, base)
+    for index, group in enumerate(pair):
+        found, stats, health = scopes(pcs, irqs, group, image, base)
         histories.append(found)
-        rasters.append(_describe(pcs, group, found, stats))
+        rasters.append(_describe(pcs, group, found, stats, health, pair[1-index]))
     comparisons = {}
     # Identify a shared immediate entry sequence independent of return
     # coverage. A repeated suffix of calls alone is not a caller chain.
@@ -314,7 +396,7 @@ def compare(pcs, irqs, pages, image, base=BASE):
         for i in range(max(0, anchor - 8192), anchor):
             kind, cont = edge(image, base, pcs[i], pcs[i+1])
             if cont and kind != "CALLI":
-                out.append((pcs[i], pcs[i+1]))
+                out.append((pcs[i], pcs[i+1], i))
         return out
 
     for label in ("cd", "first"):
@@ -323,10 +405,23 @@ def compare(pcs, irqs, pages, image, base=BASE):
         left, right = direct_calls(a), direct_calls(b)
         shared = 0
         for u, v in zip(reversed(left), reversed(right)):
-            if u != v:
+            if u[:2] != v[:2]:
                 break
             shared += 1
+        boundary = None
+        if shared < min(len(left), len(right)):
+            u, v = left[-shared-1], right[-shared-1]
+            boundary = {
+                "same_target": u[1] == v[1],
+                "first_edge_occurrences_in_second_window": sum(p[:2] == u[:2] for p in right),
+                "second_edge_occurrences_in_first_window": sum(p[:2] == v[:2] for p in left),
+                "first_edge_encloses_anchor": any(
+                    c.start == u[2] for c, _ in x),
+                "second_edge_encloses_anchor": any(
+                    c.start == v[2] for c, _ in y),
+            }
         comparisons[label] = {
+            "preceding_different_direct_pair": boundary,
             "direct_matches_in_preceding_8192": [len(left), len(right)],
             "consecutive_common_direct_matches_from_anchor": shared,
             "complete_history": min(a, b) >= 8192,
@@ -339,6 +434,15 @@ def compare(pcs, irqs, pages, image, base=BASE):
                  "both_continuous": ok1 and ok2}
                 for (u, ok1), (v, ok2) in zip(x[:12], y[:12])],
         }
+    for i, group in enumerate(pair):
+        other = pair[1-i]
+        other_calls = direct_calls(other[0].cd)
+        for (call, _), row in zip(histories[i][group[0].cd],
+                                  rasters[i]["cd"]["first_page_pairs_inside_out"]):
+            row["other_pre_cd_direct_target_hits"] = sum(
+                dest == call.target for _, dest, _ in other_calls)
+            row["other_pre_cd_direct_edge_hits"] = sum(
+                e[:2] == (call.site, call.target) for e in other_calls)
     return {"rasters": rasters, "comparison": comparisons}
 
 
@@ -349,8 +453,10 @@ def verify_image(image):
 
 def summarize(lines, image):
     verify_image(image)
-    pcs, irqs, pages = collect(lines)
-    return {"dispatch_records": len(pcs), "rejected_records": pcs.count(GAP),
+    counts = Counter()
+    pcs, irqs, pages = collect(dispatches(lines, counts))
+    return {"stopped_before_start": counts["stopped_before_start"],
+            "recompiled_io": counts["recompiled_io"], "dispatch_records": len(pcs), "rejected_records": pcs.count(GAP),
             "verified_blocks": len(pages), **compare(pcs, irqs, pages, image)}
 
 
@@ -367,6 +473,7 @@ def public_result(report):
                                         r.get("colors") == 1 for r in screens),
         "wrong_software_rgb_match": any(r.get("reference_match") is True for r in screens),
         "mapped_samples": sum(r.get("known_mapping") is True for r in screens),
+        "linear_full_high_window_samples": sum(r.get("full_linear") is True for r in screens),
         "romd_samples": sum(r.get("known_romd") is True for r in screens),
         "host_error": "error_type" in report,
         "display": report.get("lcd_calls"),

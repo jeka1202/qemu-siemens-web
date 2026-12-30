@@ -260,12 +260,12 @@ def summarize_display_differential(lines):
     result["note"]="Route marker is model transfer, not a retired call; nearest TB is a temporal association. First data route after 816 is a candidate onset, not guaranteed first accepted text pixel."
     return result
 
-def summarize_display_memory_map(text):
-    """Classify topology only for three already observed display TB PCs.
+def summarize_display_memory_map(text,check_high_window=False):
+    """Classify the three known display TBs and optionally check full CFI coverage.
     No memory contents, register state, raw map, or unrelated ranges exported.
     """
     pcs=(0x91aa50,0x91aa68,0x91aac4)
-    rows=[];memory_view=False;in_memory=False
+    rows=[];memory_view=False;in_memory=False;linear=[]
     for line in text.splitlines():
         if line.startswith("FlatView #"):in_memory=False
         if re.match(r'\s*AS "memory",',line):
@@ -274,14 +274,25 @@ def summarize_display_memory_map(text):
         m=re.fullmatch(r"\s*([0-9a-fA-F]+)-([0-9a-fA-F]+) \(prio -?\d+, ([a-z/-]+)\): ([^@]+?)(?: @([0-9a-fA-F]+))?\s*",line)
         if not m:continue
         start,end=int(m[1],16),int(m[2],16)
+        offset=int(m[5],16) if m[5] else 0
+        cfi=m[4].strip().startswith("cfi-flash[")
+        if check_high_window and cfi and offset==start-0x800000 and start<0x1000000:
+            linear.append((start,min(end+1,0x1000000)))
         for pc in pcs:
             if not start<=pc<=end:continue
-            offset=int(m[5],16) if m[5] else 0
-            cfi=m[4].strip().startswith("cfi-flash[")
             rows.append({"known_display_tb_pc":hex(pc),"ordinary_cfi_romd":cfi and m[3] in ("romd","nv-romd","rom","nv-rom"),
                          "high_8m_linear_consistent":cfi and pc-start+offset==pc-0x800000})
-    return {"memory_flatview_found":memory_view,"known_display_pc_count":len(pcs),
+    result={"memory_flatview_found":memory_view,"known_display_pc_count":len(pcs),
             "matches":rows[:len(pcs)*2],"ambiguous":len(rows)!=len(pcs) or len({r["known_display_tb_pc"] for r in rows})!=len(pcs)}
+    if check_high_window:
+        cursor=0x800000
+        for lo,hi in sorted(linear):
+            if lo!=cursor:
+                cursor=-1
+                break
+            cursor=hi
+        result["full_linear"]=not result["ambiguous"] and cursor==0x1000000
+    return result
 
 def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False,gpio_i2c=False,p8_14_high=False,poll_status_live=False,secsi_alias=False,p7_10_low=False,p7_12_high=False,p7_13_high=False,c55_bus_break=False,c55_sram_cs2=False,narrow_cc7_trace=False,c55_peripheral_trace=False,c55_pcl_gate=False,vcpu_timers=False,live_frame_summary=False,capcom2_live_mode=False,virtual_key_hold=False,capcom2_itc_trace=False,capcom2_start_reload=False,hardware_aggregate=False,mmio_diff=False,b102_path=False,builtin_b102_path=False,ssc_half_duplex_tx=False,inspect_frame=False,capture_dir=None,tcg_cache_mib=0,host_timeout=30,native_i2c=False,native_flash=False,j3a_timing_reference=False,display_origin=False,lcd_calls=False):
     if capture_dir and os.environ.get("GITHUB_ACTIONS")=="true":raise ValueError("raw frame capture is local only")
@@ -539,10 +550,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                                     row["after_capture_ns"]=guest_clock()-hold_start
                                     if (display_origin or lcd_calls) and target in (495000000,540000000):
                                         # HMP reports mapping topology, not bytes. Keep only fixed PC classifications.
-                                        row["display_memory_topology"]=summarize_display_memory_map(q.hmp("info mtree -f"))
+                                        row["display_memory_topology"]=summarize_display_memory_map(q.hmp("info mtree -f"),check_high_window=lcd_calls)
                                         row["topology_observed_after_ns"]=guest_clock()-hold_start
                                         if lcd_calls:
                                             topology=row["display_memory_topology"]
+                                            row["full_linear"]=topology["full_linear"]
                                             row["known_mapping"]=not topology["ambiguous"] and all(
                                                 m["high_8m_linear_consistent"] for m in topology["matches"])
                                             row["known_romd"]=row["known_mapping"] and all(
