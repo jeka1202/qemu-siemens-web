@@ -24,7 +24,7 @@ jobs:
       - name: Optional OCR
         continue-on-error: true
         run: choco install tesseract --no-progress -y
-      - name: Unchanged C55 FW24 J3A published buffer timing reference
+      - name: Unchanged C55 FW24 ordinary NOR default timing control
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -38,7 +38,7 @@ jobs:
           try {
             curl.exe -fLsS --retry 2 --max-time 90 -o $img 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
             if ($LASTEXITCODE -ne 0 -or (Get-Item $img).Length -ne 8388608 -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Exact C55 reference unavailable" }
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 P7.6 RS candidate" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --c55-peripheral-trace --native-i2c --native-flash --j3a-timing-reference --poll-status-live --vcpu-timers --live-frame-summary --capcom2-live-mode --virtual-key-hold --capcom2-itc-trace --capcom2-start-reload --hardware-aggregate --mmio-diff --b102-path --ssc-half-duplex-tx --inspect-frame --tcg-cache-mib 32 --host-timeout 120 --report c55-focus-status.json
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 P7.6 RS candidate" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --c55-peripheral-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --capcom2-live-mode --virtual-key-hold --capcom2-itc-trace --capcom2-start-reload --hardware-aggregate --mmio-diff --b102-path --ssc-half-duplex-tx --inspect-frame --tcg-cache-mib 32 --host-timeout 120 --report c55-focus-status.json
             if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
             $s = (Get-Content c55-focus-status.json -Raw | ConvertFrom-Json)[0]
             if (!$s.unchanged_image -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Original image changed" }
