@@ -408,7 +408,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     with debug.open('r',encoding='utf-8',errors='replace') as stream:
                         report['mmio_diff']['xbus_ram']=summarize_xbus_ram(stream,events)
                 from collections import Counter,deque
-                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];pmic_access=[];pmic_bus=[];i2c_rxb=[];pmic_path=[];pmic_insns=[];pmic_writes=[];pmic_counts=Counter();c55_cc7_marks=[];pcl_marks=[];protection_read_marks=[];ssc_control_marks=[];ssc_transmit_count=0;ssc_completion_marks=[];capcom2_access=Counter();compare_events=[];compare_programs=[];cc22_ic54_counts=Counter();hardware_access=Counter();hardware_group=Counter();undefined_autoselect=Counter();mc60_status_seen=False;amd_autoselect_marks=[]
+                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];pmic_access=[];pmic_bus=[];i2c_rxb=[];pmic_path=[];pmic_insns=[];pmic_writes=[];pmic_lifetime=[];pmic_counts=Counter();c55_cc7_marks=[];pcl_marks=[];protection_read_marks=[];ssc_control_marks=[];ssc_transmit_count=0;ssc_completion_marks=[];capcom2_access=Counter();compare_events=[];compare_programs=[];cc22_ic54_counts=Counter();hardware_access=Counter();hardware_group=Counter();undefined_autoselect=Counter();mc60_status_seen=False;amd_autoselect_marks=[]
                 # Hypothetical P6.12 clock / P6.13 data. Decode only standard
                 # I2C device addresses and ACK flags; never emit data payloads.
                 latch=direction=0;pull=(p6_pulls&3)<<12;prev_bits=(pull>>12)&3
@@ -419,6 +419,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                                              "acks":dict(ack_counts)})
                     ack_counts.clear()
                 for line in debug.open("r",encoding="utf-8",errors="replace"):
+                    life=re.search(r"egold-pmic-lifetime ns=(-?\d+) event=(store|read|overwrite) slot=([0-2]) region=(\d+) mask=([1-3]) tb=([0-9a-fA-F]+) pc=([0-9a-fA-F]+)",line)
+                    if life and len(pmic_lifetime)<15:
+                        pmic_lifetime.append({"virtual_ns":int(life[1]),"event":life[2],"slot":int(life[3]),"region":int(life[4]),"byte_mask":int(life[5]),"tb":hex(int(life[6],16)),"pc":hex(int(life[7],16)) if int(life[7],16) else None})
                     insn=re.search(r"egold-pmic-insn virtual_ns=(-?\d+) serial=(\d+) pc=([0-9a-fA-F]+) kind=(\d+) op=(\d+)",line)
                     if insn and len(pmic_insns)<8192:
                         pmic_insns.append({"virtual_ns":int(insn[1]),"serial":int(insn[2]),"pc":hex(int(insn[3],16)),"kind":int(insn[4]),"op":int(insn[5])})
@@ -598,6 +601,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                                       "preceding_tbs":previous,"following_tbs":following,
                                       "warning":"actual executed TB order only, not data dependency"})
                 report["pmic_rxb_paths"]=paths
+                report["pmic_result_lifetime"]={"events":pmic_lifetime,"cap_reached":len(pmic_lifetime)>=15,"note":"first normal data read and ordinary overwrite at the same private address before 600 ms; excludes alias, PEC and odd-word helper access"}
                 report["pmic_rxb_sources"]=[{"register":row["register"],"rxb_ns":row["rxb_ns"],
                     "instructions":[x for x in pmic_insns if row["rxb_ns"]-1000<=x["virtual_ns"]<=row["rxb_ns"]+20000][:128],
                     "writes":[x for x in pmic_writes if row["rxb_ns"]-1000<=x["virtual_ns"]<=row["rxb_ns"]+20000][:128],
