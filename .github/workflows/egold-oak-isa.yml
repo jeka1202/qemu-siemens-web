@@ -4,10 +4,13 @@ on:
     branches: [egold-experimental]
     paths:
       - '.github/workflows/egold-oak-isa.yml'
-      - 'egold/oakdsp/**'
+      - 'egold/oakdsp/*.py'
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: egold-oak-isa-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   oak-isa:
     strategy:
@@ -26,4 +29,4 @@ jobs:
       - name: Compile and test the independent documented instruction subset
         run: |
           python -m compileall -q egold/oakdsp
-          python egold/oakdsp/test_oak.py
+          python -m unittest discover -v -s egold/oakdsp -p 'test_*.py'
