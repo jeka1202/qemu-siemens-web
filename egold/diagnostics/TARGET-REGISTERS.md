@@ -1,0 +1,47 @@
+# PMB7850 targeted register investigation — C55, frozen 0.125
+
+Scope: user-requested differential analysis of F1D4 and FFD8, with experimental switchable hardware models where evidence supports them. No change to original handset firmware, protected/factory data, or stable S-Gold. Private alternate inputs and raw logs stay local. Nothing here establishes a working menu or a proven cause of Wrong Software.
+
+## Observed F1D4 access and static decoded operations
+
+Three distinct C55 fullflash images on exact 0.125: every selected pre-error F1D4 access appeared as a read/write pair at the same actual code location, not isolated reads. The same five immediate operations appear in all, shifted in the older/unversioned candidate. In the public LG1 FW24 reference, the confirmed instructions and source address are:
+
+| PC | Decoded operation | Meaning |
+| --- | --- | --- |
+| 90B5AE | AND ESFR EA, #FFDF | clear bit 5; RETS |
+| 90B5C8 | OR ESFR EA, #0020 | set bit 5; RETS |
+| 916F66 | OR ESFR EA, #1000 | set bit 12 |
+| 94DAFC | OR ESFR EA, #2000 | set bit 13 |
+| 94DCC0 | AND ESFR EA, #DFFF | clear bit 13 |
+
+Decoded using pinned [C166 instruction decoder](https://github.com/siemens-mobile-hacks/qemu-pmb887x/blob/09e814446e3298949f6344800fcb4058496d7aed/target/c166/insn.decode) and actual selected-address access sites, not an exhaustive disassembly of arbitrary data. All use the EXTR prefix. The bit-5 routines at 90B59A and 90B5B4 read SCUSLS F0C2, carry out normal SCUSLC F0C0 operations and then update F1D4. Their RMW instructions are immediately followed by RETS; no immediate local branch on the result. Aligned CALLS pattern candidates count four/two and none immediately follows with a conditional branch. Indirect callers and longer flag/dataflow remain unproven. This is not evidence that F1D4 has no effect on later control flow.
+
+[PMB7850 hwdb](https://github.com/siemens-mobile-hacks/hwdb/blob/d8b71eca5df305e46f3f96cd2920fab945311d03/soc/c166/pmb7850.cfg) identifies SCUSLS/SCUSLC, but does not name F1D4. The pinned [QEMU chip mappings](https://github.com/siemens-mobile-hacks/qemu-pmb887x/blob/09e814446e3298949f6344800fcb4058496d7aed/hw/ifx16/soc/chips.c) map F1D4 into SCU on related PMB7870/7880; [SCU register header](https://github.com/siemens-mobile-hacks/qemu-pmb887x/blob/09e814446e3298949f6344800fcb4058496d7aed/hw/ifx16/scu/regs.h) calls offset 1D4 SYSCON3. PMB7850 does not map it. Ordinary synthetic 0.125 qtest confirms F1D4 reads 0 and discards writes. Strong evidence for a missing protected system configuration register, but its PMB7850 functional bit meanings (clocks, DSP or other circuits) remain unknown.
+
+Opt-in proposed candidate [apply_syscon3_candidate.py](../scu/apply_syscon3_candidate.py): stores only observed bits 0x3020, zero reset as an explicit hypothesis, unchanged SCU protection check and state sequence, no invented clock/gate/DSP behavior; PMB7850 mapping not activated by default. Synthetic fixture includes existing physical EINIT protection control and off/on readback. [Dedicated build 52840466413](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52840466413) in progress as of 21:15 UTC. Candidate is not a real silicon model until functionality is established.
+
+## FFD8 and adjacent FFDA: external bus relationship
+
+Both RAM PC 0x1282A and 0x12850 produce only writes to FFD8 in all three C55 images; 18/17 writes before the first raster. The interval before the error raster includes repeated writes from both addresses, never an observed read. On disk, an identical unique paired direct write pattern at offsets 0x400B5E and 0x400B84 (distance 0x26) matches the dynamic PC spacing. The whole short surrounding code window is identical across all images. Aligned direct CALLS candidates to relocated RAM addresses 0x1280C/0x12838 and the coherent instructions support this source-to-RAM location hypothesis; no actual RAM payload dump needed.
+
+The candidate routine uses a selector in R14, writes R13 to FFD8 (or FFDA) immediately before programming BUSCON0 FF0C (or BUSCON1 FF14). A separate routine restores selected BUSCON and clears the corresponding FFD8/FFDA. This links the two unknown addresses to CS-specific external bus configuration rather than evidence of a generic GPIO port. Vendor [PMB7850 product brief](https://radio-hobby.org/uploads/datasheet/11/pmb7/pmb7850.pdf) confirms an external page-mode flash interface, not these register addresses or fields. Working hypothesis: per-chip-select page/timing extensions; no field semantics yet. Qtest on frozen 0.125 with a synthetic image shows both unmapped registers read zero and ignore writes. Since no read was observed, a storage-only latch would not establish timing behavior; do not invent waitstate formulas or hardware state.
+
+## Cross-model comparison
+
+[Static workflow 52840039866](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52840039866) successfully checked the exact previously known hash of each public image. Aligned EXTR followed by short-form matches for clear bit 5, set bit 5, set bit 12, set bit 13, clear bit 13:
+
+| Model / image | Five pattern counts | Paired external bus pattern |
+| --- | --- | --- |
+| A55 FW09 | 1,1,8,7,5 | 1 |
+| C60 FW27 partial archive | 1,1,9,11,7 | 1 |
+| MC60 FW10 | 1,1,9,11,7 | 1 |
+
+Static pattern counts are candidates, not confirmed executable sites. C60's archived image lacks the original low region; no reconstruction or modification performed. A55/MC60 dynamic comparison on frozen 0.125 is separate; initial run 52840755065 stopped before execution at PowerShell here-string parsing, corrected workflow commit 953ceac3cd7591763099d8ba41f4117ee4e99dd2. No firmware or private raw report published.
+
+## DSP semantics — separate from F1D4/FFD8
+
+Existing provisional native mailbox implementation [pmb7850_mailbox.c](../mailbox/pmb7850_mailbox.c) is not OAK78 emulation: accepted small command words 1/3/4/8/A/B from C60-derived observations get a 20-us modeled completion. Both new C55 candidates show exactly the same accepted/completed classes before their first raster: 1x01, 2x03, 12x04, 4x08, 1x0A, 1x0B. Seven/six unsupported events are all non-small selector words; no raw larger values exported. It is incorrect to assume these represent seven/six distinct new DSP commands.
+
+The firmware transport surrounding the unsupported events is shared (address shifted between versions): writes 1 to EF3A, generates F1B2 pulse 1 then 0, reads EF3E and loops on bit 0 set. The two pulse instructions and backward branch to the read are confirmed statically at the observed sites. The existing model does not assert BUSY or schedule completion for an unsupported non-small word. It therefore fails to model the actual wait for unsupported requests; that is a specific protocol gap, not evidence of the firmware error's cause or a license to return guessed success. Further isolate whether the unsupported pulse follows a fresh command write or a repeated transport notification of old state, and recover command/payload distinction using only category-level observations and static evidence. No raw values, synthesized protected state or fabricated DSP output.
+
+Status: 0.125 still shows genuine Wrong Software; root cause and menu remain unverified. 
