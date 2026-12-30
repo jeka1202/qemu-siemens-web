@@ -135,6 +135,7 @@ void pmb7850_oak_reset(Pmb7850OakBridge *s)
         pmb7850_dsp_reset(s->real);
         s->control=0;s->clock_req=0;s->failed=false;s->startup_reported=false;s->running=false;
         s->last_module_ns=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);s->module_remainder=0;
+        s->run_calls=0;s->last_state=0;
         return;
     }
     OakBus bus={s,read_program,read_data,NULL,write_data};
@@ -207,12 +208,29 @@ static void report_halt(Pmb7850OakBridge *s,OakResult result)
     else
         qemu_log_mask(LOG_GUEST_ERROR,"Mask ROM DSP halted pc=%04x result=%u op=unknown form=unknown a0=none/none a1=none/none a2=none/none\n",cpu->pc,(unsigned)result);
 }
+static void report_snapshot(Pmb7850OakBridge *s,bool force)
+{
+    if(!s->real)return;
+    PMB7850DSP *d=s->real;
+    unsigned state=s->failed?4:d->stopped?3:
+        (d->cpu.pc==0x104c&&!(d->irq_flags[0]&1))?2:1;
+    static const char *names[]={"unknown","active","wait","idle","fault"};
+    uint64_t calls=s->run_calls;
+    if(force||calls<=16||(calls&&(calls&(calls-1))==0)||state!=s->last_state){
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "mask-rom-dsp: snapshot state=%s calls=%" PRIu64 " instr=%" PRIu64
+            " pram=%" PRIu64 " pw=%" PRIu64 " sw=%" PRIu64 " pulses=%" PRIu64 " irq=%" PRIu64 "\n",
+            names[state],calls,d->instructions,d->pram_instructions,d->program_writes,
+            d->shared_writes,d->host_pulses,d->irq_entries);
+    }
+    s->last_state=state;
+}
 void pmb7850_oak_run(Pmb7850OakBridge *s)
 {
     if(!s->enabled||s->failed||s->running)return;
     if(s->real) {
         if(s->control&1)return;
-        s->running=true;
+        s->running=true;s->run_calls++;
         advance_clock(s);
         for(unsigned n=0;n<3;n++)if(s->real->irq_flags[n]&s->real->irq_enable[n])s->real->stopped=false;
         uint64_t start=s->real->cpu.cycles;
@@ -226,14 +244,14 @@ void pmb7850_oak_run(Pmb7850OakBridge *s)
                 }
                 if(modules_running(s))timer_mod(s->timer,qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)+100000);
                 else if(s->timer)timer_del(s->timer);
-                s->running=false;
+                report_snapshot(s,false);s->running=false;
                 return;
             }
             OakResult r=pmb7850_dsp_step(s->real);
             if(r!=OAK_OK) {
                 s->failed=true;
                 report_halt(s,r);
-                s->running=false;
+                report_snapshot(s,true);s->running=false;
                 return;
             }
         }
@@ -242,7 +260,7 @@ void pmb7850_oak_run(Pmb7850OakBridge *s)
         uint64_t hz=real_clock(s,false);
         int64_t ns=MAX(1,(cycles*1000000000ULL+hz-1)/hz);
         timer_mod(s->timer,qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)+ns);
-        s->running=false;
+        report_snapshot(s,false);s->running=false;
         return;
     }
     /* Explicit cooperative execution budget on a host pulse, not physical
@@ -262,7 +280,7 @@ void pmb7850_oak_pulse(Pmb7850OakBridge *s,uint16_t rising)
 {
     if(!s->real)return;
     for(unsigned i=0;i<4;i++)if(rising&(1u<<i))pmb7850_dsp_mcu_pulse(s->real,i);
-    if(rising&15)pmb7850_oak_run(s);
+    if(rising&15){pmb7850_oak_run(s);report_snapshot(s,true);}
 }
 void pmb7850_oak_control_write(Pmb7850OakBridge *s,uint16_t v)
 {
