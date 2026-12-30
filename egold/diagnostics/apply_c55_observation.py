@@ -1054,6 +1054,17 @@ static void egold_vector_record(uint32_t pc)
 void HELPER(egold_path_record)(uint32_t pc)
 {
     ++egold_tb_serial;
+    /* C55 actual D0950 RXB time from repeated 0.113/0.114 runs. A
+     * bounded private TB-only window; no branch values or firmware bytes.
+     * The parser links each actual RXB read, not the assumed time. */
+    static unsigned pmic_path_count;
+    int64_t pmic_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    if (pmic_ns >= 389900000 && pmic_ns <= 390700000 && pmic_path_count < 16384) {
+        ++pmic_path_count;
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-pmic-path virtual_ns=%" PRId64 " serial=%" PRIu64 " tb=%x\\n",
+            pmic_ns, egold_tb_serial, pc);
+    }
     egold_current_tb = pc;
     egold_gpr_window(pc);
     egold_vector_record(pc);
