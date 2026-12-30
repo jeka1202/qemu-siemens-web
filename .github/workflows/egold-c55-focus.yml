@@ -26,10 +26,15 @@ jobs:
         run: |
           python -c "import sys;sys.path.insert(0,'egold/diagnostics');from other_egold_cold import error_literal_counts,summarize_display_trace;assert error_literal_counts(b'Wrong Software')['ascii']['Wrong Software']==1;s=summarize_display_trace(['Trace 0: 0x123 [00000000/00900000/00000000/00000000]','egold-pcf8812-aggregate bytes=918 virtual_ns=545000000']);assert s['matched_markers']==1 and s['rows'][0]['last_tb_pc']=='0x900000'"
           if ($LASTEXITCODE -ne 0) { throw "Display parser fixture failed" }
+      - name: Verify LCD differential and bounded history on synthetic trace
+        shell: pwsh
+        run: |
+          python -c "import sys;sys.path.insert(0,'egold/diagnostics');from other_egold_cold import summarize_display_differential as f;tr=lambda pc:f'Trace 0: 0x123 [00000000/{pc:08x}/00000000/00000000]';route='egold-pcf8812-route selected=1 command=0 reset=0 framed=1 words=1';r=f([tr(1),route,'egold-pcf8812-aggregate bytes=102 virtual_ns=1','egold-pcf8812-aggregate bytes=816 virtual_ns=2']+[tr(2)]*100001+[tr(1),route,'unexpected synthetic non-schema field','egold-pcf8812-aggregate bytes=918 virtual_ns=3']);assert r['first_route_anchors'][1]['retained_tb_entries']==100000 and r['anchor_comparison']['exact_common_suffix_tb_entries']==1 and r['shared_route_predecessors'][0]['tb_pc']=='0x1' and 'unexpected synthetic' not in str(r)"
+          if ($LASTEXITCODE -ne 0) { throw "LCD differential parser fixture failed" }
       - name: Optional OCR
         continue-on-error: true
         run: choco install tesseract --no-progress -y
-      - name: Unchanged C55 FW24 first-error display origin observation
+      - name: Unchanged C55 FW24 comparative LCD route history
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
