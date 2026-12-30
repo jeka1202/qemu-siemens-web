@@ -836,6 +836,11 @@ def public_result(report):
         "mapped_samples": sum(r.get("known_mapping") is True for r in screens),
         "linear_full_high_window_samples": sum(r.get("full_linear") is True for r in screens),
         "romd_samples": sum(r.get("known_romd") is True for r in screens),
+        "low_topology_samples": [{"requested_ns":r.get("requested_ns"),
+            "observed_after_ns":r.get("topology_observed_after_ns"),
+            "classification":r["display_memory_topology"]["low_topology"]}
+            for r in screens if "low_topology" in r.get("display_memory_topology", {})],
+
         "host_error": "error_type" in report,
         "display": report.get("lcd_calls"),
     }
