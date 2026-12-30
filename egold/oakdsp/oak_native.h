@@ -47,13 +47,14 @@ typedef struct OakCPU {
     uint16_t reg[OAK_REG_PAGE+1];
     uint64_t acc[4]; /* A0,A1,B0,B1; 36 bits. */
     uint32_t product;
-    uint16_t icr, repeat_pc, delay_pc;
+    uint16_t icr, repeat_pc, delay_pc,lc_latch,dvm,trap_sp;
+    uint16_t alternate[4];
     uint8_t block_depth, delay_slots;
     uint32_t repeat_remaining;
     OakBlock blocks[4];
     uint16_t irq_sp[4], shadow_st0,shadow_st1,shadow_st2;
     uint8_t irq_depth,shadow_page,shadow_owner;
-    bool irq_context[4],shadow_valid,delay_return,delay_irq_return;
+    bool irq_context[4],shadow_valid,delay_return,delay_irq_return,trap_active,delay_trap_return;
     uint64_t cycles;
     OakBus bus;
 } OakCPU;
