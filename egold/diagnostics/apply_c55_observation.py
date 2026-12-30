@@ -1558,6 +1558,25 @@ void HELPER(egold_path_snapshot)(CPUC166State *env, uint32_t pc)
                 qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), kind, (unsigned)provisioning_configured);
         }"""
         s=once(s,a,b)
+    # Timestamp ordinary array programming only, accepted transfer is
+    # distinct from completion of the model's program operation.
+    a=r'DEBUG_LOG(&p->flash->dbg, "<%d> cmd buffered program (%02"PRIX64")\n", p->n, value);'
+    s=once(s,a,a+r'''
+                DEBUG_LOG(&p->flash->dbg,
+                    "egold-nor-program ns=%" PRId64 " event=setup failed=0\n",
+                    qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));''')
+    a=r'DEBUG_LOG(&p->flash->dbg, "<%d> confirm buffered program\n", p->n);'
+    s=once(s,a,a+r'''
+    DEBUG_LOG(&p->flash->dbg,
+        "egold-nor-program ns=%" PRId64 " event=submit failed=%u\n",
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), (unsigned)(error != 0));''')
+    a="    ip->status |= CFI_INTEL_STATUS_READY | ip->end_status;"
+    s=once(s,a,a+r'''
+    if (op == &p->program) {
+        DEBUG_LOG(&p->flash->dbg,
+            "egold-nor-program ns=%" PRId64 " event=complete failed=%u\n",
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), (unsigned)is_failed);
+    }''')
     p.write_text(s)
 
 if __name__=="__main__":
