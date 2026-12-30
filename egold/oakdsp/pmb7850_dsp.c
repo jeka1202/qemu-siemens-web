@@ -18,6 +18,37 @@ static bool program_write(void *opaque,uint16_t a,uint16_t v) {
     if(a>1){s->pram[a]=v;s->program_writes++;} /* immutable vector ignores writes, as measured */
     return true;
 }
+/* ACS is measured on PMB7850 A030. The port write path aliases IN0-3;
+ * ext1 reads commit the step. Disabled readback is not established. */
+static int32_t acs_signed(uint16_t v){return (v&0x8000)?(int32_t)v-65536:v;}
+static uint16_t acs_max(uint16_t a,uint16_t b){return acs_signed(a)>=acs_signed(b)?a:b;}
+static bool ext_write(void *opaque,uint16_t port,uint16_t v){
+    PMB7850DSP *s=opaque;
+    if(port>3)return false;
+    s->acs_in[port]=v;
+    if(port==2&&(s->acs_ctrl&2))s->acs_metric_b=v;
+    return true;
+}
+static bool ext_read(void *opaque,uint16_t port,uint16_t *v){
+    PMB7850DSP *s=opaque;
+    if(port>3||!(s->acs_ctrl&1))return false;
+    if(port>=2){*v=s->acs_out[port-2];return true;}
+    uint16_t a0=(uint16_t)(s->acs_path[0]+s->acs_in[2]+s->acs_in[3]);
+    uint16_t b0=(uint16_t)(s->acs_path[1]-s->acs_metric_b+s->acs_in[3]);
+    uint16_t a1=(uint16_t)(s->acs_path[0]-s->acs_in[2]-s->acs_in[3]);
+    uint16_t b1=(uint16_t)(s->acs_path[1]+s->acs_metric_b-s->acs_in[3]);
+    if(port==0){*v=acs_max(a0,b0);return true;}
+    *v=acs_max(a1,b1);
+    if(s->acs_ctrl&2){
+        unsigned b0_wins=acs_signed(b0)>acs_signed(a0),b1_wins=acs_signed(b1)>acs_signed(a1);
+        s->acs_out[0]=(uint16_t)((s->acs_out[0]<<2)|(b0_wins<<1)|b1_wins);
+    }else{
+        s->acs_out[0]=acs_max(s->acs_out[0],acs_max(a0,a1));
+        s->acs_out[1]=acs_max(s->acs_out[1],acs_max(b0,b1));
+    }
+    s->acs_path[0]=s->acs_in[0];s->acs_path[1]=s->acs_in[1];
+    return true;
+}
 static bool peripheral_read(PMB7850DSP *s,uint16_t a,uint16_t *v) {
     if(a>=0xe200&&a<0xe400)*v=s->mod_ram[a-0xe200];
     else if(a>=0xe400&&a<0xe440)*v=s->cipher_ram[a-0xe400];
@@ -28,6 +59,9 @@ static bool peripheral_read(PMB7850DSP *s,uint16_t a,uint16_t *v) {
     else if(a==0xe538)*v=s->tmr2_ctrl;
     else if(a==0xe539)*v=s->tmr2_cnt;
     else if(a==0xe53a)*v=s->tmr2_max;
+    else if(a==0xe540)*v=s->acs_ctrl;
+    else if(a==0xe54a)*v=s->acs_metric_b;
+    else if(a>=0xe54b&&a<=0xe54c)*v=s->acs_path[a-0xe54b];
     else if(a>=0xe550&&a<0xe558)*v=s->mod_regs[a-0xe550];
     else if(a>=0xe560&&a<=0xe561) {
         unsigned n=a-0xe560;*v=s->i2s_wr[n]|((uint16_t)s->i2s_rd[n]<<5);
@@ -60,6 +94,11 @@ static bool peripheral_write(PMB7850DSP *s,uint16_t a,uint16_t v) {
     else if(a==0xe538){s->tmr2_ctrl=v&1;}
     else if(a==0xe539)s->tmr2_cnt=v;
     else if(a==0xe53a)s->tmr2_max=v;
+    else if(a==0xe540)s->acs_ctrl=v&3;
+    else if(a>=0xe541&&a<=0xe544)s->acs_in[a-0xe541]=v;
+    else if(a>=0xe548&&a<=0xe549)s->acs_out[a-0xe548]=v;
+    else if(a==0xe54a)s->acs_metric_b=v;
+    else if(a>=0xe54b&&a<=0xe54c)s->acs_path[a-0xe54b]=v;
     else if(a>=0xe550&&a<0xe558) {
         static const uint16_t masks[]={0x101,0,0x1ff,0x7ff,0x7ff,0x7f,0x7f,0xfff};
         unsigned n=a-0xe550;
@@ -142,7 +181,7 @@ static bool data_write(void *opaque,uint16_t a,uint16_t v) {
     return true;
 }
 void pmb7850_dsp_reset(PMB7850DSP *s) {
-    OakBus bus={s,program_read,data_read,program_write,data_write};
+    OakBus bus={s,program_read,data_read,program_write,data_write,ext_read,ext_write};
     oak_init(&s->cpu,&bus);
     /* All 915 physical C60 captured records show ST2 bit12 read as 1. */
     s->cpu.st2_fixed=0x1000;s->cpu.st2=0x1000;
@@ -157,6 +196,8 @@ void pmb7850_dsp_reset(PMB7850DSP *s) {
     s->tmr1_ctrl=s->tmr1_cnt=0;s->tmr1_int[0]=s->tmr1_int[1]=0xfff;
     s->tmr2_ctrl=s->tmr2_cnt=0;s->tmr2_max=0xffff;
     s->timer1_phase=s->timer2_phase=0;
+    s->acs_ctrl=s->acs_metric_b=0;
+    memset(s->acs_in,0,sizeof(s->acs_in));memset(s->acs_out,0,sizeof(s->acs_out));memset(s->acs_path,0,sizeof(s->acs_path));
     s->xbiu_ctrl=s->xbiu_low=s->xbiu_high=s->xbiu_data=0;
     memset(s->mod_regs,0,sizeof(s->mod_regs));s->mod_regs[5]=s->mod_regs[6]=0x7f;
     memset(s->bb_regs,0,sizeof(s->bb_regs));memset(s->ciph_regs,0,sizeof(s->ciph_regs));
