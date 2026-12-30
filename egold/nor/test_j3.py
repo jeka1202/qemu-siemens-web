@@ -35,7 +35,7 @@ def verify(binary, board, mib, pid, wide_commands=False,pcl_gate=False,protectio
         # Arbitrary marker for independently generated synthetic NOR only.
         # Never substitute this into a handset image or actual device state.
         marker=bytes(range(0x10,0x20))
-        if protection_fixture:gate_prop+=\', otp0-data = "\'+marker.hex()+\'"\'
+        if protection_fixture:gate_prop+=', otp0-data = "'+marker.hex()+'"'
         gate_pin='    PCL_WRITE_ALLOWED = "FLASH_WRITE_ALLOWED",\n' if pcl_gate else ""
         config.write_text(board_text + f"""
 [peripheral.FLASH0]
