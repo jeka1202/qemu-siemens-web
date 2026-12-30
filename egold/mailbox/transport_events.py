@@ -7,7 +7,7 @@ OAK78 semantics or the firmware decision selecting Wrong Software.
 from collections import Counter
 import re
 
-EVENT = re.compile(r"egold-mbox-device ns=(\d+) event=(read|write|accept|unsupported|complete|transport-busy|transport-idle) off=([0-6]) select=([01]) busy=([01]) done=([01]) pulse=([01])\b")
+EVENT = re.compile(r"egold-mbox-device ns=(\d+) event=(read|write|accept|unsupported|complete|transport-busy|transport-idle|command-byte-write) off=([0-6]) select=([01]) busy=([01]) done=([01]) pulse=([01])\b")
 RASTER = re.compile(r"\begold-pcf8812-aggregate bytes=(\d+)\b")
 
 def summarize(lines):
