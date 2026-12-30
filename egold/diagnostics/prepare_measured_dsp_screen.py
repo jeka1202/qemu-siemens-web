@@ -20,6 +20,9 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                     with debug.open("r",encoding="utf-8",errors="replace") as stream:
                         for line in stream:
                             if "mask-rom-dsp: startup complete" in line:report["native_dsp_model"]["startups"]+=1
+                            stats=re.search(r"mask-rom-dsp: snapshot state=(active|wait|idle|fault) calls=(\\d+) instr=(\\d+) pram=(\\d+) pw=(\\d+) sw=(\\d+) pulses=(\\d+) irq=(\\d+)",line)
+                            if stats:
+                                report["native_dsp_model"]["latest_snapshot"]={"state":stats[1],**dict(zip(("calls","executed","pram","pram_writes","shared_writes","host_pulses","irq_entries"),map(int,stats.groups()[1:])))}
                             m=re.search(r"Mask ROM DSP halted pc=([0-9a-fA-F]{4}) result=([0-9]+)(?: op=([a-z0-9_]+) form=([a-z0-9_]+) a0=([a-zA-Z0-9_/-]+) a1=([a-zA-Z0-9_/-]+) a2=([a-zA-Z0-9_/-]+))?",line)
                             if m:report["native_dsp_model"].update({"halted":True,"dsp_pc":m[1],"program_space":"PRAM" if int(m[1],16)<0x1000 else "PROM","result":int(m[2]),"mnemonic":m[3],"form":m[4],"operand_classes":[m[5],m[6],m[7]]})
                 report["unchanged_image"]=flash.read_bytes()==original
