@@ -957,6 +957,54 @@ def summarize_display_ram_boundaries(pcs,irqs,pages,image,controls,low_maps):
     return {"available":True,"windows":rows,
             "note":"Observed adjacent crossing and static original first-opcode class only. No addresses, operands, instruction bytes or actual runtime data. Mapping sampled, not continuously verified."}
 
+def summarize_display_ram_return_intervals(pcs,irqs,pages,image,controls,low_maps):
+    """Structural coverage of low RAM intervals between observed far-return endpoints.
+    Compare sequence equality only; neither PCs nor sequence digests are emitted.
+    This is not a scheduler identification or restored stack.
+    """
+    if len(low_maps)!=2:return {"available":False}
+    def stable_ram(pc):
+        return 0<=pc<BASE and all(
+            [kind for lo,hi,kind in ranges if lo<=pc<hi]==["ram"] for ranges in low_maps)
+    def inspect(window_end):
+        begin=max(0,window_end-32768);sequences=Counter();stats=Counter();lengths=[]
+        active=None
+        for i in range(begin,window_end-1):
+            pc,dest=pcs[i],pcs[i+1]
+            if pc==GAP or dest==GAP or i+1 in irqs:
+                if active is not None:stats["interrupted_or_rejected"]+=1
+                active=None;continue
+            if active is not None:
+                if not stable_ram(pc):
+                    stats["incomplete"]+=1;active=None
+                elif stable_ram(dest):
+                    active.append(dest)
+                    if len(active)>8192:
+                        stats["length_limit"]+=1;active=None
+                else:
+                    if BASE<=dest<2*BASE and controls.get(i)==6:
+                        # Sequence identity in private temporary variables.
+                        sequences[tuple(active)]+=1
+                        lengths.append(len(active));stats["complete_candidates"]+=1
+                    else:stats["other_exit"]+=1
+                    active=None
+            off=pc-BASE
+            if (0<=off<len(image) and image[off]==0xdb and stable_ram(dest)):
+                stats["entry_candidates"]+=1
+                active=[dest]
+        if active is not None:stats["incomplete"]+=1
+        return {"retained_entries":window_end-begin, "counts":dict(stats),
+                "unique_sequences":len(sequences),
+                "min_entries":min(lengths,default=None),"max_entries":max(lengths,default=None)},sequences
+    a,aa=inspect(pages[0].cd);b,bb=inspect(pages[8].cd)
+    shared=set(aa)&set(bb)
+    return {"available":True,"rasters":[a,b],
+        "shared_sequence_types":len(shared),
+        "first_only_types":len(set(aa)-shared),"second_only_types":len(set(bb)-shared),
+        "first_shared_instances":sum(aa[key] for key in shared),
+        "second_shared_instances":sum(bb[key] for key in shared),
+        "note":"Adjacent original-image RETS-class high entry, snapshot-compatible RAM sequence, adjacent marked RETS to high exit, excluding observed IRQ/gaps. Counts only, not physical instruction contents or causal."}
+
 def summarize(lines, image, low_maps=(),control_kind=False):
     verify_image(image)
     counts = Counter()
@@ -965,7 +1013,8 @@ def summarize(lines, image, low_maps=(),control_kind=False):
     pcs, irqs, pages = collect(dispatches(lines, counts),controls,ctrl_stats)
     extra={"ram_control_categories":summarize_control_windows(pcs,pages,controls,ctrl_stats),
            "ram_return_endpoint_pairs":summarize_display_ram_return_endpoints(pcs,irqs,pages,image,controls,low_maps),
-           "ram_crossing_categories":summarize_display_ram_boundaries(pcs,irqs,pages,image,controls,low_maps)} if control_kind else {}
+           "ram_crossing_categories":summarize_display_ram_boundaries(pcs,irqs,pages,image,controls,low_maps),
+           "ram_return_intervals":summarize_display_ram_return_intervals(pcs,irqs,pages,image,controls,low_maps)} if control_kind else {}
     return {**extra,"stopped_before_start": counts["stopped_before_start"],
             "recompiled_io": counts["recompiled_io"], "dispatch_records": len(pcs), "rejected_records": pcs.count(GAP),
             "verified_blocks": len(pages), "lower_window_coverage":summarize_lower_window_coverage(pcs,pages,low_maps), **compare(pcs, irqs, pages, image)}
