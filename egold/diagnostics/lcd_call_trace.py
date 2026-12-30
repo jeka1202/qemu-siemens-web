@@ -380,6 +380,138 @@ def _describe(pcs, pages, found, stats, health, other):
     return result
 
 
+def entrance(pcs, irqs, image, base, start, group):
+    """Inspect only the matched incoming edge through the first timed route.
+
+    A lower-address excursion is opaque. Even an exact return to a direct
+    CALLS continuation cannot identify the instructions executed there.
+    """
+    page = group[0]
+    kind, continuation = edge(image, base, pcs[start], pcs[start+1])
+    skips = irq_spans(pcs, irqs, image, base, start, page.first+1, {page.cd, page.first})
+    counts = Counter()
+    path = [pcs[start+1]]
+    calls = []
+    i = start+1
+    while i < page.first:
+        j = i+1
+        while j in skips:
+            counts["joined_irq"] += 1
+            j = skips[j]
+        if j in irqs:
+            counts["unpaired_irq"] += 1
+        pc = pcs[i]
+        if base <= pc < base+len(image)-3 and pcs[j] < base:
+            # Only classify the transition out of the image and the next
+            # in-window dispatch. Do not read or decode lower memory.
+            k = j
+            while k < page.first and pcs[k] < base:
+                k += 1
+            off = pc-base
+            direct = image[off] == 0xda and (
+                image[off+1] << 16 | image[off+3] << 8 | image[off+2]) == pcs[j]
+            if direct and pcs[k] == pc+4 and not any(j <= a < k for a in irqs):
+                counts["opaque_calls_resumed"] += 1
+            else:
+                counts["other_lower_excursions"] += 1
+            path.append(GAP)
+            path.append(pcs[k])
+            i = k
+            continue
+        step, ret = edge(image, base, pc, pcs[j])
+        if ret:
+            calls.append((PAIR[step], ret))
+        elif step in RETURNS.values():
+            if not calls or calls.pop() != (step, pcs[j]):
+                counts["unmatched_returns"] += 1
+        elif step != "step":
+            counts["rejected" if GAP in (pc, pcs[j]) else "unexpected"] += 1
+        path.append(pcs[j])
+        i = j
+
+    # The continuation can be observed independently of the inferred stack.
+    # Stop the search at the same bound used for the enclosing intervals.
+    stop = min(len(pcs), group[-1].last + CONTEXT + 1)
+    resume = next((k for k in range(start+1, stop) if pcs[k] == continuation), None)
+    phase = ("absent" if resume is None else "before_cd" if resume <= page.cd else
+             "before_route" if resume <= page.first else "within_page" if resume <= page.last
+             else "later")
+    row = {
+        "call": kind, "dispatches_to_cd": page.cd-start,
+        "first_continuation": phase,
+        "first_continuation_after_expected_return": (
+            resume is not None and edge(image, base, pcs[resume-1], continuation)[0] == PAIR[kind]),
+        "to_first_route": {key: counts[key] for key in (
+            "joined_irq", "unpaired_irq", "opaque_calls_resumed", "other_lower_excursions",
+            "unmatched_returns", "rejected", "unexpected")},
+    }
+    return row, path
+
+
+def compare_entrances(pcs, irqs, image, base, pair, histories, windows):
+    """Predeclared selection: one direct target, different sites, both LCD
+    anchors inside a second-raster candidate. Do not presume the first call
+    encloses either anchor. No endpoint or caller identifier is emitted.
+    """
+    left, right = windows
+    second = pair[1][0]
+    options = []
+    for call, _ in histories[1][second.cd]:
+        if call.kind == "CALLI" or not any(c == call for c, _ in histories[1][second.first]):
+            continue
+        matches = [e for e in left if e[1] == call.target]
+        if len(matches) == 1 and matches[0][0] != call.site and any(e[2] == call.start for e in right):
+            options.append((matches[0][2], call.start, call.target))
+    result = {"qualifying_pairs": len(options)}
+    if len(options) != 1:
+        return result
+    a, b, target = options[0]
+    result["second_pre_cd_target_hits"] = sum(e[1] == target for e in right)
+    rows = []
+    paths = []
+    to_cd = []
+    for idx, start in enumerate((a, b)):
+        row, sequence = entrance(pcs, irqs, image, base, start, pair[idx])
+        paths.append(sequence)
+        # PC equality is also meaningful outside the image without inferring
+        # opcodes. Remove only independently verified IRQ intervals.
+        cd = pair[idx][0].cd
+        skips = irq_spans(pcs, irqs, image, base, start, cd+1, {cd})
+        path = []
+        i = start + 1
+        while i <= cd:
+            if i in skips:
+                i = skips[i]
+            else:
+                path.append(pcs[i])
+                i += 1
+        to_cd.append(path)
+        row["to_cd_dispatches_excluding_joined_irq"] = len(path)
+        row["to_cd_below_image"] = sum(pc < base for pc in path)
+        row["to_cd_excluded_mode_or_gap"] = path.count(GAP)
+        for name in ("cd", "first"):
+            anchor = getattr(pair[idx][0], name)
+            row[name + "_inside_pair"] = any(c.start == start for c, _ in histories[idx][anchor])
+        rows.append(row)
+    result["incoming"] = rows
+    common = 0
+    for u, v in zip(*(reversed(path) for path in to_cd)):
+        if u != v or GAP in (u, v):
+            break
+        common += 1
+    result["shared_dispatch_suffix_to_cd"] = common
+    result["same_dispatch_path_to_cd"] = common == len(to_cd[0]) == len(to_cd[1])
+    # The high-image prefix stops at an unknown mode or lower excursion.
+    identical = 0
+    for u, v in zip(*paths):
+        if GAP in (u, v) or u != v:
+            break
+        identical += 1
+    result["shared_entry_prefix"] = identical
+    result["identical_through_first_route"] = identical == len(paths[0]) == len(paths[1])
+    return result
+
+
 def compare(pcs, irqs, pages, image, base=BASE):
     pair = [pages[:8], pages[8:]]
     histories = []
@@ -403,6 +535,9 @@ def compare(pcs, irqs, pages, image, base=BASE):
         a, b = [getattr(group[0], label) for group in pair]
         x, y = histories[0][a], histories[1][b]
         left, right = direct_calls(a), direct_calls(b)
+        if label == "cd":
+            comparisons["different_entrances"] = compare_entrances(
+                pcs, irqs, image, base, pair, histories, (left, right))
         shared = 0
         for u, v in zip(reversed(left), reversed(right)):
             if u[:2] != v[:2]:

@@ -3,7 +3,7 @@ import json
 import unittest
 
 from collections import Counter
-from lcd_call_trace import (BASE, GAP, Page, collect, compare, dispatches, edge, public_result,
+from lcd_call_trace import (BASE, GAP, Page, collect, compare, dispatches, edge, entrance, public_result,
                             scopes, trace_pc, verify_image)
 
 
@@ -49,6 +49,12 @@ class TestLCD(unittest.TestCase):
                 self.assertEqual([p["kind"] for p in detail], ["CALLR", "CALLA"])
                 self.assertEqual([p["pages_inside_one_invocation"] for p in detail], [1, 8])
                 self.assertEqual([p["same_site_and_target_pages"] for p in detail], [8, 8])
+        divergence = result["comparison"]["different_entrances"]
+        self.assertEqual(divergence["qualifying_pairs"], 1)
+        self.assertTrue(divergence["identical_through_first_route"])
+        self.assertTrue(divergence["same_dispatch_path_to_cd"])
+        self.assertTrue(all(row["first_inside_pair"] and row["cd_inside_pair"]
+                            for row in divergence["incoming"]))
         self.assertNotIn("private", json.dumps(result))
         self.assertNotIn(str(BASE), json.dumps(result))
 
@@ -83,6 +89,27 @@ class TestLCD(unittest.TestCase):
         indices = [line for line in replay if not line.startswith("Stopped execution")]
         actual = compare(*collect(dispatches(indices, Counter())), image)
         self.assertEqual(actual["rasters"][0]["cd"]["pages_with_continuous_pairs"], 0)
+
+    def test_prior_return_is_not_active(self):
+        code = bytearray(64)
+        code[:4] = bytes.fromhex("ca002000")
+        code[32:34] = bytes.fromhex("cb00")
+        trace = [BASE+n for n in (0, 32, 4, 6, 8)]
+        result, _ = entrance(trace, {}, code, BASE, 0, [Page(3, 4, 4, 0)])
+        self.assertEqual(result["first_continuation"], "before_cd")
+        self.assertTrue(result["first_continuation_after_expected_return"])
+
+    def test_no_decoding_of_lower_excursions(self):
+        code = bytearray(64)
+        code[:4] = bytes.fromhex("ca002000")
+        code[32:36] = bytes.fromhex("da002000")
+        trace = [BASE, BASE+32, 32, 34, BASE+36, BASE+38, BASE+40]
+        row, path = entrance(trace, {}, code, BASE, 0, [Page(5, 6, 6, 0)])
+        self.assertEqual(row["to_first_route"]["opaque_calls_resumed"], 1)
+        self.assertIn(GAP, path)
+        trace[4] = BASE+38
+        row, _ = entrance(trace, {}, code, BASE, 0, [Page(5, 6, 6, 0)])
+        self.assertEqual(row["to_first_route"]["other_lower_excursions"], 1)
 
     def test_full_linear_coverage(self):
         from other_egold_cold import summarize_display_memory_map
