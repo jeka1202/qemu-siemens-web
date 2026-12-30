@@ -57,6 +57,17 @@ def run(binary,board,prom,drom,pwords,dwords):
                 # MCS measured flags are shared state, not fabricated completion.
                 ww(0xef3a,0x8010);result["mcs_flags_set"]=rw(0xef3e)&0x8010==0x8010
                 ww(0xef3c,0x8010);result["mcs_flags_clear"]=rw(0xef3e)&0x8010==0
+                # Physical test bus path: original DLOAD writes DSP XBIU
+                # registers, then the callback reads/writes actual MCU IRAM.
+                def dwrite(addr,value):
+                    ww(0xe806,value)
+                    return submit(1,addr,1)
+                def dread(addr):
+                    if not submit(4,addr,1):return None
+                    return data(1)[0]
+                ww(0xf600,0x55aa)
+                result["xbiu_original_read"]=all([dwrite(0xe591,0xf600),dwrite(0xe592,0),dwrite(0xe590,7)]) and dread(0xe593)==0x55aa
+                result["xbiu_original_write"]=dwrite(0xe593,0x1234) and dwrite(0xe590,3) and rw(0xf600)==0x1234
                 q.call("quit")
         except Exception as e:result["harness_error"]=type(e).__name__
         finally:
