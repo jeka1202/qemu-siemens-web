@@ -647,7 +647,7 @@ OakResult oak_step(OakCPU *cpu) {
         } else if(half>=0){
             uint64_t w=high?(uint64_t)((int64_t)sign16(v)*65536)&MASK36:v;
             update_flags(&s,w,Z|M|N|E);put_acc(&s,half,w);
-        } else if(o[0].reg==OAK_REG_P){s.product=(uint32_t)v<<16;}
+        } else if(o[0].reg==OAK_REG_P){s.product=(s.product&0xffff)|((uint32_t)v<<16);}
         else if(!reg_write(&s,o[0].reg,v))return OAK_UNSUPPORTED;
         s.reg[OAK_REG_SP]=sp+1;break;
     }
