@@ -2,6 +2,7 @@
 #include "pmb7850_oak_bridge.h"
 #include "qemu/log.h"
 #include "qemu/bswap.h"
+#include "system/address-spaces.h"
 
 #define SHARED_WORDS 512
 
@@ -78,6 +79,53 @@ static bool real_shared_write(void *opaque,uint16_t offset,uint16_t v)
     if(offset>=SHARED_WORDS)return false;
     pmb7850_oak_shared_write(opaque,offset,v);return true;
 }
+static bool real_mcu_transfer(void *opaque,uint32_t address,unsigned instruction,uint16_t *data)
+{
+    Pmb7850OakBridge *s=opaque;
+    uint8_t buf[2];
+    if(address>0xfffffe||address&1)return false;
+    /* Self-reset while executing this callback is not modeled. */
+    if(instruction!=3&&address==0xefe0&&s->running)return false;
+    if(instruction==3) {
+        if(address_space_read(&address_space_memory,address,MEMTXATTRS_UNSPECIFIED,buf,2)!=MEMTX_OK)return false;
+        *data=lduw_le_p(buf);return true;
+    }
+    if(instruction==1||instruction==2) {
+        /* Measured PMB7850 byte-write instruction writes the whole word. */
+        stw_le_p(buf,*data);
+        return address_space_write(&address_space_memory,address,MEMTXATTRS_UNSPECIFIED,buf,2)==MEMTX_OK;
+    }
+    return false;
+}
+static uint64_t real_clock(Pmb7850OakBridge *s,bool module)
+{
+    uint16_t clk=0;
+    real_mcu_transfer(s,0xefd0,3,&clk);
+    /* Oscillator 26 MHz measured after reset; PLL selection assumes
+     * 78 MHz nominal. With DIV2, measured core/2 and modules*2/3. */
+    uint64_t base=(clk&3)==3?78000000:26000000;
+    if(s->control&0x8000)return module?base*2/3:base/2;
+    return base;
+}
+static void advance_clock(Pmb7850OakBridge *s)
+{
+    int64_t now=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    uint64_t elapsed=now>s->last_module_ns?(uint64_t)(now-s->last_module_ns):0;
+    s->last_module_ns=now;
+    /* Bound each addition against pathological pauses. Normal timer
+     * intervals below 100us are used while a peripheral is active. */
+    if(elapsed>1000000000ULL)elapsed=1000000000ULL;
+    uint64_t total=elapsed*real_clock(s,true)+s->module_remainder;
+    s->module_remainder=total%1000000000ULL;
+    s->real->clock_requests=s->clock_req;
+    pmb7850_dsp_advance_modules(s->real,total/1000000000ULL);
+}
+static bool modules_running(Pmb7850OakBridge *s)
+{
+    PMB7850DSP *r=s->real;
+    return (r->tmr1_ctrl&4)||(r->tmr2_ctrl&1)||(r->mod_regs[1]&1)||
+           (r->i2s_ctrl&3)==3||((s->clock_req&1)&&!(r->afe_regs[2]&1));
+}
 static void run_timer(void *opaque){pmb7850_oak_run(opaque);}
 void pmb7850_oak_reset(Pmb7850OakBridge *s)
 {
@@ -85,7 +133,8 @@ void pmb7850_oak_reset(Pmb7850OakBridge *s)
     if(s->real) {
         if(s->timer)timer_del(s->timer);
         pmb7850_dsp_reset(s->real);
-        s->control=0;s->clock_req=0;s->failed=false;s->startup_reported=false;
+        s->control=0;s->clock_req=0;s->failed=false;s->startup_reported=false;s->running=false;
+        s->last_module_ns=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);s->module_remainder=0;
         return;
     }
     OakBus bus={s,read_program,read_data,NULL,write_data};
@@ -112,6 +161,7 @@ bool pmb7850_oak_realize(Pmb7850OakBridge *s,Error **errp)
         }
         s->real=g_new0(PMB7850DSP,1);
         pmb7850_dsp_init(s->real,s->program,s->initial_data,0xa030,real_shared_read,real_shared_write,s);
+        s->real->mcu_transfer=real_mcu_transfer;s->real->mcu_opaque=s;
         s->timer=timer_new_ns(QEMU_CLOCK_VIRTUAL,run_timer,s);
         s->enabled=true;pmb7850_oak_reset(s);
         return true;
@@ -159,9 +209,12 @@ static void report_halt(Pmb7850OakBridge *s,OakResult result)
 }
 void pmb7850_oak_run(Pmb7850OakBridge *s)
 {
-    if(!s->enabled||s->failed)return;
+    if(!s->enabled||s->failed||s->running)return;
     if(s->real) {
         if(s->control&1)return;
+        s->running=true;
+        advance_clock(s);
+        for(unsigned n=0;n<3;n++)if(s->real->irq_flags[n]&s->real->irq_enable[n])s->real->stopped=false;
         uint64_t start=s->real->cpu.cycles;
         for(uint32_t n=0;n<s->step_limit;n++) {
             /* Exact 1203 ROM known idle-poll loop. Only park with no
@@ -171,21 +224,25 @@ void pmb7850_oak_run(Pmb7850OakBridge *s)
                     s->startup_reported=true;
                     qemu_log_mask(LOG_GUEST_ERROR,"mask-rom-dsp: startup complete\n");
                 }
-                if(s->timer)timer_del(s->timer);
+                if(modules_running(s))timer_mod(s->timer,qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)+100000);
+                else if(s->timer)timer_del(s->timer);
+                s->running=false;
                 return;
             }
             OakResult r=pmb7850_dsp_step(s->real);
             if(r!=OAK_OK) {
                 s->failed=true;
                 report_halt(s,r);
+                s->running=false;
                 return;
             }
         }
         /* Nominal clock budget, not a precise multi-clock PMB7850 model. */
         uint64_t cycles=s->real->cpu.cycles-start;
-        uint64_t hz=(s->control&0x8000)?39000000:78000000;
+        uint64_t hz=real_clock(s,false);
         int64_t ns=MAX(1,(cycles*1000000000ULL+hz-1)/hz);
         timer_mod(s->timer,qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)+ns);
+        s->running=false;
         return;
     }
     /* Explicit cooperative execution budget on a host pulse, not physical
