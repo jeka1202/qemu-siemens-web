@@ -48,9 +48,13 @@ typedef struct OakCPU {
     uint8_t block_depth, delay_slots;
     uint32_t repeat_remaining;
     OakBlock blocks[4];
+    uint16_t irq_sp[4], shadow_st0,shadow_st1,shadow_st2;
+    uint8_t irq_depth,shadow_page,shadow_owner;
+    bool irq_context[4],shadow_valid;
     uint64_t cycles;
     OakBus bus;
 } OakCPU;
 void oak_init(OakCPU *,const OakBus *);
 OakResult oak_step(OakCPU *);
+OakResult oak_accept_irq(OakCPU *,unsigned,bool *);
 #endif
