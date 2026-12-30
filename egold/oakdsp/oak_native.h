@@ -44,6 +44,12 @@ typedef struct OakBlock {
     uint16_t first,last;
     uint32_t remaining;
 } OakBlock;
+typedef struct OakIrqLoop {
+    uint16_t repeat_pc,lc_latch;
+    uint32_t repeat_remaining;
+    uint8_t block_depth;
+    OakBlock blocks[4];
+} OakIrqLoop;
 typedef struct OakCPU {
     uint16_t pc, st0, st1, st2,st1_fixed,st2_fixed;
     uint16_t reg[OAK_REG_PAGE+1];
@@ -54,6 +60,7 @@ typedef struct OakCPU {
     uint8_t block_depth, delay_slots;
     uint32_t repeat_remaining;
     OakBlock blocks[4];
+    OakIrqLoop irq_loop[4];
     uint16_t irq_sp[4], shadow_st0,shadow_st1,shadow_st2;
     uint8_t irq_depth,shadow_page,shadow_owner;
     bool irq_context[4],shadow_valid,delay_return,delay_irq_return,trap_active,delay_trap_return;
