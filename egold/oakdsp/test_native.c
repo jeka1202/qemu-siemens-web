@@ -1,0 +1,84 @@
+/* SPDX-License-Identifier: MIT */
+#include "oak_native.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct Fixture {
+    const uint16_t *program;
+    unsigned words;
+    uint16_t shared[512], stack[16];
+} Fixture;
+static bool preg(void *opaque,uint16_t a,uint16_t *v) {
+    Fixture *f=opaque;if(a>=f->words)return false;
+    *v=f->program[a];return true;
+}
+static bool dread(void *opaque,uint16_t a,uint16_t *v) {
+    Fixture *f=opaque;
+    if(a>=0x2000&&a<0x2200){*v=f->shared[a-0x2000];return true;}
+    if(a>=0xf0&&a<0x100){*v=f->stack[a-0xf0];return true;}
+    return false;
+}
+static bool dwrite(void *opaque,uint16_t a,uint16_t v) {
+    Fixture *f=opaque;
+    if(a>=0x2000&&a<0x2200){f->shared[a-0x2000]=v;return true;}
+    if(a>=0xf0&&a<0x100){f->stack[a-0xf0]=v;return true;}
+    return false;
+}
+static void init(OakCPU *cpu,Fixture *f,const uint16_t *p,unsigned n) {
+    memset(f,0,sizeof(*f));f->program=p;f->words=n;
+    OakBus bus={f,preg,dread,NULL,dwrite};oak_init(cpu,&bus);
+}
+static void decode_test(void) {
+    OakInstruction ins;
+    unsigned counts[3]={0};
+    for(unsigned w=0;w<65536;w++) {
+        OakResult r=oak_decode(0x4000,w,true,0x4321,&ins);
+        if(r==OAK_OK){assert(ins.words==1||ins.words==2);counts[ins.words]++;}
+        else {assert(r==OAK_UNRECOGNIZED);counts[0]++;}
+    }
+    assert(counts[0]==6390&&counts[1]==55701&&counts[2]==3445);
+    assert(oak_decode(0,0x41c0,false,0,&ins)==OAK_TRUNCATED);
+    assert(oak_decode(0,0x41c0,true,0xabcd,&ins)==OAK_OK);
+    assert(ins.op==OAK_CALL&&ins.words==2&&ins.args[0].value==0xabcd);
+    assert(oak_decode(0x8000,0x57e0,false,0,&ins)==OAK_OK);
+    assert(ins.op==OAK_BRR&&ins.args[0].value==0x7fff);
+    assert(oak_decode(0,0x40df,false,0,&ins)==OAK_OK);
+    assert(ins.op==OAK_MOVSI&&ins.args[2].value==-1);
+}
+static void roundtrip(void) {
+    const uint16_t prog[]={0x0420,0x7210,0xc601,0x3811};
+    Fixture f;OakCPU cpu;init(&cpu,&f,prog,4);
+    f.shared[0x10]=41;
+    for(int k=0;k<4;k++)assert(oak_step(&cpu)==OAK_OK);
+    assert(f.shared[0x11]==42&&cpu.cycles==4);
+    f.shared[0x10]=1234;cpu.pc=1;
+    for(int k=0;k<3;k++)assert(oak_step(&cpu)==OAK_OK);
+    assert(f.shared[0x11]==1235&&cpu.cycles==7);
+    assert(oak_step(&cpu)==OAK_MEMORY_FAULT&&cpu.pc==4&&cpu.cycles==7);
+}
+static void control(void) {
+    const uint16_t prog[]={0x5e0d,0x100,0x23ff,0x0420,0x2012,0x6412,0x41c0,9,0x43c0,0x4380,0x4580};
+    Fixture f;OakCPU cpu;init(&cpu,&f,prog,11);
+    const uint16_t path[]={0,2,3,4,5,6,9,10,8};
+    for(int k=0;k<9;k++){assert(cpu.pc==path[k]);assert(oak_step(&cpu)==OAK_OK);}
+    assert(cpu.reg[OAK_REG_R0]==0xffff&&cpu.reg[OAK_REG_R1]==0xffff);
+    assert(f.shared[0x12]==0xffff&&f.stack[15]==8&&cpu.reg[OAK_REG_SP]==0x100);
+    assert(cpu.pc==9&&cpu.cycles==14&&!(cpu.st0&2));
+}
+static void alu(void) {
+    const uint16_t prog[]={0x25ff,0x21ff,0xc601,0x8cc0,0x0100,0xce01,0x0020};
+    Fixture f;OakCPU cpu;init(&cpu,&f,prog,7);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==UINT64_C(0xfffff0000));
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==0xff);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==0x100);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==0x100&&(cpu.st0&0x800));
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==0xff);
+    OakCPU before=cpu;
+    assert(oak_step(&cpu)==OAK_UNSUPPORTED&&!memcmp(&cpu,&before,sizeof(cpu)));
+}
+int main(void) {
+    decode_test();roundtrip();control();alu();
+    puts("Native Oak: 65536 first-word classification, shared RAM execution, stack/control, arithmetic and fault atomicity passed");
+    return 0;
+}
