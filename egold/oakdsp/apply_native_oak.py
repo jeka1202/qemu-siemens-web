@@ -11,7 +11,7 @@ import subprocess,sys,shutil
 root=Path(sys.argv[1]);here=Path(__file__).resolve().parent
 dst=root/"hw/ifx16/mailbox"
 assert dst.is_dir()
-for name in ("oak_native.h","oak_native_decode.c","oak_native.c","pmb7850_oak_bridge.h","pmb7850_oak_bridge.c"):
+for name in ("oak_native.h","oak_native_decode.c","oak_native.c","pmb7850_oak_bridge.h","pmb7850_oak_bridge.c","pmb7850_dsp.h","pmb7850_dsp.c"):
     shutil.copyfile(here/name,dst/name)
 subprocess.run([sys.executable,str(here/"gen_native_decode.py"),str(dst)],check=True)
 def edit(path,patches):
@@ -21,7 +21,7 @@ def edit(path,patches):
         s=s.replace(a,b,1)
     p.write_text(s)
 edit("hw/ifx16/meson.build",[
-    ("  'mailbox/pmb7850_mailbox.c',","  'mailbox/pmb7850_mailbox.c',\n  'mailbox/oak_native.c', 'mailbox/oak_native_decode.c', 'mailbox/pmb7850_oak_bridge.c',")
+    ("  'mailbox/pmb7850_mailbox.c',","  'mailbox/pmb7850_mailbox.c',\n  'mailbox/oak_native.c', 'mailbox/oak_native_decode.c', 'mailbox/pmb7850_oak_bridge.c', 'mailbox/pmb7850_dsp.c',")
 ])
 edit("hw/ifx16/soc/soc.c",[
     ('#include "hw/ifx16/mod.h"','#include "hw/ifx16/mod.h"\n#include "../mailbox/pmb7850_oak_bridge.h"'),
