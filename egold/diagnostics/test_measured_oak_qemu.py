@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Run the public, exact Mask ROM in the actual compiled QEMU device.
+No handset image or copied ROM bytes are emitted. Physical C60 test basis:
+egold-dev f9381964 unit/dsp/memory.c + dsp-hw.c.
+"""
+from pathlib import Path
+import argparse,hashlib,json,os,struct,subprocess,tempfile
+from test_itc_physical import QMP,connect_tcp,port,qtest
+
+def check_rom(p,n,digest):
+    b=p.read_bytes()
+    if len(b)!=n*2 or hashlib.sha256(b).hexdigest()!=digest:raise ValueError("ROM mismatch")
+    return struct.unpack("<"+"H"*n,b)
+
+def run(binary,board,prom,drom,pwords,dwords):
+    ports=set()
+    while len(ports)<2:ports.add(port())
+    qp,tp=ports
+    cmd=[str(binary.resolve()),"-M","generic-board,board="+str(board.resolve()),
+         "-display","none","-monitor","none","-serial","none","-S","-nic","none",
+         "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
+         "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off","-qtest-log","NUL" if os.name=="nt" else "/dev/null",
+         "-global","pmb7850-mailbox.egold-oak-mask-rom=on",
+         "-global","pmb7850-mailbox.egold-oak-program="+str(prom.resolve()),
+         "-global","pmb7850-mailbox.egold-oak-data="+str(drom.resolve())]
+    result={}
+    with tempfile.TemporaryDirectory() as d,(Path(d)/"log").open("w+b") as log:
+        p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log)
+        try:
+            with connect_tcp(qp,p) as qs,connect_tcp(tp,p) as ts:
+                q=QMP(qs);t=qtest(ts)
+                def rw(a):return int(t(f"readw 0x{a:x}").split()[1],16)
+                def ww(a,v):t(f"writew 0x{a:x} 0x{v:x}")
+                ww(0xf018,0x0e82);ww(0xf118,0x14bf)
+                ww(0xf014,0x0ef0);ww(0xf114,0x14bf)
+                # Physical host reset sequence, no static startup identity.
+                ww(0xef3c,0xffff);ww(0xe800,0);ww(0xe802,0)
+                result["shared_writable_before_dsp_reset"]=rw(0xe800)==0 and rw(0xe802)==0
+                ww(0xefe0,1);ww(0xefe0,0)
+                result["original_rom_startup"]=rw(0xe800)==0x1203 and rw(0xe802)==0xa030
+                result["mcs_idle"]=not rw(0xef3e)&1
+                def submit(command,addr,count):
+                    ww(0xe800,command);ww(0xe802,addr);ww(0xe804,count)
+                    ww(0xef3a,1)
+                    before=bool(rw(0xef3e)&1)
+                    ww(0xf1b2,1);ww(0xf1b2,0)
+                    return before and not bool(rw(0xef3e)&1)
+                def data(n):return [rw(0xe806+2*i) for i in range(n)]
+                result["original_pread"]=submit(3,0x1000,3) and data(3)==list(pwords[:3])
+                result["original_dread"]=submit(4,0x4000,3) and data(3)==list(dwords[:3])
+                values=[0x2345,0x6789,0xabcd]
+                for i,w in enumerate(values):ww(0xe806+2*i,w)
+                result["original_dload"]=submit(1,0x20,3)
+                for i in range(3):ww(0xe806+2*i,0)
+                result["original_ram_readback"]=submit(4,0x20,3) and data(3)==values
+                # MCS measured flags are shared state, not fabricated completion.
+                ww(0xef3a,0x8010);result["mcs_flags_set"]=rw(0xef3e)&0x8010==0x8010
+                ww(0xef3c,0x8010);result["mcs_flags_clear"]=rw(0xef3e)&0x8010==0
+                q.call("quit")
+        except Exception as e:result["harness_error"]=type(e).__name__
+        finally:
+            if p.poll() is None:
+                p.terminate()
+                try:p.wait(3)
+                except subprocess.TimeoutExpired:p.kill();p.wait()
+            if "harness_error" in result:
+                log.seek(0);result["synthetic_host_log_tail"]=log.read()[-2000:].decode(errors="replace")
+    print(json.dumps(result,indent=2))
+    assert result and all(v is True for v in result.values()),"real DSP ROM QEMU fixture failed"
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser()
+    for n in ("qemu","board","program","data"):p.add_argument(n,type=Path)
+    a=p.parse_args()
+    pw=check_rom(a.program,0xf000,"736ece25891fad222448a6f87a92d519e4ee12cb96ec16da35367aaa44247dff")
+    dw=check_rom(a.data,0x9000,"f00567f7ce5b1400ea65d83c0fd74fe5562e8528a4a135ec27f34d532db05aa1")
+    run(a.qemu,a.board,a.program,a.data,pw,dw)
