@@ -252,6 +252,137 @@ static bool loop_control(unsigned op) {
     case OAK_REP:case OAK_BKREP:case OAK_BREAK:case OAK_TRAP:return true;
     default:return false;}
 }
+static OakResult shifter(OakCPU *s,uint64_t v,int count,bool logical,uint64_t *out) {
+    if(count< -36||count>36)return OAK_UNSUPPORTED;
+    v&=MASK36;
+    bool carry=false,overflow=false;
+    uint64_t result=v;
+    if(count>0) {
+        carry=!!(v&(UINT64_C(1)<<(36-count)));
+        int64_t sv=sign36(v);
+        if(count==36)overflow=sv!=0;
+        else {int64_t limit=INT64_C(1)<<(35-count);overflow=sv< -limit||sv>=limit;}
+        result=(v<<count)&MASK36;
+    } else if(count<0) {
+        unsigned n=(unsigned)-count;
+        carry=!!(v&(UINT64_C(1)<<(n-1)));
+        result=v>>n;
+        if(!logical&&(v&SIGN36))result|=MASK36^(MASK36>>n);
+    }
+    update_flags(s,result,Z|M|N|E);s->st0&=~C;
+    if(carry)s->st0|=C;
+    if(!logical){s->st0&=~V;if(overflow)s->st0|=V|L;}
+    *out=result;return OAK_OK;
+}
+static uint64_t rotate(OakCPU *s,uint64_t v,bool left) {
+    v&=MASK36;bool cin=!!(s->st0&C),carry;
+    uint64_t out;
+    if(left){carry=!!(v&SIGN36);out=((v<<1)|cin)&MASK36;}
+    else{carry=!!(v&1);out=(v>>1)|(cin?SIGN36:0);}
+    update_flags(s,out,Z|M|N|E);s->st0=(s->st0&~C)|(carry?C:0);return out;
+}
+static OakResult shift_instruction(OakCPU *s,const OakInstruction *i) {
+    const OakOperand *o=i->args;
+    int d=acc_index(o[1].reg);if(d<0)return OAK_UNSUPPORTED;
+    bool logical=!!(s->st2&0x80);
+    int count;uint64_t v,result;OakResult r;
+    if(i->op==OAK_SHFC||i->op==OAK_SHFI) {
+        if(i->op==OAK_SHFC&&!condition(s,i->cond))return OAK_OK;
+        if(i->op==OAK_SHFC&&logical)return OAK_UNSUPPORTED;
+        int a=acc_index(o[0].reg);if(a<0)return OAK_UNSUPPORTED;
+        v=s->acc[a];
+    } else {
+        uint16_t word;r=bus_word(s,o,&word,false);if(r!=OAK_OK)return r;
+        v=(uint64_t)sign16(word)&MASK36;
+    }
+    count=i->op==OAK_SHFC||i->op==OAK_MOVS?sign16(s->reg[OAK_REG_SV]):o[2].value;
+    r=shifter(s,v,count,logical,&result);if(r==OAK_OK)put_acc(s,d,result);
+    return r;
+}
+static OakResult exponent_instruction(OakCPU *s,const OakInstruction *i) {
+    const OakOperand *o=i->args;
+    int a=o[0].kind==OAK_KIND_REG?acc_index(o[0].reg):-1;
+    uint64_t v;
+    if(a>=0) {
+        if(o[0].reg==o[1].reg)return OAK_UNSUPPORTED;
+        v=s->acc[a];
+    } else {
+        uint16_t w;OakResult r=bus_word(s,o,&w,true);if(r!=OAK_OK)return r;
+        v=(uint64_t)((int64_t)sign16(w)*65536)&MASK36;
+    }
+    uint64_t uniform=(v&SIGN36)?(~v&MASK36):v;
+    int bits=0;while(uniform){uniform>>=1;bits++;}
+    int n=31-bits;
+    s->reg[OAK_REG_SV]=(uint16_t)n;
+    if(o[1].reg!=OAK_REG_SV){int d=acc_index(o[1].reg);if(d<0||d>1)return OAK_UNSUPPORTED;put_acc(s,d,(uint64_t)n);}
+    return OAK_OK;
+}
+static OakResult normalize(OakCPU *s,const OakInstruction *i) {
+    if(s->st0&N)return OAK_OK;
+    int a=acc_index(i->args[0].reg);const OakOperand *p=&i->args[1];
+    uint16_t updated;
+    if(a<0||p->kind!=OAK_KIND_INDIRECT||!pointer_next(s,p->reg,p->mode,false,&updated))return OAK_UNSUPPORTED;
+    uint64_t v;OakResult r=shifter(s,s->acc[a],1,false,&v);if(r!=OAK_OK)return r;
+    if(p->mode){s->reg[p->reg]=updated;s->st0=(s->st0&~R)|(updated==0?R:0);}
+    put_acc(s,a,v);return OAK_OK;
+}
+static OakResult word_alu(OakCPU *s,const OakInstruction *i) {
+    const OakOperand *dst=&i->args[1];
+    uint16_t val,a=0,imm=(uint16_t)i->args[0].value;
+    bool high=false;int half=dst->kind==OAK_KIND_REG?half_index(dst->reg,&high):-1;
+    OakResult r;
+    if(dst->kind==OAK_KIND_REG){r=bus_word(s,dst,&val,true);if(r!=OAK_OK)return r;}
+    else {
+        r=address(s,dst,&a);if(r!=OAK_OK)return r;
+        if(!s->bus.data_read||!s->bus.data_read(s->bus.opaque,a,&val))return OAK_MEMORY_FAULT;
+    }
+    uint16_t out;
+    switch(i->op){
+    case OAK_SET:out=val|imm;break;case OAK_RST:out=val&~imm;break;
+    case OAK_CHNG:out=val^imm;break;
+    case OAK_ADDV:out=val+imm;s->st0=(s->st0&~C)|((uint32_t)val+imm>0xffff?C:0);break;
+    case OAK_SUBV:case OAK_CMPV:out=val-imm;s->st0=(s->st0&~C)|(val<imm?C:0);break;
+    default:return OAK_UNSUPPORTED;
+    }
+    if(i->op!=OAK_CMPV){
+        if(half>=0){unsigned shift=high?16:0;put_acc(s,half,(s->acc[half]&~(UINT64_C(0xffff)<<shift))|((uint64_t)out<<shift));}
+        else if(dst->kind==OAK_KIND_REG){if(!reg_write(s,dst->reg,out))return OAK_UNSUPPORTED;}
+        else if(!s->bus.data_write||!s->bus.data_write(s->bus.opaque,a,out))return OAK_MEMORY_FAULT;
+    }
+    if(dst->kind!=OAK_KIND_REG||dst->reg!=OAK_REG_ST0||i->op==OAK_CMPV)
+        s->st0=(s->st0&~(Z|M))|(out==0?Z:0)|(out&0x8000?M:0);
+    return OAK_OK;
+}
+static OakResult multiply(OakCPU *s,const OakInstruction *i) {
+    const OakOperand *o=i->args;unsigned op=i->op;
+    uint16_t x,y;int d=-1;OakResult r;
+    if(op==OAK_SQR||op==OAK_SQRA) {
+        r=read_op(s,o,&x);if(r!=OAK_OK)return r;y=x;
+        if(op==OAK_SQRA){d=acc_index(o[i->nargs-1].reg);if(d<0||d>1)return OAK_UNSUPPORTED;}
+    } else {
+        bool accumulate=op!=OAK_MPY&&op!=OAK_MPYI&&op!=OAK_MPYSU;
+        unsigned num=i->nargs;
+        if(accumulate){d=acc_index(o[--num].reg);if(d<0||d>1)return OAK_UNSUPPORTED;}
+        if(num==1&&i->form==OAK_ALM_MSU){y=s->reg[OAK_REG_Y];r=read_op(s,o,&x);if(r!=OAK_OK)return r;}
+        else if(num==2) {
+            if(o[0].kind==OAK_KIND_REG&&o[0].reg==OAK_REG_Y)y=s->reg[OAK_REG_Y];
+            else if(o[0].kind==OAK_KIND_INDIRECT){r=read_op(s,o,&y);if(r!=OAK_OK)return r;}
+            else return OAK_UNSUPPORTED;
+            r=read_op(s,o+1,&x);if(r!=OAK_OK)return r;
+        }else return OAK_UNSUPPORTED;
+    }
+    if(d>=0){
+        uint64_t p=product_value(s);
+        if(op==OAK_MAA||op==OAK_MAASU){
+            int64_t z=sign36(p);z=z>=0?z/65536:-((-z+65535)/65536);p=(uint64_t)z&MASK36;
+        }
+        put_acc(s,d,addsub(s,s->acc[d],p,op==OAK_MSU));
+    }
+    int64_t ys=(op==OAK_MACUS||op==OAK_MACUU)?y:sign16(y);
+    int64_t xs=(op==OAK_MPYSU||op==OAK_MACSU||op==OAK_MACUU||op==OAK_MAASU)?x:sign16(x);
+    s->reg[OAK_REG_Y]=y;s->reg[OAK_REG_X]=x;s->product=(uint32_t)(ys*xs);
+    return OAK_OK;
+}
 static OakResult push(OakCPU *s,uint16_t v) {
     uint16_t a=s->reg[OAK_REG_SP]-1;
     if(!s->bus.data_write||!s->bus.data_write(s->bus.opaque,a,v))return OAK_MEMORY_FAULT;
@@ -327,6 +458,26 @@ OakResult oak_step(OakCPU *cpu) {
         e=move_program(&s,&i);break;
     case OAK_TST0:case OAK_TST1:case OAK_TSTB:
         e=test_bits(&s,&i);break;
+    case OAK_SHFC:case OAK_SHFI:case OAK_MOVS:case OAK_MOVSI:
+        e=shift_instruction(&s,&i);break;
+    case OAK_EXP:e=exponent_instruction(&s,&i);break;
+    case OAK_NORM:e=normalize(&s,&i);break;
+    case OAK_SET:case OAK_RST:case OAK_CHNG:case OAK_ADDV:case OAK_SUBV:case OAK_CMPV:
+        e=word_alu(&s,&i);break;
+    case OAK_MPY:case OAK_MPYI:case OAK_MPYSU:case OAK_MAC:case OAK_MACSU:case OAK_MACUS:
+    case OAK_MACUU:case OAK_MAA:case OAK_MAASU:case OAK_MSU:case OAK_SQR:case OAK_SQRA:
+        e=multiply(&s,&i);break;
+    case OAK_SHR:case OAK_SHR4:case OAK_SHL:case OAK_SHL4:case OAK_ROR:case OAK_ROL:
+        if(condition(&s,i.cond)){
+            int a=acc_index(o[0].reg);if(a<0)return OAK_UNSUPPORTED;
+            uint64_t v=s.acc[a];
+            if(i.op==OAK_ROR||i.op==OAK_ROL)v=rotate(&s,v,i.op==OAK_ROL);
+            else{
+                int count=i.op==OAK_SHR?-1:i.op==OAK_SHR4?-4:i.op==OAK_SHL?1:4;
+                e=shifter(&s,v,count,!!(s.st2&0x80),&v);
+            }
+            if(e==OAK_OK)put_acc(&s,a,v);
+        }break;
     case OAK_ADD:case OAK_ADDH:case OAK_ADDL:case OAK_SUB:case OAK_SUBH:case OAK_SUBL:
     case OAK_CMP:case OAK_CMPU:case OAK_OR:case OAK_XOR:case OAK_AND:
         e=arithmetic(&s,&i);break;
