@@ -56,7 +56,7 @@ static bool reg_read(const OakCPU *s,unsigned r,uint16_t *out) {
 static bool reg_write(OakCPU *s,unsigned r,uint16_t v) {
     if(r==OAK_REG_ST0){s->st0=v;s->acc[0]=(s->acc[0]&UINT64_C(0xffffffff))|((uint64_t)(v>>12)<<32);}
     else if(r==OAK_REG_ST1){s->st1=v&0xfcff;s->acc[1]=(s->acc[1]&UINT64_C(0xffffffff))|((uint64_t)(v>>12)<<32);}
-    else if(r==OAK_REG_ST2)s->st2=(s->st2&0xec00)|(v&0x03ff);
+    else if(r==OAK_REG_ST2)s->st2=(s->st2&0xec00)|(v&0x03ff)|s->st2_fixed;
     else if(r==OAK_REG_ICR){s->icr=v&15;if(v&0x10)s->block_depth=0;}
     else if(r==OAK_REG_DVM)s->dvm=v;
     else if(r==OAK_REG_P)s->product=(s->product&0xffff)|((uint32_t)v<<16);
@@ -192,7 +192,8 @@ static OakResult move(OakCPU *s,const OakInstruction *i) {
         uint64_t wide=(uint64_t)sign16(v)&MASK36;
         update_flags(s,wide,Z|M|N|E);put_acc(s,d,wide);
     } else if(half>=0) {
-        put_acc(s,half,high?(uint64_t)((int64_t)sign16(v)*65536):v);
+        uint64_t wide=high?(uint64_t)((int64_t)sign16(v)*65536)&MASK36:v;
+        update_flags(s,wide,Z|M|N|E);put_acc(s,half,wide);
     } else return write_op(s,dst,v);
     return OAK_OK;
 }
@@ -587,7 +588,10 @@ OakResult oak_step(OakCPU *cpu) {
             int a=acc_index(o[1].reg);uint16_t word;
             if(a<0||a>1)return OAK_UNSUPPORTED;
             e=read_op(&s,o,&word);
-            if(e==OAK_OK)put_acc(&s,a,(s.acc[a]&UINT64_C(0xf00000000))|((uint64_t)word<<16));
+            if(e==OAK_OK){
+                uint64_t value=(s.acc[a]&UINT64_C(0xf00000000))|((uint64_t)word<<16);
+                update_flags(&s,value,Z|M|N|E);put_acc(&s,a,value);
+            }
             break;
         }
         if(i.form!=OAK_MOV||i.nargs!=2)return OAK_UNSUPPORTED;
