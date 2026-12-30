@@ -868,13 +868,64 @@ def summarize_control_windows(pcs,pages,controls,stats):
     result["note"]="Associated category marker denotes attempted execution of one decoded control instruction, not retirement or a verified call stack."
     return result
 
+def summarize_display_ram_return_endpoints(pcs,irqs,pages,image,controls,low_maps):
+    """Check only observed high-CFI CALLS → RAM and marked RAM RETS → high.
+    Require matching static direct destination and observed continuation.
+    Private PCs/targets never leave this function. Endpoint agreement is
+    not a continuous stack or proof of the fetched source instruction.
+    """
+    if len(low_maps)!=2:return {"available":False}
+    def stable_ram(pc):
+        return 0<=pc<BASE and all(
+            [kind for lo,hi,kind in ranges if lo<=pc<hi]==["ram"] for ranges in low_maps)
+    rows=[]
+    for raster,page in ((1,pages[0]),(2,pages[8])):
+        for width in (8192,32768):
+            begin=max(0,page.cd-width)
+            pending=defaultdict(list);counts=Counter()
+            for i in range(begin,page.cd-1):
+                pc,dest=pcs[i],pcs[i+1]
+                if pc==GAP or dest==GAP:
+                    counts["rejected_boundaries"]+=1
+                    pending.clear()
+                    continue
+                if i+1 in irqs:
+                    counts["interrupt_boundaries"]+=1
+                    # Never connect across an unresolved interrupt.
+                    pending.clear()
+                    continue
+                off=pc-BASE
+                if (0<=off<=len(image)-4 and not (pc|dest)&1 and
+                    (pc>>16)==((pc+4)>>16) and image[off]==0xda and stable_ram(dest)):
+                    # CALLS direct segmented destination, only actual
+                    # adjacent observed entry, never a raw disassembly.
+                    target=(image[off+1]<<16)|(image[off+2]|image[off+3]<<8)
+                    if target==dest:
+                        counts["observed_high_to_ram_calls_candidates"]+=1
+                        pending[pc+4].append(i)
+                if controls.get(i)==6 and stable_ram(pc) and BASE<=dest<2*BASE:
+                    counts["marked_ram_rets_to_high"]+=1
+                    matches=pending.get(dest,[])
+                    if len(matches)==1:
+                        counts["unique_endpoint_pairs"]+=1
+                        pending.pop(dest,None)
+                    elif matches:
+                        counts["ambiguous_endpoint_pairs"]+=1
+                        pending.pop(dest,None)
+                    else:counts["no_same_window_candidate"]+=1
+            rows.append({"raster":raster,"retained_entries":page.cd-begin,
+                         "counts":dict(counts)})
+    return {"available":True,"windows":rows,
+        "note":"Observed endpoints and snapshot-compatible RAM only. Interrupts and rejected entries break candidate history. No raw targets, instruction words, stack or values exported."}
+
 def summarize(lines, image, low_maps=(),control_kind=False):
     verify_image(image)
     counts = Counter()
     controls={} if control_kind else None
     ctrl_stats=Counter()
     pcs, irqs, pages = collect(dispatches(lines, counts),controls,ctrl_stats)
-    extra={"ram_control_categories":summarize_control_windows(pcs,pages,controls,ctrl_stats)} if control_kind else {}
+    extra={"ram_control_categories":summarize_control_windows(pcs,pages,controls,ctrl_stats),
+           "ram_return_endpoint_pairs":summarize_display_ram_return_endpoints(pcs,irqs,pages,image,controls,low_maps)} if control_kind else {}
     return {**extra,"stopped_before_start": counts["stopped_before_start"],
             "recompiled_io": counts["recompiled_io"], "dispatch_records": len(pcs), "rejected_records": pcs.count(GAP),
             "verified_blocks": len(pages), "lower_window_coverage":summarize_lower_window_coverage(pcs,pages,low_maps), **compare(pcs, irqs, pages, image)}
