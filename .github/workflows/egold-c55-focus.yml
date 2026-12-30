@@ -21,8 +21,8 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.122-new-upstream-win-x64
-          run-id: 52758783510
+          name: Siemens-EGold-0.123-new-upstream-win-x64
+          run-id: 52767266887
           github-token: ${{ github.token }}
       - name: Verify display observation parser with synthetic markers
         shell: pwsh
@@ -55,30 +55,33 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $zip = "Siemens-EGold-0.122-new-upstream-win-x64.zip"
+          $zip = "Siemens-EGold-0.123-new-upstream-win-x64.zip"
           $expected = (Get-Content "$zip.sha256").Split(' ')[0]
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Artifact checksum mismatch" }
           Expand-Archive $zip dist
-          $root = "dist/Siemens-EGold-0.122-new-upstream-win-x64"
+          $root = "dist/Siemens-EGold-0.123-new-upstream-win-x64"
           python egold/diagnostics/test_lcd_native_calls.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --verify-control-kind
           if ($LASTEXITCODE -ne 0) { throw "CPU fixture failed" }
-      - name: C55 FW24 pre-error RAM interval recurrence by LCD phase
+          python "$root/egold/nor/test_j3.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --ordinary-buffer-fixture --report nor-category-synth.json
+          if ($LASTEXITCODE -ne 0) { throw "Ordinary NOR category fixture failed" }
+      - name: C55 FW24 correlate RAM intervals to ordinary NOR events
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $root = "dist/Siemens-EGold-0.122-new-upstream-win-x64"
+          $root = "dist/Siemens-EGold-0.123-new-upstream-win-x64"
           $img = "c55-test.bin"
           $hash = "e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f"
           try {
             curl.exe -fLsS --retry 2 --max-time 90 -o $img 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
             if ($LASTEXITCODE -ne 0 -or (Get-Item $img).Length -ne 8388608 -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Exact C55 reference unavailable" }
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 P7.6 RS candidate" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --capcom2-start-reload --ssc-half-duplex-tx --lcd-calls --lcd-ram-control --tcg-cache-mib 32 --host-timeout 120 --report c55-focus-status.json
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 P7.6 RS candidate" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --capcom2-start-reload --ssc-half-duplex-tx --lcd-calls --lcd-ram-control --lcd-nor-categories --tcg-cache-mib 32 --host-timeout 120 --report c55-focus-status.json
             if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
             $s = (Get-Content c55-focus-status.json -Raw | ConvertFrom-Json)[0]
             if (!$s.unchanged_image -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Original image changed" }
             if ($s.host_error -or $s.size_limit -or $s.display.verified_blocks -ne 16) { throw "Incomplete LCD trace" }
             if (!$s.blank_sample_after_first -or !$s.wrong_software_rgb_match) { throw "Reference rasters not reproduced" }
             if (!$s.display.ram_control_categories.associated -or $s.display.ram_control_categories.truncated) { throw "Runtime category observation missing or truncated" }
+            if (!$s.display.ordinary_nor_category_counts.counts.setup -or $s.display.ordinary_nor_category_counts.counts.truncated) { throw "Ordinary NOR event observation missing or truncated" }
           } finally {
             Remove-Item -LiteralPath $img, "c55-focus-status.json" -Force -ErrorAction SilentlyContinue
           }
