@@ -9,7 +9,7 @@ permissions:
 jobs:
   diagram:
     runs-on: ubuntu-22.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Read selected public signal labels from original service diagram
         shell: bash
@@ -20,6 +20,19 @@ jobs:
           curl -fLsS --retry 2 --max-time 90 -o "$d/diagram.pdf" 'https://firmware.center/firmware/Siemens/MC60%20%28Maguro%29/Service%20Docs/Diagram_Set_MC60.pdf'
           if ! command -v pdftotext >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils; fi
           pdftotext -layout "$d/diagram.pdf" "$d/diagram.txt"
+          # Scanned drawing: OCR only printed diagram pages, no full page upload.
+          if ! grep -q '[[:alnum:]]' "$d/diagram.txt"; then
+            if ! command -v tesseract >/dev/null; then sudo apt-get install -y -qq tesseract-ocr; fi
+            num=$(pdfinfo "$d/diagram.pdf" | awk '/^Pages:/ {print $2}')
+            : > "$d/diagram.txt"
+            for page in $(seq 1 "$num"); do
+              if [ "$page" -ge 4 ] && [ "$page" -le 11 ]; then
+                pdftoppm -f "$page" -l "$page" -r 300 -gray -singlefile "$d/diagram.pdf" "$d/scan"
+                tesseract "$d/scan.pgm" stdout --psm 11 2>/dev/null >> "$d/diagram.txt" || true
+              fi
+              printf '\f' >> "$d/diagram.txt"
+            done
+          fi
           python3 - "$d/diagram.txt" <<'PY'
           import re,sys,json
           pages=open(sys.argv[1],encoding='utf-8',errors='replace').read().split('\f')
