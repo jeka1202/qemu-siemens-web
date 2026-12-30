@@ -1,0 +1,58 @@
+name: E-Gold selected register static cross-model comparison
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-target-registers-static.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch previously verified public reference images temporarily
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          curl.exe -fLsS --retry 1 --max-time 90 -o a55.bin 'https://firmware.center/firmware/Siemens/A55%20%28Piranha%29/Flash%20Files/v.09/ff/SIEMENS%20A55%20LG7%20V9%20-%2000800000.FLS'
+          if ($LASTEXITCODE -ne 0) { throw "A55 fetch failed" }
+          curl.exe -fLsS --retry 1 --max-time 90 -o c60.bin 'https://firmware.center/firmware/Siemens/C60%20%28Lion%29/Flash%20Files/v.27/ff/C60%20fullflash.bin'
+          if ($LASTEXITCODE -ne 0) { throw "C60 fetch failed" }
+          curl.exe -fLsS --retry 1 --max-time 90 -o mc60.rar 'https://firmware.center/firmware/Siemens/MC60%20%28Maguro%29/Flash%20Files/v.10.rar'
+          if ($LASTEXITCODE -ne 0) { throw "MC60 fetch failed" }
+          & "C:\Program Files\7-Zip\7z.exe" e -y -omc60 mc60.rar '-ir!MC60lg91Sw10_00-100_FF.bin' | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "MC60 extraction failed" }
+      - name: Static opcode-pattern comparison (only selected public hardware masks)
+        shell: pwsh
+        run: |
+          @'
+          import hashlib,pathlib,collections
+          refs=[
+            ('A55 FW09',pathlib.Path('a55.bin'),'7e7b1eb018dc2eb26dd41fda3565fab0f12d368a833825c0b189bb42394afe61',8388608),
+            ('C60 FW27 partial archive',pathlib.Path('c60.bin'),'1419d68dbaea4eed68ede4f29a51d12667696a1187a96bb0efd1c5bbf9695c59',14680064),
+            ('MC60 FW10',pathlib.Path('mc60/MC60lg91Sw10_00-100_FF.bin'),'7dcd3fb27c56109450deb28f4a9a4b68fe83dae26587601aaa66f592e1398bdb',16777216)]
+          for label,path,expected,size in refs:
+              b=path.read_bytes()
+              assert len(b)==size and hashlib.sha256(b).hexdigest()==expected,label
+              masks=collections.Counter()
+              for op,mask in ((0x66,0xffdf),(0x76,0x20),(0x76,0x1000),(0x76,0x2000),(0x66,0xdfff)):
+                  pattern=bytes([op,0xea])+mask.to_bytes(2,'little')
+                  start=0
+                  while (i:=b.find(pattern,start))!=-1:
+                      if i%2==0 and i>=2 and b[i-2]==0xd1 and b[i-1]&0xc0==0x80:
+                          masks[(f'{op:02x}',f'{mask:04x}')]+=1
+                      start=i+1
+              pairs=0
+              pattern=bytes.fromhex('f6 fd d8 ff')
+              start=0
+              while (i:=b.find(pattern,start))!=-1:
+                  if i%2==0 and b[i+6:i+10]==bytes.fromhex('f6 f8 0c ff') and b[i+0x26:i+0x2a]==bytes.fromhex('e6 ec 00 00'):pairs+=1
+                  start=i+1
+              print(label, 'SCU short-form patterns (potential static matches)',dict(masks),'paired external bus pattern',pairs)
+          print('No execution; no firmware data or identifiers exported.')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "Reference mismatch or scan failed" }
