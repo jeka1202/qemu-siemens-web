@@ -7,10 +7,10 @@ Unsupported operations stop before changing architectural state.
 from dataclasses import dataclass, field
 try:
     from .decoder import decode, TruncatedInstruction, sx
-    from . import alu, daau
+    from . import alu, daau, pcu
 except ImportError:
     from decoder import decode, TruncatedInstruction, sx
-    import alu, daau
+    import alu, daau, pcu
 
 class ExecutionFault(RuntimeError): pass
 class UnsupportedInstruction(ExecutionFault): pass
@@ -51,7 +51,15 @@ class Core:
     acc: dict[str,int] = field(default_factory=lambda: {a:0 for a in ("A0","A1","B0","B1")})
     product: int = 0
     alternate: dict[str,int] = field(default_factory=lambda: {r:0 for r in ("R0","R1","R4","CFGI")})
-    irq_frames: list[tuple[int,int]] = field(default_factory=list)
+    irq_frames: list[tuple[int,int,bool]] = field(default_factory=list)
+    loops: pcu.Loops = field(default_factory=pcu.Loops)
+    context_shadow: tuple[int,int,int] | None = None
+    context_owner: int | None = None
+    shadow_page: int = 0
+    icr_config: int = 0
+    icr_active: int = 0
+    icr_pending: int | None = None
+    _icr_written: bool = field(default=False,init=False,repr=False)
     _post: dict[str,int] = field(default_factory=dict,init=False,repr=False)
 
     def condition(self, cond):
@@ -61,6 +69,15 @@ class Core:
                 v,c,e,l,not r,not iu0,iu0,iu1)[cond]
 
     def reg(self, name):
+        if name=="LC": return self.loops.lc()
+        if name=="REPC": return self.loops.repc()
+        if name=="ICR":
+            value=self.icr_config|self.loops.icr_loop_bits()
+            if len(self.loops.blocks)==1:
+                b=self.loops.blocks[0]
+                if b.owner==len(self.irq_frames) and b.last==self.pc and b.count==0:
+                    value&=~0x10
+            return value
         if name in STATUS: return getattr(self,name.lower())&MASK
         if name not in GPR:
             raise UnsupportedInstruction(f"register {name} not implemented")
@@ -69,7 +86,20 @@ class Core:
     def write_reg(self,name,value):
         value &= MASK
         self.reg(name)
-        if name=="ST0":
+        if name=="LC":
+            self.loops.write_lc(value)
+        elif name=="ICR":
+            if value&0x10 and self.loops.blocks:
+                b=self.loops.blocks[-1]
+                if b.owner==len(self.irq_frames) and b.last-2<=self.pc<=b.last:
+                    raise UnsupportedInstruction("ICR loop clear in deferred pipeline window")
+                self.loops.clear_blocks()
+            self.icr_config=value&0xf
+            self.icr_pending=self.icr_config
+            self._icr_written=True
+        elif name=="REPC":
+            raise UnsupportedInstruction("REPC is read-only")
+        elif name=="ST0":
             self.st0=value
             self.acc["A0"]=(self.accumulator("A0")&0xffffffff)|((value>>12)<<32)
         elif name=="ST1":
@@ -158,7 +188,9 @@ class Core:
             return
         value,limited=self.bus_word(source)
         if source.kind=="imm" and insn.words==1:
-            if dr in GPR or (dr and dr[:2] in self.acc and dr.endswith("H")):
+            if dr=="ICR":
+                value&=0x1f
+            elif dr in GPR or (dr and dr[:2] in self.acc and dr.endswith("H")):
                 value=sx(value,8)&MASK
             elif not (dr and dr[:2] in self.acc and dr.endswith("L")):
                 raise UnsupportedInstruction("unsupported short MOV destination")
@@ -307,6 +339,33 @@ class Core:
                 raise UnsupportedInstruction("self-overlapping program move")
             self.program.write(address,value)
 
+    def switch_context(self,restore=False,owner=None):
+        owner=len(self.irq_frames) if owner is None else owner
+        # One hardware shadow level. Keep the IE bit independent of shadow state.
+        if restore:
+            if self.context_shadow is None or self.context_owner!=owner:
+                raise UnsupportedInstruction("no saved Oak context for this execution level")
+            sv0,sv1,sv2=self.context_shadow
+        else:
+            if self.context_shadow is not None:
+                raise UnsupportedInstruction("nested shadow context exceeds one level")
+            self.context_shadow=(self.st0&0x0ffd,self.st1&0x0c00,self.st2&0xff)
+            self.context_owner=owner
+        page=self.st1&0xff
+        self.st1=(self.st1&~0xff)|self.shadow_page
+        self.shadow_page=page
+        a,b=self.accumulator("A1"),self.accumulator("B1")
+        self.put_acc("A1",b)
+        self.put_acc("B1",a)
+        if restore:
+            self.st0=(self.st0&~0x0ffd)|sv0
+            self.st1=(self.st1&~0x0c00)|sv1
+            self.st2=(self.st2&~0xff)|sv2
+            self.context_shadow=None
+            self.context_owner=None
+        else:
+            self.st0=alu.update_flags(self.st0,b)
+
     def set_irq(self,line,level):
         """Set an external maskable input level; no PMB7850 wiring is presumed."""
         if line not in (0,1,2): raise ValueError("invalid IRQ line")
@@ -316,17 +375,22 @@ class Core:
 
     def accept_interrupt(self,interruptible=True):
         """Accept at an explicitly provided instruction boundary.
-        Context-switch/pipeline exceptions are not yet modeled. Caller controls
+        Other pipeline exceptions are not yet modeled. Caller controls
         IRQ signal levels and supplies interruptible=False at unsafe boundaries.
         Atmel vectors are core-reference values, not PMB7850 wiring.
         """
-        if not interruptible or not self.st0&IE: return None
+        owner=len(self.irq_frames)
+        if not interruptible or not self.st0&IE or not self.loops.irq_allowed(owner): return None
         for line,vector in enumerate((0x0006,0x000e,0x0016)):
             pending=bool(self.st2&(1<<(14,15,13)[line]))
             mask=bool((self.st0&(1<<(2+line))) if line<2 else (self.st2&(1<<6)))
             if pending and mask:
+                context=bool(self.icr_active&(1<<(line+1)))
+                if context and self.context_shadow is not None:
+                    raise UnsupportedInstruction("nested interrupt shadow context")
                 self.push(self.pc)
-                self.irq_frames.append((self.reg("SP"),line))
+                if context: self.switch_context(owner=owner+1)
+                self.irq_frames.append((self.reg("SP"),line,context))
                 self.st0&=~IE
                 self.pc=vector
                 self.cycles+=1
@@ -343,6 +407,10 @@ class Core:
 
     def step(self):
         self._post={}
+        self._icr_written=False
+        prior_icr=self.icr_pending
+        owner=len(self.irq_frames)
+        hold_before=owner in self.loops.hold
         first=self.program.read(self.pc)
         try:
             insn=decode(first,pc=self.pc)
@@ -352,8 +420,37 @@ class Core:
         op=insn.operands
         next_pc=(self.pc+insn.words)&MASK
         ticks=insn.nominal_cycles
+        # Preserve pipeline restrictions for the implemented loop forms.
+        block=self.loops.blocks[-1] if self.loops.blocks and self.loops.blocks[-1].owner==owner else None
+        if block and block.last-1<=self.pc<=block.last and (
+            m in ("br","brr","call","callr","calla","ret","reti","rets","retd","retid","bkrep","rep")
+            or any(o.reg in ("PC","LC") for o in op)):
+            raise UnsupportedInstruction("prohibited instruction at block-repeat end")
+        if block and block.last-1<=self.pc<=block.last and m=="break":
+            raise UnsupportedInstruction("BREAK at block-repeat end")
         if m=="nop":
             pass
+        elif m=="rep":
+            count=self.read_operand(op[0])
+            try:
+                repeated=decode(self.program.read(next_pc),pc=next_pc)
+            except TruncatedInstruction as e:
+                raise UnsupportedInstruction("REP requires a one-word instruction") from e
+            if repeated.mnemonic in ("br","brr","call","callr","calla","ret","reti","rets","retd","retid","trap","rep","bkrep","break") or any(o.reg in ("PC","REPC") for o in repeated.operands):
+                raise UnsupportedInstruction("invalid repeated pipeline instruction")
+            try: self.loops.start_repeat(owner,next_pc,count)
+            except ValueError as e: raise UnsupportedInstruction(str(e)) from e
+        elif m=="bkrep":
+            count=self.read_operand(op[0])
+            if block and op[0].reg=="LC":
+                raise UnsupportedInstruction("LC cannot initialize nested block repeat")
+            try: self.loops.start_block(owner,next_pc,op[1].value,count)
+            except ValueError as e: raise UnsupportedInstruction(str(e)) from e
+        elif m=="break":
+            try: self.loops.break_block(owner,self.pc)
+            except ValueError as e: raise UnsupportedInstruction(str(e)) from e
+        elif m=="cntx":
+            self.switch_context(bool(op[0].value))
         elif m=="eint":
             self.st0 |= IE
         elif m=="dint":
@@ -398,10 +495,10 @@ class Core:
             if limited: self.st0|=L
         elif m=="pop":
             dst=op[0]
-            if dst.kind!="reg" or dst.reg not in GPR or dst.reg=="SP":
+            if dst.kind!="reg" or dst.reg not in GPR|STATUS or dst.reg=="SP":
                 raise UnsupportedInstruction("unsupported POP destination")
             val=self.peek_stack()
-            self.regs[dst.reg]=val
+            self.write_reg(dst.reg,val)
             self.regs["SP"]=(self.reg("SP")+1)&MASK
         elif m in ("br","brr","call","callr"):
             if len(op)!=1 or op[0].kind!="program":
@@ -416,9 +513,17 @@ class Core:
             if take:
                 sp=self.reg("SP")
                 irq_return=bool(self.irq_frames and self.irq_frames[-1][0]==sp)
-                if m=="reti" and (not irq_return or insn.context):
-                    raise UnsupportedInstruction("unsupported interrupt return/context switch")
+                if m=="reti" and not irq_return:
+                    raise UnsupportedInstruction("RETI without a recognized maskable interrupt frame")
+                if irq_return and (owner in self.loops.repeat or any(b.owner==owner for b in self.loops.blocks)):
+                    raise UnsupportedInstruction("return with unfinished interrupt-owned loop")
+                if m=="reti" and insn.context and (self.context_shadow is None or self.context_owner!=owner):
+                    raise UnsupportedInstruction("RETI context without saved shadow")
+                if irq_return and self.context_owner==owner and not (m=="reti" and insn.context):
+                    raise UnsupportedInstruction("interrupt return without restoring saved shadow")
                 next_pc=self.peek_stack()
+                if m=="reti" and insn.context:
+                    self.switch_context(True)
                 extra=op[0].value if m=="rets" else 0
                 self.regs["SP"]=(sp+1+extra)&MASK
                 if irq_return:
@@ -429,6 +534,9 @@ class Core:
             raise UnsupportedInstruction(f"{m} execution not implemented")
         for reg,value in self._post.items(): self.regs[reg]=value
         self._post={}
-        self.pc=next_pc & MASK
+        self.pc=self.loops.finish(owner,self.pc,(self.pc+insn.words-1)&MASK,next_pc,hold_before)&MASK
+        if prior_icr is not None:
+            self.icr_active=prior_icr
+            if not self._icr_written: self.icr_pending=None
         self.cycles+=ticks
         return insn
