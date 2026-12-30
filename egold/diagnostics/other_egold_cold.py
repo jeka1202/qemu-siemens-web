@@ -113,6 +113,8 @@ def summarize_display_differential(lines):
     # Existing public model event labels only, no MMIO addresses/values or
     # protected contents. Match timestamps in log order to TB ordinals.
     events=deque(maxlen=65536);event_dropped=0
+    # Only the event-class sequence, not device address, value, or raw input.
+    service_events=[];service_truncated=False;service_kinds={"XBUS_cpu_read","XBUS_cpu_write","mailbox_model_write","mailbox_model_read","mailbox_model_accept","mailbox_model_complete","mailbox_model_unsupported"}
     patterns=(
       ("NOR_program_setup",re.compile(r"egold-nor-program ns=(-?\d+) event=setup\b")),
       ("NOR_program_submit",re.compile(r"egold-nor-program ns=(-?\d+) event=submit\b")),
@@ -138,13 +140,17 @@ def summarize_display_differential(lines):
             if pc<=0xffffff:
                 recent.append(pc);total+=1
             continue
-        if recent:
-            for category,pattern in patterns:
-                em=pattern.search(line)
-                if em:
-                    if len(events)==events.maxlen:event_dropped+=1
-                    events.append((total,category,int(em[1])))
-                    break
+        for category,pattern in patterns:
+            em=pattern.search(line)
+            if not em:continue
+            ns=int(em[1])
+            if category in service_kinds:
+                if len(service_events)<65536:service_events.append((total,category,ns))
+                else:service_truncated=True
+            if recent:
+                if len(events)==events.maxlen:event_dropped+=1
+                events.append((total,category,ns))
+            break
         m=re.search(r"\begold-pcf8812-aggregate bytes=(\d+) virtual_ns=(-?\d+)\b",line)
         if m:
             last_count,ns=map(int,m.groups())
@@ -201,6 +207,27 @@ def summarize_display_differential(lines):
             equal.append({"tb_entries_each":n,"common_unique":len(aa&bb),
                           "first_only_unique":len(aa-bb),"second_only_unique":len(bb-aa)})
         result["equal_windows"]=equal
+        # Does the XBUS/mailbox category sequence in the second renderer's
+        # 8192-entry window occur earlier elsewhere? This tests recurrence,
+        # not dependency or interpretation of data.
+        end=anchors[1]["trace_entries"];lo=end-min(8192,len(b))
+        selected=[(ordinal,kind,ns) for ordinal,kind,ns in service_events if lo<ordinal<=end]
+        if 1<=len(selected)<=64:
+            signature=tuple(kind for ordinal,kind,ns in selected)
+            hits=[]
+            for i in range(len(service_events)-len(signature)+1):
+                if tuple(x[1] for x in service_events[i:i+len(signature)])==signature:
+                    hits.append((service_events[i][2],service_events[i+len(signature)-1][2]))
+            first_ns=selected[0][2];last_ns=selected[-1][2]
+            before=[x for x in hits if x[1]<first_ns]
+            after=[x for x in hits if x[0]>last_ns]
+            result["second_route_service_recurrence"]={
+              "signature_event_count":len(signature),"categories":dict(Counter(signature)),
+              "first_ns":first_ns,"last_ns":last_ns,"prior_exact_sequence_matches":len(before),
+              "later_exact_sequence_matches":len(after),"all_exact_sequence_matches":len(hits),
+              "previous_match_end_ns":max((x[1] for x in before),default=None),
+              "service_events_retained":len(service_events),"service_events_truncated":service_truncated,
+              "note":"Category order only; ignores data, addresses, timing equality and intervening other event classes."}
         if suffix:
             result["common_transfer_landmark"]={"entry_tb_pc":hex(a[-suffix]),
                 "end_tb_pc":hex(a[-1]),"consecutive_tb_entries":suffix,
