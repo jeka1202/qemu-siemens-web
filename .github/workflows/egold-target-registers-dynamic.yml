@@ -1,0 +1,85 @@
+name: E-Gold frozen 0.125 selected register cross-model observation
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-target-registers-dynamic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 34514c198e54d7e5eeab60750e0670b09b47195e
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.125-new-upstream-win-x64
+          run-id: 52786939764
+          github-token: ${{ github.token }}
+      - name: Create selected address-only observation wrapper
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          p=Path('egold/diagnostics/other_egold_cold.py')
+          s=p.read_text()
+          a='                latch=direction=0;pull='
+          assert s.count(a)==1
+          s=s.replace(a,'                target_sites=Counter(); target_order=[]\n'+a,1)
+          a='                        row=tuple(marker.groups())\n                        if hardware_aggregate:'
+          assert s.count(a)==1
+          s=s.replace(a,'                        row=tuple(marker.groups())\n                        if row[1].lower() in ("f1d4","ffd8","ffda"):\n                            key=(flash_phase,row[1].lower(),row[2],row[0].lower())\n                            target_sites[key]+=1\n                            if len(target_order)<128 and (not target_order or target_order[-1]!=key):target_order.append(key)\n                        if hardware_aggregate:',1)
+          a='                report["cc22_ic54_field_counts"]='
+          assert s.count(a)==1
+          s=s.replace(a,'                report["target_sites"]=[[list(k),v] for k,v in sorted(target_sites.items())]\n                report["target_order"]=target_order\n'+a,1)
+          compile(s,'cross_selected.py','exec')
+          Path('egold/diagnostics/cross_selected.py').write_text(s,encoding='utf-8')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "Wrapper creation failed" }
+      - name: Unchanged public A55 and MC60 bounded comparison
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip='Siemens-EGold-0.125-new-upstream-win-x64.zip'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Artifact mismatch" }
+          Expand-Archive $zip dist
+          $root='dist/Siemens-EGold-0.125-new-upstream-win-x64'
+          try {
+            curl.exe -fLsS --retry 1 --max-time 90 -o a55.bin 'https://firmware.center/firmware/Siemens/A55%20%28Piranha%29/Flash%20Files/v.09/ff/SIEMENS%20A55%20LG7%20V9%20-%2000800000.FLS'
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash a55.bin -Algorithm SHA256).Hash.ToLower() -ne '7e7b1eb018dc2eb26dd41fda3565fab0f12d368a833825c0b189bb42394afe61') { throw "A55 mismatch" }
+            curl.exe -fLsS --retry 1 --max-time 90 -o mc60.rar 'https://firmware.center/firmware/Siemens/MC60%20%28Maguro%29/Flash%20Files/v.10.rar'
+            if ($LASTEXITCODE -ne 0) { throw "MC60 fetch failed" }
+            & "C:\Program Files\7-Zip\7z.exe" e -y -omc60 mc60.rar '-ir!MC60lg91Sw10_00-100_FF.bin' | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "MC60 extraction failed" }
+            $mc='mc60/MC60lg91Sw10_00-100_FF.bin'
+            if ((Get-FileHash $mc -Algorithm SHA256).Hash.ToLower() -ne '7dcd3fb27c56109450deb28f4a9a4b68fe83dae26587601aaa66f592e1398bdb') { throw "MC60 mismatch" }
+            $common=@('--no-io-trace','--c55-peripheral-trace','--hardware-aggregate','--native-i2c','--native-flash','--poll-status-live','--vcpu-timers','--live-frame-summary','--virtual-key-hold','--capcom2-start-reload','--ssc-half-duplex-tx','--tcg-cache-mib','32','--host-timeout','60')
+            python egold/diagnostics/cross_selected.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" a55.bin --model "A55 FW09 C55-derived profile" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate @common --report a55-private.json *> $null
+            if ($LASTEXITCODE -ne 0) { throw "A55 observer failed" }
+            python egold/diagnostics/cross_selected.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" $mc --model "MC60 FW10 candidate" --chip amd --p6-pulls 3 --p8-14-high @common --report mc60-private.json *> $null
+            if ($LASTEXITCODE -ne 0) { throw "MC60 observer failed" }
+            @'
+            import json,collections,pathlib,hashlib
+            for name,p,expected in (('A55','a55.bin','7e7b1eb018dc2eb26dd41fda3565fab0f12d368a833825c0b189bb42394afe61'),('MC60','mc60/MC60lg91Sw10_00-100_FF.bin','7dcd3fb27c56109450deb28f4a9a4b68fe83dae26587601aaa66f592e1398bdb')):
+                d=json.loads(pathlib.Path(name.lower()+'-private.json').read_text())[0]
+                assert d.get('unchanged_image') and hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==expected
+                counts=collections.Counter()
+                for (phase,addr,rw,pc),count in d.get('target_sites',[]):
+                    if addr in ('f1d4','ffd8','ffda') and rw in ('R','W'):
+                        counts[(addr,rw)]+=count
+                order=[(a,rw) for phase,a,rw,pc in d.get('target_order',[]) if a in ('f1d4','ffd8','ffda') and rw in ('R','W')]
+                print(name,'selected counts',dict(counts),'bounded initial direction order',order[:24],
+                      'host error',bool(d.get('host_stderr_categories')),'LCD accepted bytes',d.get('pcf8812_ddram',{}).get('accepted_bytes_observed'))
+            '@ | python -
+            if ($LASTEXITCODE -ne 0) { throw "Aggregate comparison failed" }
+          } finally {
+            Remove-Item -LiteralPath 'a55.bin','mc60.rar','mc60/MC60lg91Sw10_00-100_FF.bin','a55-private.json','mc60-private.json' -Force -ErrorAction SilentlyContinue
+          }
