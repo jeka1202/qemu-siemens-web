@@ -625,7 +625,7 @@ static void egold_record_local_sram(CPUC166State *env, uint32_t addr, uint32_t w
 static struct {
     uint32_t addr, width, live, read;
 } egold_pmic_watch[3];
-static unsigned egold_pmic_watch_used;
+static unsigned egold_pmic_watch_used, egold_pmic_watch_rx;
 static bool egold_pmic_watch_live;
 
 static uint32_t egold_pmic_watch_overlap(unsigned i, uint32_t addr, uint32_t width)
@@ -674,7 +674,8 @@ static void egold_pmic_watch_store(CPUC166State *env, uint32_t addr, uint32_t wi
         egold_pmic_watch_live = any;
     }
     if (pc != 0x9444c2 || !egold_pmic_window(egold_current_tb) ||
-        egold_pmic_watch_used >= ARRAY_SIZE(egold_pmic_watch)) return;
+        egold_pmic_watch_used >= ARRAY_SIZE(egold_pmic_watch) ||
+        egold_pmic_watch_used >= egold_pmic_watch_rx) return;
     unsigned i = egold_pmic_watch_used++;
     unsigned region = 0;
     {
@@ -839,6 +840,14 @@ void HELPER(egold_mem_source_address)(CPUC166State *env, uint32_t addr, uint32_t
         else egold_pending_source.region = 7;
     }
     egold_pending_source.public_addr = egold_source_public_address(physical);
+    /* Arm one result slot only after the actual native RXB operand at
+     * this caller. The common store also executes before the PMIC reads,
+     * so PC/time range alone is insufficient. */
+    if (pc == 0x90a79e && physical == 0xec16 &&
+        egold_pmic_window(egold_current_tb) &&
+        egold_pmic_watch_rx < ARRAY_SIZE(egold_pmic_watch)) {
+        ++egold_pmic_watch_rx;
+    }
 
     unsigned first = EGOLD_MEM_RING_CAP;
     bool same = true;
