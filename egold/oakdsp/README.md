@@ -25,17 +25,22 @@ interrupt wiring, reset state, and memory layout remain unverified.
   not universal physical cycle timing.
 - `core.py`: first executable reference subset (NOP, interrupt-enable flag
   control, page/product-shift field writes, simple MOV with explicitly mapped
-  memory, push/pop, direct/relative branches and calls, returns). Separate
+  memory, push/pop, direct/relative branches and calls, returns). Extended with four 36-bit accumulators, status flags,
+  arithmetic/compare, bitwise operations, conditional accumulator modifiers,
+  saturation on data-bus transfers, and previous-product multiply-accumulate.
+  See `alu.py`. Separate
   word-addressed program/data buses. No invented ROM contents or guessed DSP
   response; unmapped memory and unsupported operations raise a fault rather
   than silently succeeding. The test initialization is not physical reset.
-  Interrupt servicing, arithmetic, accumulator and modulo/loop/pipeline
-  semantics are not complete.
+  Interrupt servicing, remaining arithmetic/addressing variants, loops and
+  pipeline semantics are not complete. No device/ROM integration.
 - `test_oak.py`: verifies machine encodings against Atmel's reference, all
   65,536 possible first words for safe decoding or rejection, and executes
   a small independent word program through real data/stack/control flow.
 
-Run `python egold/oakdsp/test_oak.py` (Python 3.10+).
+Run `python -m unittest discover -v -s egold/oakdsp -p 'test_*.py'` (Python 3.10+).
+
+The flag formula is independently documented in [LSI CWDSP1660, Registers p.96](https://www.icbase.com/pdf/LSI/LSI00490106.pdf#page=96). Arithmetic uses the full 36-bit signed limit and the documented carry/borrow and sticky limit flag; the 32-bit product is consumed before the next multiply result replaces it. The first implementation deliberately excludes speculative peripheral data and unverified special register, indirect post-modification or pipeline behavior.
 
 ## PMB7850 next requirements
 
