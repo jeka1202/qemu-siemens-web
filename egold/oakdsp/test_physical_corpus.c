@@ -57,12 +57,66 @@ static bool start(PMB7850DSP *s,Host *h,uint16_t command,uint16_t addr,uint16_t 
     pmb7850_dsp_mcu_set_flags(s,1);pmb7850_dsp_mcu_pulse(s,0);
     return true;
 }
+/* Expected vectors from physical C60 PMB7850 ACS tests, egold-dev f9381964
+ * unit/dsp/acs.c. This tests the actual model's MMIO and external ports. */
+static bool validate_acs(PMB7850DSP *s){
+    static const uint16_t vectors[24][2][4]={
+        {{0x0100,0x0200,0x0010,0x0005},{0x0035,0x001b,0x48d1,0x0040}},
+        {{0x0300,0x0100,0x0020,0x0007},{0x01e7,0x0219,0x2347,0x0040}},
+        {{0x7ff0,0x0000,0x0100,0x0008},{0x0408,0x01f8,0x8d1c,0x0040}},
+        {{0x8000,0x7fff,0x0020,0x0010},{0xfff0,0x7fc0,0x3472,0x0040}},
+        {{0x0050,0x0050,0x0001,0x0001},{0x7fff,0x7fff,0xd1cb,0x0040}},
+        {{0x0050,0x0050,0x0000,0x0000},{0x0050,0x0050,0x472c,0x0040}},
+        {{0xff00,0x0010,0x0008,0xfff0},{0x0048,0x0068,0x1cb1,0x0040}},
+        {{0x0010,0xff00,0xfff8,0x0010},{0x0028,0xfff8,0x72c7,0x0040}},
+        {{0x4000,0xc000,0x4000,0x4000},{0xff00,0xff00,0xcb1f,0x0040}},
+        {{0x1234,0x2345,0x0fed,0x00ab},{0x5098,0x2f68,0x2c7c,0x0040}},
+        {{0xedcb,0x1111,0x2222,0xf000},{0x2456,0x5567,0xb1f1,0x0040}},
+        {{0x0000,0x0000,0x0100,0x0200},{0x1211,0x1011,0xc7c7,0x0040}},
+        {{0x0100,0x0200,0x0010,0x0005},{0x0035,0x000f,0x0035,0x0011}},
+        {{0x0300,0x0100,0x0020,0x0007},{0x0203,0x01fd,0x0127,0x0203}},
+        {{0x7ff0,0x0000,0x0100,0x0008},{0x0408,0x01f8,0x0408,0x0203}},
+        {{0x8000,0x7fff,0x0020,0x0010},{0x000c,0x7fc0,0x7fc0,0x0203}},
+        {{0x0050,0x0050,0x0001,0x0001},{0x7ffc,0x7ffe,0x7ffe,0x7ffc}},
+        {{0x0050,0x0050,0x0000,0x0000},{0x0050,0x0054,0x7ffe,0x7ffc}},
+        {{0xff00,0x0010,0x0008,0xfff0},{0x0048,0x0064,0x7ffe,0x7ffc}},
+        {{0x0010,0xff00,0xfff8,0x0010},{0x001c,0x0004,0x7ffe,0x7ffc}},
+        {{0x4000,0xc000,0x4000,0x4000},{0x3efc,0xbf04,0x7ffe,0x7ffc}},
+        {{0x1234,0x2345,0x0fed,0x00ab},{0x5098,0x2f68,0x7ffe,0x7ffc}},
+        {{0xedcb,0x1111,0x2222,0xf000},{0x2456,0x3349,0x7ffe,0x7ffc}},
+        {{0x0000,0x0000,0x0100,0x0200},{0x130d,0x0f15,0x7ffe,0x7ffc}},
+    };
+    for(unsigned mode=0;mode<2;mode++){
+        pmb7850_dsp_reset(s);
+        OakBus *bus=&s->cpu.bus;
+        if(!bus->data_write(s,0xe540,mode?1:3)||
+           !bus->data_write(s,0xe548,mode?0x8000:0x1234)||
+           !bus->data_write(s,0xe549,mode?0x8000:0x0040)||
+           !bus->data_write(s,0xe54a,4)||
+           !bus->data_write(s,0xe54b,0x20)||
+           !bus->data_write(s,0xe54c,0x10))return false;
+        for(unsigned i=mode*12;i<(mode+1)*12;i++){
+            for(unsigned p=0;p<4;p++)if(!bus->ext_write(s,p,vectors[i][0][p]))return false;
+            for(unsigned p=0;p<4;p++){
+                uint16_t v;
+                if(!bus->ext_read(s,p,&v)||v!=vectors[i][1][p]){
+                    fprintf(stderr,"ACS physical vector %u port %u mismatch\n",i,p);return false;
+                }
+            }
+        }
+    }
+    puts("PHYSICAL_ACS exact=24 total=24");
+    return true;
+}
+
 int main(int argc,char **argv) {
     if(argc!=5){fprintf(stderr,"expected PROM DROM image golden\n");return 1;}
     size_t np,nd,ni,ng;
     uint16_t *prom=load(argv[1],&np),*drom=load(argv[2],&nd),*images=load(argv[3],&ni),*gold=load(argv[4],&ng);
     if(!prom||!drom||!images||!gold||np!=0xf000||nd!=0x9000||ng!=CASES*RECORD_WORDS)return 1;
     PMB7850DSP *s=calloc(1,sizeof(*s));if(!s)return 1;
+    pmb7850_dsp_init(s,prom,drom,0xa030,NULL,NULL,NULL);
+    if(!validate_acs(s))return 1;
     size_t off=0;unsigned done=0,matched=0,completed_shards=0,stopped_shards=0,diff_shards=0;
     unsigned stop_type[5]={0},field_diffs[RECORD_WORDS]={0};
     for(unsigned sh=0;sh<SHARDS;sh++) {
@@ -101,8 +155,13 @@ int main(int argc,char **argv) {
             if(h.shared[DONE_WORD]!=0xa55a||!all)continue;
             shard_complete++;done++;
             unsigned index=sh*SHARD_CASES+row;
+            bool mismatch=false;
             for(unsigned j=0;j<RECORD_WORDS;j++)
-                if(h.shared[row*RECORD_WORDS+j]!=gold[index*RECORD_WORDS+j])field_diffs[j]++;
+                if(h.shared[row*RECORD_WORDS+j]!=gold[index*RECORD_WORDS+j]){
+                    if(!mismatch){printf("PHYSICAL_CASE_DIFF %u slots",index);mismatch=true;}
+                    printf(" %u",j);field_diffs[j]++;
+                }
+            if(mismatch)puts("");
             if(!memcmp(h.shared+row*RECORD_WORDS,gold+index*RECORD_WORDS,
                        RECORD_WORDS*sizeof(uint16_t))){shard_match++;matched++;}
         }
