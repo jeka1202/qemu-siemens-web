@@ -9,6 +9,8 @@
 #include "qapi/error.h"
 #include "system/memory.h"
 #include "oak_native.h"
+#include "pmb7850_dsp.h"
+#include "qemu/timer.h"
 
 typedef struct Pmb7850OakBridge {
     char *program_path;
@@ -18,12 +20,17 @@ typedef struct Pmb7850OakBridge {
     uint16_t *program, *data, *initial_data;
     size_t program_words, data_words;
     OakCPU cpu;
-    bool enabled, failed;
+    bool enabled, failed, mask_rom;
+    PMB7850DSP *real;
+    QEMUTimer *timer;
+    uint16_t control, clock_req;
 } Pmb7850OakBridge;
 
 bool pmb7850_oak_realize(Pmb7850OakBridge *,Error **);
 void pmb7850_oak_reset(Pmb7850OakBridge *);
 void pmb7850_oak_run(Pmb7850OakBridge *);
+void pmb7850_oak_pulse(Pmb7850OakBridge *,uint16_t);
+void pmb7850_oak_control_write(Pmb7850OakBridge *,uint16_t);
 uint16_t pmb7850_oak_shared_read(Pmb7850OakBridge *,uint16_t);
 void pmb7850_oak_shared_write(Pmb7850OakBridge *,uint16_t,uint16_t);
 void pmb7850_mailbox_set_shared(Object *,MemoryRegion *);
