@@ -6,7 +6,7 @@ import tempfile
 import time
 
 from test_itc_physical import QMP, connect_tcp, port, qtest, rsp
-from lcd_call_trace import set_observation, trace_pc
+from lcd_call_trace import GAP, TRACE, set_observation, trace_pc
 
 # Consecutive NOPs, nested CALLA/CALLR/CALLS, matching RETS/RET/RET,
 # two NOPs and a self-loop. No debugger breakpoint that could split a TB.
@@ -54,8 +54,10 @@ def check(binary, board):
                     for i, word in enumerate(words):
                         t(f"writew {address + i * 2:#x} {word:#x}")
                 reg(0x10, 0xf300, 4)
-                rsp(gs, "D")
+                # Detaching GDB can resume execution by itself.
                 set_observation(q, True)
+                print("Single instruction mode acknowledged:", "one-insn-per-tb: on" in q.hmp("info jit"))
+                rsp(gs, "D")
                 q.call("cont")
                 time.sleep(.03)
                 q.call("stop")
@@ -71,11 +73,19 @@ def check(binary, board):
                 p.wait()
         with log.open(encoding="utf-8", errors="replace") as stream:
             observed = []
+            parsed = single = correct = 0
             for line in stream:
                 if "Trace " in line:
+                    m = TRACE.search(line)
+                    if m:
+                        parsed += 1
+                        single += (int(m[3], 16) & 0x1ff) == 1
+                        correct += int(m[1], 16) == EXPECTED[len(observed)]
                     observed.append(trace_pc(line))
                     if len(observed) == len(EXPECTED):
                         break
+        print("Synthetic dispatches parsed, single, expected, rejected:",
+              parsed, single, correct, observed.count(GAP))
         if tuple(observed) != EXPECTED:
             raise RuntimeError("one-insn trace or nested synthetic program mismatch")
         print("Synthetic C166: 12 consecutive dispatches, three nested calls and returns verified")
