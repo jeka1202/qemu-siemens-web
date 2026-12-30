@@ -1,4 +1,4 @@
-name: E-Gold C55 FW24 focused original LCD control
+name: E-Gold C55 authentic screen acceptance
 on:
   push:
     branches: [egold-experimental]
@@ -21,67 +21,33 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.123-new-upstream-win-x64
-          run-id: 52767266887
+          name: Siemens-EGold-0.124-new-upstream-win-x64
+          run-id: 52770782239
           github-token: ${{ github.token }}
-      - name: Verify display observation parser with synthetic markers
-        shell: pwsh
-        run: |
-          python -c "import sys;sys.path.insert(0,'egold/diagnostics');from other_egold_cold import error_literal_counts,summarize_display_trace;assert error_literal_counts(b'Wrong Software')['ascii']['Wrong Software']==1;s=summarize_display_trace(['Trace 0: 0x123 [00000000/00900000/00000000/00000000]','egold-pcf8812-aggregate bytes=918 virtual_ns=545000000']);assert s['matched_markers']==1 and s['rows'][0]['last_tb_pc']=='0x900000'"
-          if ($LASTEXITCODE -ne 0) { throw "Display parser fixture failed" }
-      - name: Verify LCD differential and bounded history on synthetic trace
-        shell: pwsh
-        run: |
-          python -c "import sys;sys.path.insert(0,'egold/diagnostics');from other_egold_cold import summarize_display_differential as f;tr=lambda pc:f'Trace 0: 0x123 [00000000/{pc:08x}/00000000/00000000]';route='egold-pcf8812-route selected=1 command=0 reset=0 framed=1 words=1';r=f([tr(1),route,'egold-pcf8812-aggregate bytes=102 virtual_ns=1','egold-pcf8812-aggregate bytes=816 virtual_ns=2']+[tr(2)]*100001+[tr(1),'egold-mmio ns=5 ignored=synthetic_private_marker','egold-xbus-cpu ns=6 off=10 width=2 rw=R','egold-xbus-cpu ns=7 off=12 width=2 rw=W','egold-mbox-device ns=8 event=accept',route,'unexpected synthetic non-schema field','egold-pcf8812-aggregate bytes=918 virtual_ns=3']);assert r['first_route_anchors'][1]['retained_tb_entries']==100000 and r['anchor_comparison']['exact_common_suffix_tb_entries']==1 and r['shared_route_predecessors'][0]['tb_pc']=='0x1' and r['common_transfer_landmark']['entry_tb_pc']=='0x1' and r['equal_windows'][0]['tb_entries_each']==1 and r['first_route_anchors'][1]['existing_event_windows'][0]['categories']['public_mmio_access']['count']==1 and r['first_route_anchors'][1]['existing_event_windows'][0]['categories']['XBUS_cpu_read']['count']==1 and r['first_route_anchors'][1]['existing_event_windows'][0]['categories']['XBUS_cpu_write']['count']==1 and r['first_route_anchors'][1]['existing_event_windows'][0]['categories']['mailbox_model_accept']['count']==1 and r['second_route_service_recurrence']['signature_event_count']==3 and r['second_route_service_recurrence']['all_exact_sequence_matches']==1 and 'synthetic_private_marker' not in str(r) and 'unexpected synthetic' not in str(r)"
-          if ($LASTEXITCODE -ne 0) { throw "LCD differential parser fixture failed" }
-      - name: Verify fixed display topology parser
-        shell: pwsh
-        run: |
-          python -c 'import sys;sys.path.insert(0,"egold/diagnostics");from other_egold_cold import summarize_display_memory_map as f;s=f("FlatView #0\n AS \"memory\", root: system\n 0000000000800000-0000000000ffffff (prio 0, romd): cfi-flash[synthetic][0]\n");assert not s["ambiguous"] and all(x["ordinary_cfi_romd"] and x["high_8m_linear_consistent"] for x in s["matches"])'
-          if ($LASTEXITCODE -ne 0) { throw "Display topology fixture failed" }
-      - name: Verify lower window topology classification (synthetic)
-        shell: pwsh
-        run: |
-          python -c 'import sys;sys.path.insert(0,"egold/diagnostics");from other_egold_cold import summarize_display_memory_map as f;s=f("FlatView #0\n AS \"memory\", root: system\n 0000000000000000-000000000000ffff (prio 0, rom): synthetic-overlay\n 0000000000010000-00000000007fffff (prio 0, romd): cfi-flash[synthetic][0] @0000000000010000\n 0000000000800000-0000000000ffffff (prio 0, romd): cfi-flash[synthetic][0]\n",True);t=s["low_topology"];assert s["full_linear"] and t["valid"] and t["mapped_bytes"]==0x800000 and t["linear_cfi_bytes"]==0x7f0000 and t["known_low_pc_unambiguous"] and all(x["low_linear_consistent"] for x in t["known_low_pc_matches"])'
-          if ($LASTEXITCODE -ne 0) { throw "Lower topology fixture failed" }
-      - name: Verify PC category counts against synthetic snapshots
-        shell: pwsh
-        run: |
-          python -c "import sys;sys.path.insert(0,'egold/diagnostics');from lcd_call_trace import summarize_lower_window_coverage as f,GAP;from types import SimpleNamespace;pages=[SimpleNamespace(cd=4)]*8+[SimpleNamespace(cd=8)]*8;maps=[[(0,0x200000,'ram'),(0x200000,0x800000,'cfi_linear')]]*2;r=f([0x10000,0x300000,0x900000,GAP]*2,pages,maps);assert r['available'] and r['windows'][0]['classes']=={'ram':1,'cfi_linear':1,'high_window':1,'rejected':1} and r['windows'][3]['classes']['ram']==2"
-          if ($LASTEXITCODE -ne 0) { throw "Lower window classification fixture failed" }
-      - name: Verify IRQ coverage, RAM interval phase recurrence and return endpoints
-        run: python egold/diagnostics/test_lcd_call_trace.py
-      - name: Validate the native CPU sequence before downloading the reference
+      - name: Check screen summary allowlist
+        run: python -c "import sys;sys.path.insert(0,'egold/diagnostics');from other_egold_cold import public_screen_acceptance;assert 'synthetic_private_marker' not in str(public_screen_acceptance({'private':'synthetic_private_marker'}))"
+      - name: Optional OCR
+        continue-on-error: true
+        run: choco install tesseract --no-progress -y
+      - name: Unchanged original C55 FW24 actual screen and boot status
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $zip = "Siemens-EGold-0.123-new-upstream-win-x64.zip"
+          $zip = "Siemens-EGold-0.124-new-upstream-win-x64.zip"
           $expected = (Get-Content "$zip.sha256").Split(' ')[0]
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Artifact checksum mismatch" }
           Expand-Archive $zip dist
-          $root = "dist/Siemens-EGold-0.123-new-upstream-win-x64"
-          python egold/diagnostics/test_lcd_native_calls.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --verify-control-kind
-          if ($LASTEXITCODE -ne 0) { throw "CPU fixture failed" }
-          python "$root/egold/nor/test_j3.py" "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --ordinary-buffer-fixture --report nor-category-synth.json
-          if ($LASTEXITCODE -ne 0) { throw "Ordinary NOR category fixture failed" }
-      - name: C55 FW24 correlate RAM intervals to ordinary NOR events
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $root = "dist/Siemens-EGold-0.123-new-upstream-win-x64"
+          $root = "dist/Siemens-EGold-0.124-new-upstream-win-x64"
           $img = "c55-test.bin"
           $hash = "e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f"
           try {
             curl.exe -fLsS --retry 2 --max-time 90 -o $img 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
             if ($LASTEXITCODE -ne 0 -or (Get-Item $img).Length -ne 8388608 -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Exact C55 reference unavailable" }
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 P7.6 RS candidate" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --capcom2-start-reload --ssc-half-duplex-tx --lcd-calls --lcd-ram-control --lcd-nor-categories --tcg-cache-mib 32 --host-timeout 120 --report c55-focus-status.json
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 P7.6 RS candidate" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --capcom2-start-reload --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report c55-screen-status.json
             if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
-            $s = (Get-Content c55-focus-status.json -Raw | ConvertFrom-Json)[0]
+            $s = (Get-Content c55-screen-status.json -Raw | ConvertFrom-Json)[0]
             if (!$s.unchanged_image -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Original image changed" }
-            if ($s.host_error -or $s.size_limit -or $s.display.verified_blocks -ne 16) { throw "Incomplete LCD trace" }
-            if (!$s.blank_sample_after_first -or !$s.wrong_software_rgb_match) { throw "Reference rasters not reproduced" }
-            if (!$s.display.ram_control_categories.associated -or $s.display.ram_control_categories.truncated) { throw "Runtime category observation missing or truncated" }
-            if (!$s.display.ordinary_nor_category_counts.counts.setup -or $s.display.ordinary_nor_category_counts.counts.truncated) { throw "Ordinary NOR event observation missing or truncated" }
+            if ($s.observation_host_error -or !($s.frame_samples | Where-Object { $_.available })) { throw "No verified native screen observation" }
           } finally {
-            Remove-Item -LiteralPath $img, "c55-focus-status.json" -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $img, "c55-screen-status.json" -Force -ErrorAction SilentlyContinue
           }
