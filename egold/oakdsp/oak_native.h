@@ -1,0 +1,48 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef OAK_NATIVE_H
+#define OAK_NATIVE_H
+#include <stdbool.h>
+#include <stdint.h>
+#include "oak_native_ids.h"
+
+typedef struct OakEncodedOperand {
+    uint8_t kind, reg, mode, flags;
+    uint16_t value;
+} OakEncodedOperand;
+typedef struct OakEncoded {
+    uint8_t form, op, cond, context, words, cycles, nargs;
+    OakEncodedOperand args[4];
+} OakEncoded;
+typedef struct OakOperand {
+    uint8_t kind, reg, mode;
+    int32_t value;
+} OakOperand;
+typedef struct OakInstruction {
+    uint8_t form, op, cond, context, words, cycles, nargs;
+    OakOperand args[4];
+} OakInstruction;
+
+typedef enum OakResult {
+    OAK_OK=0, OAK_UNRECOGNIZED, OAK_TRUNCATED, OAK_UNSUPPORTED, OAK_MEMORY_FAULT
+} OakResult;
+OakResult oak_decode(uint16_t pc, uint16_t first, bool have_second,
+                     uint16_t second, OakInstruction *out);
+
+typedef bool (*OakRead)(void *,uint16_t,uint16_t *);
+typedef bool (*OakWrite)(void *,uint16_t,uint16_t);
+typedef struct OakBus {
+    void *opaque;
+    OakRead program_read, data_read;
+    OakWrite program_write, data_write;
+} OakBus;
+typedef struct OakCPU {
+    uint16_t pc, st0, st1, st2;
+    uint16_t reg[OAK_REG_PAGE+1];
+    uint64_t acc[4]; /* A0,A1,B0,B1; 36 bits. */
+    uint32_t product;
+    uint64_t cycles;
+    OakBus bus;
+} OakCPU;
+void oak_init(OakCPU *,const OakBus *);
+OakResult oak_step(OakCPU *);
+#endif
