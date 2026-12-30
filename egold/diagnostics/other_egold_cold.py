@@ -408,7 +408,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     with debug.open('r',encoding='utf-8',errors='replace') as stream:
                         report['mmio_diff']['xbus_ram']=summarize_xbus_ram(stream,events)
                 from collections import Counter,deque
-                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];pmic_access=[];pmic_bus=[];i2c_rxb=[];pmic_counts=Counter();c55_cc7_marks=[];pcl_marks=[];protection_read_marks=[];ssc_control_marks=[];ssc_transmit_count=0;ssc_completion_marks=[];capcom2_access=Counter();compare_events=[];compare_programs=[];cc22_ic54_counts=Counter();hardware_access=Counter();hardware_group=Counter();undefined_autoselect=Counter();mc60_status_seen=False;amd_autoselect_marks=[]
+                counts=Counter();sites=Counter();last_io=deque(maxlen=48);fault_accesses=[];exi_controls=deque(maxlen=64);actual_codes=[];wire_address_counts=Counter();wire_writes=0;secsi_routes=Counter();p7_bits=Counter();p7_inputs=Counter();watchdog_edges=[];pmic_access=[];pmic_bus=[];i2c_rxb=[];pmic_path=[];pmic_counts=Counter();c55_cc7_marks=[];pcl_marks=[];protection_read_marks=[];ssc_control_marks=[];ssc_transmit_count=0;ssc_completion_marks=[];capcom2_access=Counter();compare_events=[];compare_programs=[];cc22_ic54_counts=Counter();hardware_access=Counter();hardware_group=Counter();undefined_autoselect=Counter();mc60_status_seen=False;amd_autoselect_marks=[]
                 # Hypothetical P6.12 clock / P6.13 data. Decode only standard
                 # I2C device addresses and ACK flags; never emit data payloads.
                 latch=direction=0;pull=(p6_pulls&3)<<12;prev_bits=(pull>>12)&3
@@ -419,6 +419,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                                              "acks":dict(ack_counts)})
                     ack_counts.clear()
                 for line in debug.open("r",encoding="utf-8",errors="replace"):
+                    tb=re.search(r"egold-pmic-path virtual_ns=(-?\d+) serial=(\d+) tb=([0-9a-fA-F]+)",line)
+                    if tb and len(pmic_path)<16384:
+                        pmic_path.append({"virtual_ns":int(tb[1]),"serial":int(tb[2]),"tb":hex(int(tb[3],16))})
                     rx=re.search(r"egold-i2c-rxb virtual_ns=(-?\d+) pc_valid=([01]) pc=([0-9a-fA-F]+)",line)
                     if rx and len(i2c_rxb)<256:
                         i2c_rxb.append({"virtual_ns":int(rx[1]),"pc":hex(int(rx[3],16)) if rx[2]=="1" else None})
@@ -577,6 +580,21 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                                  "device_read_ns":start,"rxb_reads":window,
                                  "observation":"temporal correlation; no data provenance"})
                 report["pmic_rxb_correlations"]=link
+                paths=[]
+                for row in link:
+                    if row["register"] not in ("0x0","0x2d","0x2e"):continue
+                    for rx in row["rxb_reads"]:
+                        if rx["pc"]!="0x90a79e":continue
+                        ns=rx["virtual_ns"]
+                        previous=[x for x in pmic_path if ns-50000<=x["virtual_ns"]<=ns][-8:]
+                        following=[x for x in pmic_path if ns<x["virtual_ns"]<=ns+50000][:32]
+                        paths.append({"register":row["register"],"rxb_ns":ns,
+                                      "preceding_tbs":previous,"following_tbs":following,
+                                      "warning":"actual executed TB order only, not data dependency"})
+                report["pmic_rxb_paths"]=paths
+                report["pmic_path_observation"]={"retained":len(pmic_path),"cap_reached":len(pmic_path)>=16384,
+                    "first_ns":pmic_path[0]["virtual_ns"] if pmic_path else None,
+                    "last_ns":pmic_path[-1]["virtual_ns"] if pmic_path else None}
                 report["pmic_access_counts"]=[{"rw":rw,"register":hex(int(reg,16)),"category":category,"count":n} for (rw,reg,category),n in sorted(pmic_counts.items())]
                 report["c55_cc7_marks"]=c55_cc7_marks
                 report["pcl_marks"]=pcl_marks
