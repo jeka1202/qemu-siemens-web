@@ -1,0 +1,19 @@
+name: E-Gold synthetic C166 control categories
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c166-control-fixture.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check synthetic instruction category fixtures (no firmware input)
+        run: python egold/diagnostics/c166_control_category_fixture.py
