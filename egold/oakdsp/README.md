@@ -40,7 +40,16 @@ interrupt wiring, reset state, and memory layout remain unverified.
   manual/automatic A1/B1, page and status shadow switching. Some pipeline
   restrictions are enforced, but non-interruptible pipeline states, actual
   interrupt wiring, and remaining arithmetic/addressing forms are incomplete.
+  Documented 36-bit shifts/rotates with shift-mode flag, EXP and NORM,
+  single-bit and mask tests, and accumulator-indirect CALLA have been added.
+  Logical SHFC is excluded because the reference flag table is ambiguous.
   No device/ROM integration.
+- `host_bridge.py`: a separate explicit 512-word dual-port RAM prototype.
+  Both host and DSP access the same backing store; the DSP address is a
+  caller-chosen parameter, not a claimed PMB7850 register mapping. Tests run
+  actual DSP instructions on a synthetic host input rather than synthesizing
+  a mailbox completion. Native QEMU integration and hardware wiring are not
+  yet present.
 - `test_oak.py`: verifies machine encodings against Atmel's reference, all
   65,536 possible first words for safe decoding or rejection, and executes
   a small independent word program through real data/stack/control flow.
