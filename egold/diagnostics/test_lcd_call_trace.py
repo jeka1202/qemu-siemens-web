@@ -5,7 +5,7 @@ import unittest
 from collections import Counter
 from lcd_call_trace import (
     BASE, GAP, Interrupt, Page, collect, compare, compare_services, covering_interrupts, dispatches,
-    edge, entrance, entry_boundary, public_result, scopes, trace_pc, verify_image, summarize_control_windows, summarize_display_ram_return_endpoints, summarize_display_ram_boundaries,
+    edge, entrance, entry_boundary, public_result, scopes, trace_pc, verify_image, summarize_control_windows, summarize_display_ram_return_endpoints, summarize_display_ram_boundaries, summarize_display_ram_return_intervals,
 )
 
 
@@ -36,6 +36,21 @@ def synthetic():
 
 
 class TestLCD(unittest.TestCase):
+    def test_ram_return_intervals_overlap(self):
+        image=bytes.fromhex("db00")+bytes(14)
+        pcs=[BASE,0x20000,0x20002,BASE+4,BASE,0x30000,0x30002,BASE+4]
+        pages=[Page(4,4,4,0)]*8+[Page(8,8,8,1)]*8
+        controls={2:6,6:6};maps=[[(0,0x80000,"ram")]]*2
+        r=summarize_display_ram_return_intervals(pcs,{},pages,image,controls,maps)
+        self.assertEqual(r["rasters"][0]["counts"]["complete_candidates"],1)
+        self.assertEqual(r["rasters"][1]["counts"]["complete_candidates"],2)
+        self.assertEqual(r["shared_sequence_types"],1)
+        self.assertEqual(r["second_only_types"],1)
+        q=summarize_display_ram_return_intervals(pcs,{2:Interrupt(41,0x20002)},pages,image,controls,maps)
+        self.assertEqual(q["rasters"][0]["counts"]["interrupted_or_rejected"],1)
+        self.assertEqual(q["rasters"][0]["unique_sequences"],0)
+        self.assertNotIn(str(0x20000),json.dumps(r))
+
     def test_ram_crossing_categories(self):
         image=bytes.fromhex("fa020000")+bytes(12)
         pcs=[BASE,0x20000,0x20002,BASE+4]*2
