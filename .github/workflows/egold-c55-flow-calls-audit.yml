@@ -1,0 +1,38 @@
+name: E-Gold C55 0.125 physical indirect branch and stack audit
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-flow-calls-audit.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  flow:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.125-new-upstream-win-x64
+          run-id: 52786939764
+          github-token: ${{ github.token }}
+      - name: Compare ordinary indirect branches and conditional CALL stack with physical C60 golden
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = "Siemens-EGold-0.125-new-upstream-win-x64.zip"
+          $expected = (Get-Content "$zip.sha256").Split(' ')[0]
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Artifact checksum mismatch" }
+          Expand-Archive $zip dist
+          $root = "dist/Siemens-EGold-0.125-new-upstream-win-x64"
+          curl.exe -fLsS --retry 2 --max-time 40 -o flow-golden.inc 'https://raw.githubusercontent.com/siemens-mobile-hacks/egold-dev/fad62f68c7d44467e6309882af94884cc8369212/unit/isa/golden/flow.inc'
+          if ($LASTEXITCODE -ne 0) { throw "Reference unavailable" }
+          python egold/diagnostics/test_isa_golden_flow_calls.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" flow-golden.inc
+          if ($LASTEXITCODE -ne 0) { throw "Physical branch audit failed" }
