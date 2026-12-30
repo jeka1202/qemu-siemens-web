@@ -35,17 +35,20 @@ interrupt wiring, reset state, and memory layout remain unverified.
   Linear and circular address modification (`daau.py`), deferred pointer
   changes, bank exchange, program/data transfers into explicit RAM, and basic
   maskable interrupt entry/RETI at caller-specified interruptible boundaries
-  are implemented. Context switching, non-interruptible pipeline states,
-  interrupt wiring, remaining arithmetic/addressing forms and loops are not
-  complete. No device/ROM integration.
+  are implemented. Added documented single-word REP and four nested BKREP
+  levels with LC/ICR, BREAK, interruptible repeat resumption, and one-level
+  manual/automatic A1/B1, page and status shadow switching. Some pipeline
+  restrictions are enforced, but non-interruptible pipeline states, actual
+  interrupt wiring, and remaining arithmetic/addressing forms are incomplete.
+  No device/ROM integration.
 - `test_oak.py`: verifies machine encodings against Atmel's reference, all
   65,536 possible first words for safe decoding or rejection, and executes
   a small independent word program through real data/stack/control flow.
 
 Run `python -m unittest discover -v -s egold/oakdsp -p 'test_*.py'` (Python 3.10+).
 
-The flag formula is independently documented in [LSI CWDSP1660, Registers p.96](https://www.icbase.com/pdf/LSI/LSI00490106.pdf#page=96). Arithmetic uses the full 36-bit signed limit and the documented carry/borrow and sticky limit flag; the 32-bit product is consumed before the next multiply result replaces it. The first implementation deliberately excludes speculative peripheral data and unverified special register or pipeline behavior. Address modifier formulas
-are from [LSI CWDSP1660 p.50](https://www.icbase.com/pdf/LSI/LSI00490106.pdf#page=50),
+The flag formula is independently documented in [LSI CWDSP1670, Registers p.96](https://www.icbase.com/pdf/LSI/LSI00490106.pdf#page=96). Arithmetic uses the full 36-bit signed limit and the documented carry/borrow and sticky limit flag; the 32-bit product is consumed before the next multiply result replaces it. The first implementation deliberately excludes speculative peripheral data and unverified special register or pipeline behavior. Address modifier formulas
+are from [LSI CWDSP1670 p.50](https://www.icbase.com/pdf/LSI/LSI00490106.pdf#page=50),
 verified against the four documented examples. The interrupt vector reference
 is Atmel Table 8; it does not establish which physical PMB7850 signal is wired
 to each input.
