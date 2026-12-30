@@ -918,6 +918,45 @@ def summarize_display_ram_return_endpoints(pcs,irqs,pages,image,controls,low_map
     return {"available":True,"windows":rows,
         "note":"Observed endpoints and snapshot-compatible RAM only. Interrupts and rejected entries break candidate history. No raw targets, instruction words, stack or values exported."}
 
+def summarize_display_ram_boundaries(pcs,irqs,pages,image,controls,low_maps):
+    """Category-only crossing analysis in earlier display context.
+    Classify the original ordinary image's observed source first opcode,
+    not runtime memory or a branch decision. No operand/target exported.
+    """
+    if len(low_maps)!=2:return {"available":False}
+    def stable_ram(pc):
+        return 0<=pc<BASE and all(
+            [kind for lo,hi,kind in ranges if lo<=pc<hi]==["ram"] for ranges in low_maps)
+    rows=[]
+    classes={0xda:"CALLS",0xfa:"JMPS",0x9c:"JMPI",0xab:"CALLI",0xea:"JMPA",
+             0xca:"CALLA",0xbb:"CALLR",0xcb:"RET",0xdb:"RETS",0xeb:"RETP",0xfb:"RETI"}
+    for raster,page in ((1,pages[0]),(2,pages[8])):
+        for width in (8192,32768):
+            begin=max(0,page.cd-width)
+            incoming=Counter();outgoing=Counter()
+            for i in range(begin,page.cd-1):
+                pc,dest=pcs[i],pcs[i+1]
+                if pc==GAP or dest==GAP:continue
+                if BASE<=pc<2*BASE and stable_ram(dest):
+                    if i+1 in irqs:
+                        incoming["interrupt_marker"]+=1
+                        continue
+                    off=pc-BASE
+                    if off>=len(image):continue
+                    op=image[off]
+                    kind=classes.get(op,"JMPR" if op&15==13 else "other")
+                    if op in (0xda,0xfa) and off+4<=len(image):
+                        target=(image[off+1]<<16)|(image[off+2]|image[off+3]<<8)
+                        kind+="_matching_observed_destination" if target==dest else "_destination_unconfirmed"
+                    incoming[kind]+=1
+                elif stable_ram(pc) and BASE<=dest<2*BASE:
+                    outgoing["marked_RETS" if controls.get(i)==6 else
+                             "interrupt_marker" if i+1 in irqs else "other_or_unobserved"]+=1
+            rows.append({"raster":raster,"retained_entries":page.cd-begin,
+                         "incoming_categories":dict(incoming),"outgoing_categories":dict(outgoing)})
+    return {"available":True,"windows":rows,
+            "note":"Observed adjacent crossing and static original first-opcode class only. No addresses, operands, instruction bytes or actual runtime data. Mapping sampled, not continuously verified."}
+
 def summarize(lines, image, low_maps=(),control_kind=False):
     verify_image(image)
     counts = Counter()
@@ -925,7 +964,8 @@ def summarize(lines, image, low_maps=(),control_kind=False):
     ctrl_stats=Counter()
     pcs, irqs, pages = collect(dispatches(lines, counts),controls,ctrl_stats)
     extra={"ram_control_categories":summarize_control_windows(pcs,pages,controls,ctrl_stats),
-           "ram_return_endpoint_pairs":summarize_display_ram_return_endpoints(pcs,irqs,pages,image,controls,low_maps)} if control_kind else {}
+           "ram_return_endpoint_pairs":summarize_display_ram_return_endpoints(pcs,irqs,pages,image,controls,low_maps),
+           "ram_crossing_categories":summarize_display_ram_boundaries(pcs,irqs,pages,image,controls,low_maps)} if control_kind else {}
     return {**extra,"stopped_before_start": counts["stopped_before_start"],
             "recompiled_io": counts["recompiled_io"], "dispatch_records": len(pcs), "rejected_records": pcs.count(GAP),
             "verified_blocks": len(pages), "lower_window_coverage":summarize_lower_window_coverage(pcs,pages,low_maps), **compare(pcs, irqs, pages, image)}
