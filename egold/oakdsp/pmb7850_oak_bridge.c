@@ -85,7 +85,7 @@ void pmb7850_oak_reset(Pmb7850OakBridge *s)
     if(s->real) {
         if(s->timer)timer_del(s->timer);
         pmb7850_dsp_reset(s->real);
-        s->control=0;s->clock_req=0;s->failed=false;
+        s->control=0;s->clock_req=0;s->failed=false;s->startup_reported=false;
         return;
     }
     OakBus bus={s,read_program,read_data,NULL,write_data};
@@ -145,13 +145,17 @@ void pmb7850_oak_run(Pmb7850OakBridge *s)
             /* Exact 1203 ROM known idle-poll loop. Only park with no
              * incoming interrupt: the actual code executes every command. */
             if(s->real->stopped||(s->real->cpu.pc==0x104c&&!(s->real->irq_flags[0]&1))) {
+                if(!s->real->stopped&&!s->startup_reported) {
+                    s->startup_reported=true;
+                    qemu_log_mask(LOG_GUEST_ERROR,"mask-rom-dsp: startup complete\n");
+                }
                 if(s->timer)timer_del(s->timer);
                 return;
             }
             OakResult r=pmb7850_dsp_step(s->real);
             if(r!=OAK_OK) {
                 s->failed=true;
-                qemu_log_mask(LOG_UNIMP,"Mask ROM DSP halted pc=%04x result=%u\n",s->real->cpu.pc,(unsigned)r);
+                qemu_log_mask(LOG_GUEST_ERROR,"Mask ROM DSP halted pc=%04x result=%u\n",s->real->cpu.pc,(unsigned)r);
                 return;
             }
         }
