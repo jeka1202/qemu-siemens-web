@@ -1,0 +1,47 @@
+# Experimental Oak DSP instruction engine
+
+**Status:** standalone reference only. It is not integrated into QEMU and is
+not a complete OAK78. No genuine DSP mask ROM is included. It cannot currently
+change C55 boot behavior; no guest firmware or default QEMU behavior changed.
+
+An independently usable decoder is now implemented in Python, without IDA or
+its SDK at runtime. The complete *ordered* 124-entry recognition table and
+operand decoding logic are adapted from Hex-Rays' MIT-licensed Atmel OAK DSP
+processor module, pinned to commit
+[04c0a982](https://github.com/HexRaysSA/ida-sdk/blob/04c0a982c80fd08388e7a3c26ff711fc1c38344d/src/module/oakdsp/ana.cpp).
+Its register names and operand decoding order are preserved, rather than
+guessing encodings from unrelated Teak cores. See LICENSE.hex-rays.
+
+Primary architecture reference: [Atmel AT75C DSP Subsystem, 1368C–INTAP–08/02](https://dtsheet.com/doc/265568/atmel-at75c),
+Table 7 and instruction details; [LSI Logic CWDSP1660 §1.1](https://icbase.com/pdf/LSI/LSI00480106.pdf#page=13)
+describes OakDSPCore ISA compatibility. OAK78-specific extensions,
+interrupt wiring, reset state, and memory layout remain unverified.
+
+## Components
+
+- `decoder.py`: decodes 16-bit instruction words, optional second words,
+  register, memory, immediate, relative branch and special operands,
+  subopcode groups and conditions. Nominal cycles are decoder metadata,
+  not universal physical cycle timing.
+- `core.py`: first executable reference subset (NOP, interrupt-enable flag
+  control, page/product-shift field writes, simple MOV with explicitly mapped
+  memory, push/pop, direct/relative branches and calls, returns). Separate
+  word-addressed program/data buses. No invented ROM contents or guessed DSP
+  response; unmapped memory and unsupported operations raise a fault rather
+  than silently succeeding. The test initialization is not physical reset.
+  Interrupt servicing, arithmetic, accumulator and modulo/loop/pipeline
+  semantics are not complete.
+- `test_oak.py`: verifies machine encodings against Atmel's reference, all
+  65,536 possible first words for safe decoding or rejection, and executes
+  a small independent word program through real data/stack/control flow.
+
+Run `python egold/oakdsp/test_oak.py` (Python 3.10+).
+
+## PMB7850 next requirements
+
+The Siemens A55/C55 [service diagram p.21](https://firmware.center/firmware/Siemens/A55%20%28Piranha%29/Service%20Docs/Manual_L25e_A55_C55_V12.pdf#page=21)
+specifies the DSP's distinct program ROM and data ROM, the program/data RAM,
+and the 512-word shared memory. Their actual OAK78 program/data address map and
+legitimate matching ROM or host-loaded executable remain absent.
+Integrate only when a verified CPU/host interface is available; never replace
+the real firmware with guessed success or an imitation menu.
