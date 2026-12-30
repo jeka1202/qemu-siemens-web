@@ -48,6 +48,35 @@ def apply(root):
         qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), (unsigned)_event);
 """)
     p.write_text(s)
+    # Native PMB7850 I2C receive-buffer access. This observes instruction
+    # location only; no byte value is logged or changed.
+    p=root/"hw/ifx16/i2c/i2c.c";s=p.read_text()
+    a='#include "qemu/osdep.h"'
+    s=once(s,a,a+"""
+#include "qemu/log.h"
+#include "qemu/timer.h"
+#include "system/tcg.h"
+#include "hw/core/cpu.h"
+#ifdef CONFIG_TCG
+#include "accel/tcg/cpu-loop.h"
+#endif
+""")
+    a="""        case I2C_RXB:
+            return p->rxb;"""
+    s=once(s,a,"""        case I2C_RXB: {
+            uint64_t pc = 0, lr = 0;
+            bool has_pc = false;
+#ifdef CONFIG_TCG
+            if (tcg_enabled() && current_cpu) {
+                has_pc = cpu_get_io_context(current_cpu, &pc, &lr);
+            }
+#endif
+            qemu_log_mask(LOG_GUEST_ERROR,
+                "egold-i2c-rxb virtual_ns=%" PRId64 " pc_valid=%u pc=%" PRIx64 "\\n",
+                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), (unsigned)has_pc, has_pc ? pc : 0);
+            return p->rxb;
+        }""")
+    p.write_text(s)
     p=root/"system/debug-channel.c";s=p.read_text()
     a='#include "qemu/osdep.h"'
     s=once(s,a,a+'\n#include "qemu/timer.h"')
