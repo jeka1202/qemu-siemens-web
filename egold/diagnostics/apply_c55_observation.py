@@ -19,6 +19,22 @@ def apply(root):
               now, is_running ? now - s->watchdog_edge_ns : -1,
               (unsigned)s->watchdog_level, (unsigned)is_running);
 """)
+    # Trace only public PMIC register number, access class and virtual time.
+    # No register values, no modeled behavior change.
+    a="    DEBUG_IO_READ(&s->dbg, s->reg, 1, value);"
+    s=once(s,a,a+"""
+    const char *kind = s->reg == D0950_IRQ_STATUS_1 || s->reg == D0950_IRQ_STATUS_2 ? "irq" :
+        s->reg == D0950_CHARGE_STATUS ? "charge" : s->reg < D0950_REGS ? "register" : "outside";
+    DEBUG_LOG(&s->dbg, "egold-pmic-access virtual_ns=%" PRId64 " rw=R reg=%02x category=%s\\n",
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), (unsigned)s->reg, kind);
+""")
+    a="    DEBUG_IO_WRITE(&s->dbg, s->reg, 1, data);"
+    s=once(s,a,a+"""
+    const char *kind = s->reg == D0950_IRQ_MASK_1 || s->reg == D0950_IRQ_MASK_2 ? "irq" :
+        s->reg == D0950_CHARGE_STATUS ? "charge" : s->reg < D0950_REGS ? "register" : "outside";
+    DEBUG_LOG(&s->dbg, "egold-pmic-access virtual_ns=%" PRId64 " rw=W reg=%02x category=%s\\n",
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), (unsigned)s->reg, kind);
+""")
     p.write_text(s)
     p=root/"system/debug-channel.c";s=p.read_text()
     a='#include "qemu/osdep.h"'
