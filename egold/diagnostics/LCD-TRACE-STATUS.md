@@ -183,3 +183,8 @@ User authorized continuing C55 hardware research rather than waiting for upstrea
 ## 2026-12-30 16:10 UTC — 0.125 compiled and confirmed
 
 [Windows build and hardware smoke 52786939764](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52786939764) succeeded. New ordinary buffer bounds fixture passed; legal two-word write, out-of-window and oversized sequences, and read-only file invariance confirmed on independent synthetic data, with previous busy and ordinary write fixture retained. Artifact 18256855385. [Original screen-first acceptance 52788437280](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52788437280) in progress with the exact unchanged C55 reference SHA. No new visible result claimed yet.
+
+
+## 2026-12-30 16:20 UTC — original 0.125 acceptance
+
+[Run 52788437280](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52788437280) succeeded, exact C55 image unchanged, blank at 495.20ms, known real Wrong Software RGB at 551.54–552.68ms and every subsequent available sample including 2527.90–2531.92ms. 1632 accepted LCD bytes, natural exit 0, no host error. No menu. The documented J3A buffer bounds correction did not remove the error; don't repeat the same run or infer causality from opposite timing. Continue only documented ordinary device-model discrepancies.
