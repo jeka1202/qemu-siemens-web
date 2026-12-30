@@ -144,6 +144,8 @@ void pmb7850_dsp_reset(PMB7850DSP *s) {
     oak_init(&s->cpu,&bus);
     /* All 915 physical C60 captured records show ST2 bit12 read as 1. */
     s->cpu.st2_fixed=0x1000;s->cpu.st2=0x1000;
+    /* The measured 915 records also all retain ST1 reserved bits 8/9. */
+    s->cpu.st1_fixed=0x0300;s->cpu.st1=0x0300;
     s->flags=0;s->debug=0;s->tomcu=0;s->stopped=false;
     memset(s->sem_owner,0,sizeof(s->sem_owner));
     memset(s->sem_wait,0,sizeof(s->sem_wait));
