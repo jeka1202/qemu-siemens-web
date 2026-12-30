@@ -1,0 +1,75 @@
+name: E-Gold DSP request generation and transport classification
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-dsp-transport-events.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  observe:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.125-io-candidates-win-x64
+          run-id: 52843983795
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare safety-limited event parser
+        shell: pwsh
+        run: |
+          python egold/mailbox/transport_events.py
+          if ($LASTEXITCODE -ne 0) { throw "Event classifier failed" }
+          @'
+          from pathlib import Path
+          p=Path('egold/diagnostics/other_egold_cold.py')
+          s=p.read_text()
+          a='            if screen_acceptance:\n                if debug.exists():\n                    with debug.open("r",encoding="utf-8",errors="replace") as stream:\n                        report["pcf8812_ddram"]=summarize_pcf8812(stream)'
+          assert s.count(a)==1
+          b=a+'\n                    from transport_events import summarize as summarize_transport_events\n                    with debug.open("r",encoding="utf-8",errors="replace") as stream:\n                        report["dsp_transport_event_summary"]=summarize_transport_events(stream)'
+          s=s.replace(a,b,1)
+          a='    return {"unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,'
+          assert s.count(a)==1
+          s=s.replace(a,'    return {"dsp_transport_event_summary":report.get("dsp_transport_event_summary",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
+          compile(s,'dsp_transport_event_boot.py','exec')
+          Path('egold/diagnostics/dsp_transport_event_boot.py').write_text(s,encoding='utf-8')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "Observer creation failed" }
+      - name: Observe real unchanged C55 on the verified binary (all candidate behavior off)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip='Siemens-EGold-0.125-io-candidates-win-x64.zip'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Artifact mismatch" }
+          Expand-Archive $zip dist
+          $root='dist/Siemens-EGold-0.125-io-candidates-win-x64'
+          $img='c55-test.bin'
+          $expected='e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f'
+          try {
+            curl.exe -fLsS --retry 2 --max-time 90 -o $img 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Reference mismatch" }
+            $env:EGOLD_MBOX_EVENT_ONLY='1'
+            $env:PYTHONPATH=(Resolve-Path egold/mailbox).Path
+            python egold/diagnostics/dsp_transport_event_boot.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 P7.6 RS candidate" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --capcom2-start-reload --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report c55-transport-summary.json
+            if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
+            $s=(Get-Content c55-transport-summary.json -Raw|ConvertFrom-Json)[0]
+            if (!$s.unchanged_image -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Original changed" }
+            if (!$s.dsp_transport_event_summary.events.Count) { throw "No model event-only observations captured" }
+            if ($s.observation_host_error) { throw "Host error" }
+          } finally {
+            Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-DSP-event-only-summary
+          path: c55-transport-summary.json
+          retention-days: 7
