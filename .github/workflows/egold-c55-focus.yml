@@ -24,7 +24,7 @@ jobs:
       - name: Optional OCR
         continue-on-error: true
         run: choco install tesseract --no-progress -y
-      - name: Unchanged C55 FW24 two early LCD screen samples
+      - name: Unchanged C55 FW24 ordinary flash command category control
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
