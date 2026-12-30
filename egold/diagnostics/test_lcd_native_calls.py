@@ -1,0 +1,89 @@
+"""Windows CPU fixture with independent RAM instructions and NO flash input."""
+import argparse
+import pathlib
+import subprocess
+import tempfile
+import time
+
+from test_itc_physical import QMP, connect_tcp, port, qtest, rsp
+from lcd_call_trace import set_observation, trace_pc
+
+# Consecutive NOPs, nested CALLA/CALLR/CALLS, matching RETS/RET/RET,
+# two NOPs and a self-loop. No debugger breakpoint that could split a TB.
+PROGRAM = {
+    0xf300: (0xcc, 0xcc, 0xca, 0xf320, 0xcc, 0xcc, 0xff0d),
+    0xf320: (0x07bb, 0xcb),
+    0xf330: (0xda, 0xf340, 0xcb),
+    0xf340: (0xcc, 0xdb),
+}
+EXPECTED = (0xf300, 0xf302, 0xf304, 0xf320, 0xf330, 0xf340, 0xf342,
+            0xf334, 0xf322, 0xf308, 0xf30a, 0xf30c)
+
+
+def check(binary, board):
+    ports = set()
+    while len(ports) < 3:
+        ports.add(port())
+    qp, tp, gp = ports
+    with tempfile.TemporaryDirectory() as directory:
+        log = pathlib.Path(directory) / "local.log"
+        cmd = [str(binary.resolve()), "-M", "generic-board,board=" + str(board.resolve()),
+               "-display", "none", "-serial", "none", "-monitor", "none", "-S", "-nic", "none",
+               "-qmp", f"tcp:127.0.0.1:{qp},server=on,wait=off",
+               "-qtest", f"tcp:127.0.0.1:{tp},server=on,wait=off", "-qtest-log", "NUL",
+               "-gdb", f"tcp:127.0.0.1:{gp}", "-d", "int,guest_errors", "-D", str(log),
+               "-accel", "tcg,thread=single,vcpu-timers=on,tb-size=32"]
+        p = subprocess.Popen(cmd, cwd=binary.resolve().parent,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            with connect_tcp(qp, p) as qs, connect_tcp(tp, p) as ts, connect_tcp(gp, p) as gs:
+                q = QMP(qs)
+                t = qtest(ts)
+
+                def reg(i, v, n=2):
+                    if rsp(gs, f"P{i:x}=" + v.to_bytes(n, "little").hex()) != "OK":
+                        raise RuntimeError("fixture initialization failed")
+
+                # Same RAM-only CPU initialization as test_itc_physical.py.
+                t("writew 0xfe18 0xa")
+                t("writew 0xff14 0x480")
+                for i, v in ((0x21, 0x9680), (0x15, 3), (0x19, 0xfa00), (0x1a, 0xfd60),
+                             (0x1b, 0xf600), (0x1c, 0xfdfe), (0x11, 0)):
+                    reg(i, v)
+                for address, words in PROGRAM.items():
+                    for i, word in enumerate(words):
+                        t(f"writew {address + i * 2:#x} {word:#x}")
+                reg(0x10, 0xf300, 4)
+                rsp(gs, "D")
+                set_observation(q, True)
+                q.call("cont")
+                time.sleep(.03)
+                q.call("stop")
+                set_observation(q, False)
+                try:
+                    q.call("quit")
+                except (ConnectionResetError, EOFError):
+                    pass
+                p.wait(timeout=5)
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+        with log.open(encoding="utf-8", errors="replace") as stream:
+            observed = []
+            for line in stream:
+                if "Trace " in line:
+                    observed.append(trace_pc(line))
+                    if len(observed) == len(EXPECTED):
+                        break
+        if tuple(observed) != EXPECTED:
+            raise RuntimeError("one-insn trace or nested synthetic program mismatch")
+        print("Synthetic C166: 12 consecutive dispatches, three nested calls and returns verified")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("binary", type=pathlib.Path)
+    parser.add_argument("board", type=pathlib.Path)
+    args = parser.parse_args()
+    check(args.binary, args.board)

@@ -6,10 +6,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   synthetic:
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: windows-2022
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -17,3 +19,17 @@ jobs:
           python-version: '3.12'
       - name: Check synthetic instruction category fixtures (no firmware input)
         run: python egold/diagnostics/c166_control_category_fixture.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.121-new-upstream-win-x64
+          run-id: 52675526181
+          github-token: ${{ github.token }}
+      - name: Check one-instruction logging and nested calls on the native CPU without flash
+        shell: pwsh
+        run: |
+          $zip = "Siemens-EGold-0.121-new-upstream-win-x64.zip"
+          $expected = (Get-Content "$zip.sha256").Split(' ')[0]
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Artifact checksum mismatch" }
+          Expand-Archive $zip dist
+          $root = "dist/Siemens-EGold-0.121-new-upstream-win-x64"
+          python egold/diagnostics/test_lcd_native_calls.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
