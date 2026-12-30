@@ -6,6 +6,7 @@
  * LCD voltages or fabricated handset imagery. */
 #include "qemu/osdep.h"
 #include "qemu/log.h"
+#include "qemu/timer.h"
 #include "hw/lcd/lcd.h"
 
 #define TYPE_PCF8812 "pcf8812"
@@ -100,7 +101,7 @@ static void write_bytes(LCDState *lcd, uint32_t tail, uint32_t head)
         advance_addr(s);
         s->ram_bytes++;
     }
-    qemu_log_mask(LOG_GUEST_ERROR, "egold-pcf8812-aggregate bytes=%" PRIu64 "\n", s->ram_bytes);
+    qemu_log_mask(LOG_GUEST_ERROR, "egold-pcf8812-aggregate bytes=%" PRIu64 " virtual_ns=%" PRId64 "\n", s->ram_bytes, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
 }
 
 static void reset(LCDState *lcd)
