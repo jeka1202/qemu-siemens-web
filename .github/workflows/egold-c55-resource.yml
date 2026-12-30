@@ -1,4 +1,4 @@
-name: E-Gold C55 public LCD resource candidates
+name: E-Gold C55 public language editor configuration
 on:
   push:
     branches: [egold-experimental]
@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 jobs:
-  static-resource:
+  public-config:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -15,17 +15,33 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Read-only public-text candidate counts
+      - name: Inspect archived author configuration only (no execution)
         shell: bash
         run: |
           set -eu
-          python egold/diagnostics/c55_display_resource.py
-          img="$(mktemp)"
-          trap 'rm -f "$img"' EXIT
-          curl -fLsS --retry 2 --max-time 90 -o "$img" 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
-          python egold/diagnostics/c55_display_resource.py "$img" --sha256 e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f --report resource-status.json
+          z="$(mktemp)"
+          trap 'rm -f "$z"' EXIT
+          curl -fLsS --retry 2 --max-time 60 -o "$z" 'https://git.siepatch.dev/siepatch/soft/media/branch/main/catalog/modding/siemens-language-editor/files/siemens-language-editor-1.4.zip'
+          python - "$z" <<'PY'
+          import sys, zipfile, re, json, pathlib
+          out={"text_files":0,"c55_fw24_numeric_config_rows":[],"other_c55_config_count":0}
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              for info in z.infolist():
+                  if info.file_size>262144 or not info.filename.lower().endswith((".ini",".txt",".readme")): continue
+                  out["text_files"]+=1
+                  data=z.read(info).decode("cp1251",errors="replace")
+                  for line in data.splitlines():
+                      if not re.search(r"(?i)\bC55(?:[_-]|\b)",line): continue
+                      # Only author's public PhoneType language layout, no executable or unrelated content.
+                      match=re.fullmatch(r"\s*PhoneType\s+C55[_-]24\s*,\s*([0-9a-fA-FxX, \t]+)\s*",line,re.I)
+                      if match and len(out["c55_fw24_numeric_config_rows"])<8:
+                          out["c55_fw24_numeric_config_rows"].append(match[1].strip())
+                      else: out["other_c55_config_count"]+=1
+          print(json.dumps(out,indent=2))
+          pathlib.Path("public-language-config.json").write_text(json.dumps(out,indent=2))
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: C55-public-text-candidate-counts
-          path: resource-status.json
+          name: C55-public-language-config
+          path: public-language-config.json
           retention-days: 7
