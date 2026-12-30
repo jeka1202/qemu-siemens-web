@@ -21,6 +21,7 @@ typedef struct PMB7850DSP {
     uint16_t pram[PMB7850_PRAM_WORDS],xram[PMB7850_XRAM_WORDS],yram[PMB7850_YRAM_WORDS];
     uint16_t flags, irq_flags[3], irq_enable[3], debug;
     uint16_t hardware_id,tomcu;
+    uint64_t instructions,pram_instructions,program_writes,shared_writes,host_pulses,irq_entries;
     uint16_t mod_ram[512],cipher_ram[64];
     uint16_t tmr1_ctrl,tmr1_cnt,tmr1_int[2],tmr2_ctrl,tmr2_cnt,tmr2_max;
     uint16_t mod_regs[8],bb_regs[12],ciph_regs[8],afe_regs[3],i2s_ctrl;
