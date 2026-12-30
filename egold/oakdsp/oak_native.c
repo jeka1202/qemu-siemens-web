@@ -106,7 +106,7 @@ static bool condition(const OakCPU *s,unsigned cc) {
     switch(cc) {
     case 0:return true;case 1:return z;case 2:return !z;case 3:return !m&&!z;
     case 4:return !m;case 5:return m;case 6:return m||z;case 7:return !(s->st0&N);
-    case 8:return s->st0&V;case 9:return s->st0&C;case 10:return s->st0&E;
+    case 8:return s->st0&C;case 9:return s->st0&V;case 10:return s->st0&E;
     case 11:return s->st0&L;case 12:return !(s->st0&R);case 13:return !(s->st2&(1<<10));
     case 14:return s->st2&(1<<10);case 15:return s->st2&(1<<11);default:return false;
     }
@@ -219,7 +219,7 @@ static OakResult arithmetic(OakCPU *s,const OakInstruction *i) {
     }
     uint64_t v;
     if(op==OAK_AND) {
-        v=av&bv;update_flags(s,v,Z|M|E);
+        v=av&bv;update_flags(s,v,Z|M|N|E);
         if(o->kind==OAK_KIND_IMM&&i->words==1)v=(v&255)|(av&0xff00);
     } else if(op==OAK_OR||op==OAK_XOR) {
         v=op==OAK_OR?av|bv:av^bv;update_flags(s,v,Z|M|N|E);
