@@ -24,7 +24,7 @@ jobs:
           curl -fLsS --retry 2 --max-time 60 -o "$z" 'https://git.siepatch.dev/siepatch/soft/media/branch/main/catalog/modding/siemens-language-editor/files/siemens-language-editor-1.4.zip'
           python - "$z" <<'PY'
           import sys, zipfile, re, json, pathlib
-          out={"text_files":0,"c55_fw24_numeric_config_rows":[],"other_c55_config_count":0}
+          out={"text_files":0,"c55_fw24_numeric_config_rows":[],"other_c55_config_count":0,"c55_labels":[]}
           with zipfile.ZipFile(sys.argv[1]) as z:
               for info in z.infolist():
                   if info.file_size>262144 or not info.filename.lower().endswith((".ini",".txt",".readme")): continue
@@ -36,7 +36,11 @@ jobs:
                       match=re.fullmatch(r"\s*PhoneType\s+C55[_-]24\s*,\s*([0-9a-fA-FxX, \t]+)\s*",line,re.I)
                       if match and len(out["c55_fw24_numeric_config_rows"])<8:
                           out["c55_fw24_numeric_config_rows"].append(match[1].strip())
-                      else: out["other_c55_config_count"]+=1
+                      else:
+                          out["other_c55_config_count"]+=1
+                          label=re.search(r"(?i)\bC55(?:[_-]\d{1,3})?\b",line)
+                          if label and len(out["c55_labels"])<16:
+                              out["c55_labels"].append({"label":label[0].upper(),"phone_type_keyword":bool(re.search(r"(?i)\bPhoneType\b",line))})
           print(json.dumps(out,indent=2))
           pathlib.Path("public-language-config.json").write_text(json.dumps(out,indent=2))
           PY
