@@ -39,6 +39,11 @@ jobs:
         run: |
           python -c 'import sys;sys.path.insert(0,"egold/diagnostics");from other_egold_cold import summarize_display_memory_map as f;s=f("FlatView #0\n AS \"memory\", root: system\n 0000000000800000-0000000000ffffff (prio 0, romd): cfi-flash[synthetic][0]\n");assert not s["ambiguous"] and all(x["ordinary_cfi_romd"] and x["high_8m_linear_consistent"] for x in s["matches"])'
           if ($LASTEXITCODE -ne 0) { throw "Display topology fixture failed" }
+      - name: Verify lower window topology classification (synthetic)
+        shell: pwsh
+        run: |
+          python -c 'import sys;sys.path.insert(0,"egold/diagnostics");from other_egold_cold import summarize_display_memory_map as f;s=f("FlatView #0\n AS \"memory\", root: system\n 0000000000000000-000000000000ffff (prio 0, rom): synthetic-overlay\n 0000000000010000-00000000007fffff (prio 0, romd): cfi-flash[synthetic][0] @0000000000010000\n 0000000000800000-0000000000ffffff (prio 0, romd): cfi-flash[synthetic][0]\n",True);t=s["low_topology"];assert s["full_linear"] and t["valid"] and t["mapped_bytes"]==0x800000 and t["linear_cfi_bytes"]==0x7f0000 and t["known_low_pc_unambiguous"] and all(x["low_linear_consistent"] for x in t["known_low_pc_matches"])'
+          if ($LASTEXITCODE -ne 0) { throw "Lower topology fixture failed" }
       - name: Verify IRQ coverage, incomplete intervals and repeated service prefixes
         run: python egold/diagnostics/test_lcd_call_trace.py
       - name: Validate the native CPU sequence before downloading the reference
@@ -52,7 +57,7 @@ jobs:
           $root = "dist/Siemens-EGold-0.121-new-upstream-win-x64"
           python egold/diagnostics/test_lcd_native_calls.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "CPU fixture failed" }
-      - name: C55 FW24 compare IC41 intervals with and without LCD transfer onset
+      - name: C55 FW24 lower address topology classification near LCD
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
