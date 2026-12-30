@@ -75,7 +75,7 @@ edit("hw/ifx16/mailbox/pmb7850_mailbox.c",[
             break;
         }
         case MBOX_DSP_CTRL:pmb7850_oak_control_write(&s->oak,value);break;
-        case MBOX_CLK_REQ:s->oak.clock_req=value&7;break;
+        case MBOX_CLK_REQ:s->oak.clock_req=value&7;pmb7850_oak_run(&s->oak);break;
         case MBOX_SEMS:pmb7850_dsp_sem_request(s->oak.real,0,value);break;
         case MBOX_SEMR:pmb7850_dsp_sem_release(s->oak.real,0,value);break;
         default:break;
