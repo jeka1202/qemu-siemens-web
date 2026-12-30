@@ -3,8 +3,10 @@ import json
 import unittest
 
 from collections import Counter
-from lcd_call_trace import (BASE, GAP, Page, collect, compare, dispatches, edge, entrance, entry_boundary, public_result,
-                            scopes, trace_pc, verify_image)
+from lcd_call_trace import (
+    BASE, GAP, Interrupt, Page, collect, compare, covering_interrupts, dispatches,
+    edge, entrance, entry_boundary, public_result, scopes, trace_pc, verify_image,
+)
 
 
 def tr(pc, flags=0, cflags=0x201):
@@ -90,6 +92,31 @@ class TestLCD(unittest.TestCase):
         actual = compare(*collect(dispatches(indices, Counter())), image)
         self.assertEqual(actual["rasters"][0]["cd"]["pages_with_continuous_pairs"], 0)
 
+    def test_irq_can_cover_a_display_anchor(self):
+        code = bytearray(96)
+        code[0:4] = code[8:12] = bytes.fromhex("ca002000")
+        code[48:50] = bytes.fromhex("fb00")
+        trace = [BASE+i for i in (0, 32, 34, 40, 48, 36, 4, 50, 52, 54,
+                                  8, 32, 34, 40, 50, 52, 48, 36, 12, 54)]
+        trace[3] = trace[13] = 4*41
+        pages = [[Page(7, 8, 9, 0)], [Page(14, 15, 19, 1)]]
+        irqs = {3: Interrupt(41, BASE+36), 13: Interrupt(41, BASE+36)}
+        def result():
+            return covering_interrupts(trace, irqs, code, BASE, pages, (0, 10))
+        r = result()
+        self.assertTrue(r["same_path_to_first_irq"] and r["same_expected_resume"])
+        self.assertEqual([x["cd"]["IC41"] for x in r["rasters"]], [0, 1])
+        self.assertEqual([x["first_irq"]["cd_before_resume"] for x in r["rasters"]], [False, True])
+        self.assertFalse(r["rasters"][1]["first_irq"]["last_route_before_resume"])
+        trace[17] = BASE+38
+        self.assertFalse(result()["rasters"][1]["first_irq"]["reti_resume_match"])
+        self.assertEqual(result()["rasters"][1]["cd"]["IC41"], 0)
+
+    def test_irq_marker_input(self):
+        _, lines = synthetic()
+        _, irqs, _ = collect(["c166: interrupt 41 at 800020, level 1"] + lines)
+        self.assertEqual(irqs[0], Interrupt(41, BASE+32))
+
     def test_display_entry_boundary(self):
         def classify(op, interrupts=((), ()), origin=BASE, target=BASE+4):
             image = bytes([op, 1]) + bytes(12)
@@ -157,7 +184,7 @@ class TestLCD(unittest.TestCase):
         trace = [BASE+n for n in (0, 32, 48, 34, 36, 4)]
         pages = [Page(1, 3, 3, 0)]
         for expected, strict in ((BASE+34, True), (BASE+38, False)):
-            pairs, _, _ = scopes(trace, {2: expected}, pages, code, BASE)
+            pairs, _, _ = scopes(trace, {2: Interrupt(41, expected)}, pages, code, BASE)
             self.assertEqual([ok for c, ok in pairs[1]], [strict])
         trace[-1] += 2
         self.assertFalse(scopes(trace, {}, pages, code, BASE)[0][1])

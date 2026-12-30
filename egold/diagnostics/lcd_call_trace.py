@@ -99,12 +99,18 @@ def edge(image, base, pc, dest):
     return ("step" if conditional and dest == cont else "gap"), 0
 
 
-IRQ = re.compile(r"c166: interrupt \d+ at ([0-9a-fA-F]{6}), level \d+")
+IRQ = re.compile(r"c166: interrupt (\d+) at ([0-9a-fA-F]{6}), level \d+")
 CD = re.compile(r"egold-pcf8812-cd command=([01])\b")
 ROUTE = re.compile(r"egold-pcf8812-route selected=1 command=0 reset=0 framed=0 words=1\b")
 MARK = re.compile(r"egold-pcf8812-aggregate bytes=(\d+) virtual_ns=(\d+)\b")
 LIMIT = 2_000_000
 CONTEXT = 32768
+
+
+@dataclass(frozen=True)
+class Interrupt:
+    vector: int
+    resume: int
 
 
 @dataclass(frozen=True)
@@ -184,7 +190,7 @@ def collect(lines):
         elif "c166: interrupt " in line:
             m = IRQ.search(line)
             if m:
-                irqs[len(pcs)] = int(m[1], 16)
+                irqs[len(pcs)] = Interrupt(int(m[1]), int(m[2], 16))
             else:
                 pcs.append(GAP)
         elif "c166: trap " in line:
@@ -239,7 +245,7 @@ def snapshot(stats):
     return tuple(stats[key] for key in METRICS)
 
 
-def irq_spans(pcs, irqs, image, base, begin, end, anchors):
+def irq_spans(pcs, irqs, image, base, begin, end, anchors, exits=None):
     """Join an interrupted edge only across RETI to the logged resume PC.
 
     Never elide a display anchor. Low/unknown RETI sites, context switches
@@ -249,12 +255,14 @@ def irq_spans(pcs, irqs, image, base, begin, end, anchors):
     pending = []
     for i in range(begin, end - 1):
         if i in irqs:
-            pending.append((i, irqs[i]))
+            pending.append((i, irqs[i].resume))
         if not pending:
             continue
         off = pcs[i] - base
         if 0 <= off < len(image) and image[off] == 0xfb:
             start, expected = pending.pop()
+            if exits is not None:
+                exits[start] = i+1
             if pcs[i + 1] == expected and not any(start <= a <= i for a in anchors):
                 skips[start] = i + 1
             else:
@@ -505,6 +513,83 @@ def entry_boundary(paths, interrupts, continuations, image, base, pcs, pair):
     return result
 
 
+def irq_class(vector):
+    if vector == 41:
+        return "IC41"
+    if vector in (45, 46, 47):
+        return "SSC"
+    if vector in (64, 65):
+        return "TPU"
+    return "other"
+
+
+def covering_interrupts(pcs, irqs, image, base, pair, starts):
+    """Look beyond C/D for RETI. Do not erase any handlers from the LCD path.
+
+    Distinguish a cross-anchor interrupt from a failed context restore.
+    Require an observed high-window RETI, properly nested IRQ markers and
+    the exact expected PC as the very next accepted one-instruction TB.
+    """
+    rows = []
+    first = []
+    for group, start in zip(pair, starts):
+        page = group[0]
+        begin = max(0, page.cd - CONTEXT)
+        end = min(len(pcs), group[-1].last + CONTEXT + 1)
+        exits = {}
+        complete = irq_spans(pcs, irqs, image, base, begin, end, set(), exits)
+        row = {}
+        for label in ("cd", "first", "last"):
+            anchors = [getattr(p, label) for p in group]
+            row[label] = {category: sum(
+                any(lo <= a < hi and irq_class(irqs[lo].vector) == category
+                    for lo, hi in complete.items()) for a in anchors)
+                for category in ("IC41", "SSC", "TPU", "other")}
+        # Find the first actual IRQ inside the candidate entry, before either
+        # its own continuation or the first CD. Do not require equal vectors.
+        _, cont = edge(image, base, pcs[start], pcs[start+1])
+        limit = next((i for i in range(start+1, end) if pcs[i] == cont), end)
+        irq = next((i for i in range(start+1, min(limit, page.cd+1)) if i in irqs), None)
+        first.append(irq)
+        if irq is not None:
+            event = irqs[irq]
+            resume = complete.get(irq)
+            observed = exits.get(irq)
+            later = next((k for k in range(irq+1, end) if pcs[k] == event.resume), None)
+            row["first_irq"] = {
+                "category": irq_class(event.vector),
+                "entry_offset": irq-start-1,
+                "vector_at_standard_stride": pcs[irq] == event.vector*4,
+                "reti_resume_match": resume is not None,
+                "nested_marker_reti_observed": observed is not None,
+                "reti_before_cd": observed is not None and observed <= page.cd,
+                "expected_resume_seen_before_cd": later is not None and later <= page.cd,
+                "expected_resume_seen_after_cd": later is not None and later > page.cd,
+                "expected_resume_follows_reti": (
+                    later is not None and base <= pcs[later-1] < base+len(image)
+                    and image[pcs[later-1]-base] == 0xfb),
+                "other_reti_to_expected_resume": (
+                    observed is not None and later is not None and later > observed
+                    and base <= pcs[later-1] < base+len(image) and image[pcs[later-1]-base] == 0xfb),
+                "resume_before_continuation": resume is not None and resume < limit < end,
+                "cd_before_resume": resume is not None and page.cd < resume,
+                "first_route_before_resume": resume is not None and page.first < resume,
+                "last_route_before_resume": resume is not None and page.last < resume,
+                "nested_entries": sum(irq < k < resume for k in irqs) if resume is not None else None,
+            }
+        rows.append(row)
+    result = {"rasters": rows}
+    if None not in first:
+        a, b = first
+        result["same_vector"] = irqs[a].vector == irqs[b].vector
+        result["same_expected_resume"] = irqs[a].resume == irqs[b].resume
+        result["same_pre_irq_source"] = pcs[a-1] == pcs[b-1] != GAP
+        result["same_path_to_first_irq"] = (
+            GAP not in pcs[starts[0]+1:a] and
+            pcs[starts[0]+1:a] == pcs[starts[1]+1:b])
+    return result
+
+
 def compare_entrances(pcs, irqs, image, base, pair, histories, windows):
     """Predeclared selection: one direct target, different sites, both LCD
     anchors inside a second-raster candidate. Do not presume the first call
@@ -523,6 +608,7 @@ def compare_entrances(pcs, irqs, image, base, pair, histories, windows):
     if len(options) != 1:
         return result
     a, b, target = options[0]
+    result["interrupt_coverage"] = covering_interrupts(pcs, irqs, image, base, pair, (a, b))
     result["second_pre_cd_target_hits"] = sum(e[1] == target for e in right)
     rows = []
     paths = []
