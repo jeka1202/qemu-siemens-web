@@ -601,7 +601,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                                       "preceding_tbs":previous,"following_tbs":following,
                                       "warning":"actual executed TB order only, not data dependency"})
                 report["pmic_rxb_paths"]=paths
-                report["pmic_result_lifetime"]={"events":pmic_lifetime,"cap_reached":len(pmic_lifetime)>=15,"note":"first normal data read and ordinary overwrite at the same private address before 600 ms; excludes alias, PEC and odd-word helper access"}
+                report["pmic_result_lifetime"]={"events":pmic_lifetime,"cap_reached":len(pmic_lifetime)>=15,"note":"first normal data read and ordinary overwrite at the same canonical local-SRAM backing offset before 600 ms; includes ordinary aliases but excludes PEC and odd-word helper access"}
                 report["pmic_rxb_sources"]=[{"register":row["register"],"rxb_ns":row["rxb_ns"],
                     "instructions":[x for x in pmic_insns if row["rxb_ns"]-1000<=x["virtual_ns"]<=row["rxb_ns"]+20000][:128],
                     "writes":[x for x in pmic_writes if row["rxb_ns"]-1000<=x["virtual_ns"]<=row["rxb_ns"]+20000][:128],
