@@ -1,0 +1,36 @@
+name: E-Gold C55 0.125 ordinary array audit
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-array-audit.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  array:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.125-new-upstream-win-x64
+          run-id: 52786939764
+          github-token: ${{ github.token }}
+      - name: Frozen binary and independent ordinary read-only fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = "Siemens-EGold-0.125-new-upstream-win-x64.zip"
+          $expected = (Get-Content "$zip.sha256").Split(' ')[0]
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Artifact checksum mismatch" }
+          Expand-Archive $zip dist
+          $root = "dist/Siemens-EGold-0.125-new-upstream-win-x64"
+          python egold/nor/test_j3_full_array.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Ordinary array audit failed" }
