@@ -52,6 +52,19 @@ jobs:
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Artifact mismatch" }
           Expand-Archive $zip dist
           $root='dist/Siemens-EGold-0.125-new-upstream-win-x64'
+          $summary=@'
+          import json,collections,pathlib,hashlib
+          for name,p,expected in (('A55','a55.bin','7e7b1eb018dc2eb26dd41fda3565fab0f12d368a833825c0b189bb42394afe61'),('MC60','mc60/MC60lg91Sw10_00-100_FF.bin','7dcd3fb27c56109450deb28f4a9a4b68fe83dae26587601aaa66f592e1398bdb')):
+              d=json.loads(pathlib.Path(name.lower()+'-private.json').read_text())[0]
+              assert d.get('unchanged_image') and hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==expected
+              counts=collections.Counter()
+              for (phase,addr,rw,pc),count in d.get('target_sites',[]):
+                  if addr in ('f1d4','ffd8','ffda') and rw in ('R','W'):
+                      counts[(addr,rw)]+=count
+              order=[(a,rw) for phase,a,rw,pc in d.get('target_order',[]) if a in ('f1d4','ffd8','ffda') and rw in ('R','W')]
+              print(name,'selected counts',dict(counts),'bounded initial direction order',order[:24],
+                    'host error',bool(d.get('host_stderr_categories')),'LCD accepted bytes',d.get('pcf8812_ddram',{}).get('accepted_bytes_observed'))
+          '@
           try {
             curl.exe -fLsS --retry 1 --max-time 90 -o a55.bin 'https://firmware.center/firmware/Siemens/A55%20%28Piranha%29/Flash%20Files/v.09/ff/SIEMENS%20A55%20LG7%20V9%20-%2000800000.FLS'
             if ($LASTEXITCODE -ne 0 -or (Get-FileHash a55.bin -Algorithm SHA256).Hash.ToLower() -ne '7e7b1eb018dc2eb26dd41fda3565fab0f12d368a833825c0b189bb42394afe61') { throw "A55 mismatch" }
@@ -66,19 +79,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "A55 observer failed" }
             python egold/diagnostics/cross_selected.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60-epson.toml" $mc --model "MC60 FW10 candidate" --chip amd --p6-pulls 3 --p8-14-high @common --report mc60-private.json *> $null
             if ($LASTEXITCODE -ne 0) { throw "MC60 observer failed" }
-            @'
-            import json,collections,pathlib,hashlib
-            for name,p,expected in (('A55','a55.bin','7e7b1eb018dc2eb26dd41fda3565fab0f12d368a833825c0b189bb42394afe61'),('MC60','mc60/MC60lg91Sw10_00-100_FF.bin','7dcd3fb27c56109450deb28f4a9a4b68fe83dae26587601aaa66f592e1398bdb')):
-                d=json.loads(pathlib.Path(name.lower()+'-private.json').read_text())[0]
-                assert d.get('unchanged_image') and hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==expected
-                counts=collections.Counter()
-                for (phase,addr,rw,pc),count in d.get('target_sites',[]):
-                    if addr in ('f1d4','ffd8','ffda') and rw in ('R','W'):
-                        counts[(addr,rw)]+=count
-                order=[(a,rw) for phase,a,rw,pc in d.get('target_order',[]) if a in ('f1d4','ffd8','ffda') and rw in ('R','W')]
-                print(name,'selected counts',dict(counts),'bounded initial direction order',order[:24],
-                      'host error',bool(d.get('host_stderr_categories')),'LCD accepted bytes',d.get('pcf8812_ddram',{}).get('accepted_bytes_observed'))
-            '@ | python -
+            $summary | python -
             if ($LASTEXITCODE -ne 0) { throw "Aggregate comparison failed" }
           } finally {
             Remove-Item -LiteralPath 'a55.bin','mc60.rar','mc60/MC60lg91Sw10_00-100_FF.bin','a55-private.json','mc60-private.json' -Force -ErrorAction SilentlyContinue
