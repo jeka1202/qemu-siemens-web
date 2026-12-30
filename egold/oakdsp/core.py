@@ -263,7 +263,12 @@ class Core:
         if not self.condition(insn.condition): return
         op=insn.mnemonic
         a=self.accumulator(dest.reg)
-        if op in ("clr","clrr","not"):
+        if op in ("shr","shr4","shl","shl4"):
+            count={"shr":-1,"shr4":-4,"shl":1,"shl4":4}[op]
+            value,self.st0=alu.shift(self.st0,a,count,bool(self.st2&0x80))
+        elif op in ("ror","rol"):
+            value,self.st0=alu.rotate(self.st0,a,op=="rol")
+        elif op in ("clr","clrr","not"):
             value=0 if op=="clr" else 0x8000 if op=="clrr" else ~a
             value &= alu.MASK36
             self.st0=alu.update_flags(self.st0,value)
@@ -276,6 +281,77 @@ class Core:
         else:
             raise UnsupportedInstruction("unsupported accumulator modification")
         self.put_acc(dest.reg,value)
+
+    def raw_word(self,operand):
+        # BMU operations read the architectural 16-bit slice, not the
+        # saturated MOV/PUSH data-bus representation.
+        name=operand.reg if operand.kind=="reg" else None
+        if name and name[:2] in self.acc and name[-1] in "LH":
+            return (self.accumulator(name[:2])>>(16 if name.endswith("H") else 0))&MASK
+        return self.read_operand(operand)&MASK
+
+    def shift_instruction(self,insn):
+        op=insn.operands
+        m=insn.mnemonic
+        logical=bool(self.st2&0x80)
+        if m in ("shfc","shfi"):
+            if m=="shfc" and not self.condition(insn.condition): return
+            # AT75C SHFC logical-V table is inconsistent with the general
+            # logical shifter description; keep this variant explicit.
+            if m=="shfc" and logical:
+                raise UnsupportedInstruction("logical SHFC overflow flag not established")
+            value=self.accumulator(op[0].reg)
+        else:
+            value=alu.signed(self.read_operand(op[0]),16)
+        count=alu.signed(self.reg("SV"),16) if m in ("shfc","movs") else op[2].value
+        try:
+            result,flags=alu.shift(self.st0,value,count,logical)
+        except ValueError as e:
+            raise UnsupportedInstruction(str(e)) from e
+        self.st0=flags
+        self.put_acc(op[1].reg,result)
+
+    def exponent_instruction(self,insn):
+        src,dst=insn.operands
+        if src.kind=="reg" and src.reg in self.acc:
+            if src.reg==dst.reg:
+                raise UnsupportedInstruction("EXP same source/destination accumulator")
+            value=self.accumulator(src.reg)
+        else:
+            value=alu.signed(self.raw_word(src),16)<<16
+        exponent=alu.exponent(value)
+        self.write_reg("SV",exponent)
+        if dst.reg!="SV": self.put_acc(dst.reg,exponent)
+
+    def normalize(self,insn):
+        a,pointer=insn.operands
+        if self.st0&N: return
+        if pointer.kind!="indirect" or pointer.mode not in (0,1,2,3):
+            raise UnsupportedInstruction("unsupported NORM pointer")
+        updated=self.modified_pointer(pointer.reg,pointer.mode)
+        result,flags=alu.shift(self.st0,self.accumulator(a.reg),1)
+        if pointer.mode:
+            self._post[pointer.reg]=updated
+            flags=(flags&~R)|(R if updated==0 else 0)
+        self.st0=flags
+        self.put_acc(a.reg,result)
+
+    def test_bits(self,insn):
+        first,second=insn.operands
+        m=insn.mnemonic
+        if m=="tstb":
+            mask=1<<first.value
+            value=self.raw_word(second)
+        elif insn.form.startswith("alm_"):
+            if first.kind=="reg" and first.reg==second.reg+"L":
+                raise UnsupportedInstruction("bit test against own mask register")
+            mask=self.accumulator(second.reg)&MASK
+            value=self.raw_word(first)
+        else:
+            mask=first.value&MASK
+            value=self.raw_word(second)
+        passed=(value&mask)==(0 if m=="tst0" else mask)
+        self.st0=(self.st0&~Z)|(Z if passed else 0)
 
     def multiply(self,insn):
         op=insn.mnemonic
@@ -479,8 +555,20 @@ class Core:
             self.move(insn)
         elif m in ("add","addh","addl","sub","subh","subl","cmp","cmpu","or","xor","and") and len(op)==2:
             self.arithmetic(insn)
-        elif m in ("clr","clrr","not","inc","dec","neg","rnd","pacr") and len(op)==1:
+        elif m in ("clr","clrr","not","inc","dec","neg","rnd","pacr","shr","shr4","shl","shl4","rol","ror") and len(op)==1:
             self.modify_accumulator(insn)
+        elif m in ("shfc","shfi","movs","movsi"):
+            self.shift_instruction(insn)
+        elif m=="exp":
+            self.exponent_instruction(insn)
+        elif m=="norm":
+            self.normalize(insn)
+        elif m in ("tst0","tst1","tstb"):
+            self.test_bits(insn)
+        elif m=="calla":
+            target=self.accumulator(op[0].reg)&MASK
+            self.push(next_pc)
+            next_pc=target
         elif m=="lim" and len(op) in (1,2) and all(o.kind=="reg" and o.reg in ("A0","A1") for o in op):
             source=self.accumulator(op[0].reg)
             result=alu.limit32(source)
