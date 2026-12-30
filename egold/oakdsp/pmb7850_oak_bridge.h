@@ -22,7 +22,8 @@ typedef struct Pmb7850OakBridge {
     OakCPU cpu;
     bool enabled, failed, mask_rom, startup_reported, running;
     int64_t last_module_ns;
-    uint64_t module_remainder;
+    uint64_t module_remainder,run_calls;
+    unsigned last_state;
     PMB7850DSP *real;
     QEMUTimer *timer;
     uint16_t control, clock_req;
