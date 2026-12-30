@@ -556,6 +556,16 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                         # an OTP/protection word, address, serial or payload.
                         for marker,label in (("cmd read devid","Intel ID command"),("cmd read cfi","Intel CFI command"),("vendor id:","Intel manufacturer ID read"),("device id:","Intel device ID read"),("lock status:","Intel lock status read"),(" OTP0 ","Intel protection region 0 read"),(" OTP1 ","Intel protection region 1 read"),("read unknown cfi index","Intel unsupported query"),("is not declared by CFI, ignored","Intel unsupported command")):
                             if marker in line:counts["FLASH "+label]+=1;break
+                        # Distinguish actual array-lock configuration from
+                        # the many read-only lock-status queries. Aggregate
+                        # standard command names only, no values or addresses.
+                        for marker,label in (("cmd block lock or read configuration","ordinary lock/config setup"),
+                            (" lock block ","ordinary block lock"),(" unlock block ","ordinary block unlock"),
+                            (" lock-down block ","ordinary block lock-down"),
+                            ("cmd program word","ordinary word program setup"),("cmd buffered program","ordinary buffer program setup"),
+                            ("cmd block erase","ordinary block erase setup"),("cmd clear status","clear status"),
+                            ("cmd read status","read status"),("cmd suspend","suspend"),("cmd resume","resume")):
+                            if marker in line:counts["FLASH Intel "+label]+=1;break
                         rejected=re.search(r"command ([0-9a-fA-F]+) is not declared by CFI, ignored",line)
                         if rejected:
                             # Expose only known standard flash command classes;
