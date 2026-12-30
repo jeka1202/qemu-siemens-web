@@ -1,4 +1,5 @@
 name: E-Gold C55 0.125 physical indirect branch and stack audit
+# Physical layout.h maps logical SP FD60 into the 512-word stack at F960.
 on:
   push:
     branches: [egold-experimental]
