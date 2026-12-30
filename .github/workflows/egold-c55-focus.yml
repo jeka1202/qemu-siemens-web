@@ -9,10 +9,13 @@ permissions:
   actions: read
 jobs:
   c55:
+    if: github.ref == 'refs/heads/egold-experimental'
     runs-on: windows-2022
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -36,10 +39,9 @@ jobs:
         run: |
           python -c 'import sys;sys.path.insert(0,"egold/diagnostics");from other_egold_cold import summarize_display_memory_map as f;s=f("FlatView #0\n AS \"memory\", root: system\n 0000000000800000-0000000000ffffff (prio 0, romd): cfi-flash[synthetic][0]\n");assert not s["ambiguous"] and all(x["ordinary_cfi_romd"] and x["high_8m_linear_consistent"] for x in s["matches"])'
           if ($LASTEXITCODE -ne 0) { throw "Display topology fixture failed" }
-      - name: Optional OCR
-        continue-on-error: true
-        run: choco install tesseract --no-progress -y
-      - name: Unchanged C55 FW24 fixed display memory topology
+      - name: Check LCD anchors, paired returns and interrupted sequences without firmware
+        run: python egold/diagnostics/test_lcd_call_trace.py
+      - name: Validate the native CPU sequence before downloading the reference
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -48,22 +50,24 @@ jobs:
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Artifact checksum mismatch" }
           Expand-Archive $zip dist
           $root = "dist/Siemens-EGold-0.121-new-upstream-win-x64"
+          python egold/diagnostics/test_lcd_native_calls.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "CPU fixture failed" }
+      - name: C55 FW24 bounded display call and return comparison
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "dist/Siemens-EGold-0.121-new-upstream-win-x64"
           $img = "c55-test.bin"
           $hash = "e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f"
           try {
             curl.exe -fLsS --retry 2 --max-time 90 -o $img 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
             if ($LASTEXITCODE -ne 0 -or (Get-Item $img).Length -ne 8388608 -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Exact C55 reference unavailable" }
-            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 P7.6 RS candidate" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --c55-peripheral-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --capcom2-live-mode --virtual-key-hold --capcom2-itc-trace --capcom2-start-reload --hardware-aggregate --mmio-diff --b102-path --ssc-half-duplex-tx --inspect-frame --display-origin --tcg-cache-mib 32 --host-timeout 120 --report c55-focus-status.json
+            python egold/diagnostics/other_egold_cold.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 P7.6 RS candidate" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --capcom2-start-reload --ssc-half-duplex-tx --lcd-calls --tcg-cache-mib 32 --host-timeout 120 --report c55-focus-status.json
             if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
             $s = (Get-Content c55-focus-status.json -Raw | ConvertFrom-Json)[0]
             if (!$s.unchanged_image -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "Original image changed" }
+            if ($s.host_error -or $s.size_limit -or $s.display.verified_blocks -ne 16) { throw "Incomplete LCD trace" }
+            if (!$s.blank_sample_after_first -or !$s.wrong_software_rgb_match) { throw "Reference rasters not reproduced" }
           } finally {
-            Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $img, "c55-focus-status.json" -Force -ErrorAction SilentlyContinue
           }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: EGold-C55-focus-status-only
-          path: c55-focus-status.json
-          if-no-files-found: ignore
-          retention-days: 7
