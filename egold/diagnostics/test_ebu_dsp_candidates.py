@@ -44,11 +44,18 @@ def run(binary,board,mode):
                 # Device address configuration from the existing synthetic mailbox fixture.
                 ww(0xf018,0x0e82);ww(0xf118,0x14bf)
                 ww(0xf014,0x0ef0);ww(0xf114,0x14bf)
-                start=0xf300;ww(start,0xff0d);reg(0x10,start,4)
+                # Bounded deterministic core execution; a wall-time sleep
+                # under icount may run through the handset watchdog deadline.
+                start=0xf300;end=start+1024
+                for pos in range(start,end+2,2):ww(pos,0x00cc)
+                assert rsp(gs,f"Z0,{end:x},2")=="OK"
+                reg(0x10,start,4)
                 def pulse(command):
                     ww(0xe806,command);ww(0xef3a,1);ww(0xf1b2,1);ww(0xf1b2,0)
                 def advance():
-                    q.call("cont");time.sleep(.05);q.call("stop")
+                    reg(0x10,start,4)
+                    rsp(gs,"c")
+                    assert int.from_bytes(bytes.fromhex(rsp(gs,"p10")),"little")==end
                 pulse(1)
                 check("known command busy",rw(0xef3e)&1,1)
                 advance()
@@ -61,12 +68,13 @@ def run(binary,board,mode):
                 check("unknown transport becomes idle",rw(0xef3e)&1,0)
                 check("unknown command never completed or modified",rw(0xe806),0x1234)
                 q.call("quit")
-        except Exception as e:out["harness_error"]=type(e).__name__
+        except Exception as e:out["harness_error"]=repr(e)
         finally:
             if p.poll() is None:
                 p.terminate()
                 try:p.wait(3)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
+            log.seek(0);out["synthetic_log_tail"]=log.read()[-1000:].decode(errors="replace")
     out["pass"]=bool(out["checks"]) and all(c["pass"] for c in out["checks"].values()) and "harness_error" not in out
     return out
 
