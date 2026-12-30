@@ -260,7 +260,7 @@ def summarize_display_differential(lines):
     result["note"]="Route marker is model transfer, not a retired call; nearest TB is a temporal association. First data route after 816 is a candidate onset, not guaranteed first accepted text pixel."
     return result
 
-def summarize_display_memory_map(text,check_high_window=False):
+def summarize_display_memory_map(text,check_high_window=False,private_low_ranges=None):
     """Classify the three known display TBs and optionally check full CFI coverage.
     No memory contents, register state, raw map, or unrelated ranges exported.
     """
@@ -282,11 +282,23 @@ def summarize_display_memory_map(text,check_high_window=False):
             stop=min(end+1,0x800000)
             ordinary=cfi and m[3] in ("romd","nv-romd","rom","nv-rom")
             low.append((start,stop,cfi,cfi and offset==start,ordinary))
+            if cfi:
+                category="cfi_linear" if offset==start else "cfi_other"
+            elif m[3] in ("ram","ramd","nv-ram","nv-ramd"):
+                category="ram"
+            elif m[3] in ("rom","romd","nv-rom","nv-romd"):
+                category="rom"
+            elif m[3]=="i/o":
+                category="io"
+            else:category="other"
+            if private_low_ranges is not None:
+                private_low_ranges.append((start,stop,category))
+
             for pc in low_pcs:
                 if start<=pc<stop:
                     low_examples.append({"already_observed_pc":hex(pc),"cfi_mapping":cfi,
                         "low_linear_consistent":cfi and pc-start+offset==pc,
-                        "ordinary_cfi_romd":ordinary})
+                        "ordinary_cfi_romd":ordinary,"region_class":category})
         if check_high_window and cfi and offset==start-0x800000 and start<0x1000000:
             linear.append((start,min(end+1,0x1000000)))
         for pc in pcs:
@@ -354,6 +366,7 @@ def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True
     with tempfile.TemporaryDirectory() as d:
         root=pathlib.Path(d);cfg=root/"board.toml";debug=root/"private.log"
         pending_frame_inspections=[]
+        private_low_maps=[]
         config=board.read_text(encoding="utf-8")
         if psram_mib==0.5:
             assert config.count("size = 0x200000")==1
@@ -573,7 +586,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                                     row["after_capture_ns"]=guest_clock()-hold_start
                                     if (display_origin or lcd_calls) and target in (495000000,540000000):
                                         # HMP reports mapping topology, not bytes. Keep only fixed PC classifications.
-                                        row["display_memory_topology"]=summarize_display_memory_map(q.hmp("info mtree -f"),check_high_window=lcd_calls)
+                                        private_snapshot=[]
+                                        row["display_memory_topology"]=summarize_display_memory_map(q.hmp("info mtree -f"),check_high_window=lcd_calls,private_low_ranges=private_snapshot)
+                                        if lcd_calls and row["display_memory_topology"]["low_topology"]["valid"]:
+                                            private_low_maps.append(private_snapshot)
                                         row["topology_observed_after_ns"]=guest_clock()-hold_start
                                         if lcd_calls:
                                             topology=row["display_memory_topology"]
@@ -712,7 +728,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                 report['host_stderr_bytes']=size
             if lcd_calls and debug.exists():
                 with debug.open("r",encoding="utf-8",errors="replace") as stream:
-                    report["lcd_calls"]=lcd.summarize(stream,original)
+                    report["lcd_calls"]=lcd.summarize(stream,original,low_maps=private_low_maps)
                 report["unchanged_image"]=flash.read_bytes()==original
             elif debug.exists():
                 with debug.open('r',encoding='utf-8',errors='replace') as stream:
