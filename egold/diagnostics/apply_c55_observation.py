@@ -463,9 +463,19 @@ static void egold_ancestry_prepend(EGoldAncestry *dest, const EGoldOriginHop *he
     for (unsigned n = 1; n < dest->used; ++n)
         dest->rows[n] = tail->rows[n - 1];
 }
+static bool egold_pmic_selected_tb(uint32_t tb)
+{
+    return (tb >= 0x90a300 && tb < 0x90a800) ||
+           (tb >= 0x944400 && tb < 0x944500);
+}
+static bool egold_pmic_window(uint32_t tb)
+{
+    int64_t ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    return egold_pmic_selected_tb(tb) && ns >= 389900000 && ns <= 390700000;
+}
 static bool egold_selected_source_tb(uint32_t tb)
 {
-    return tb == 0x9219b2 || tb == 0xdbbfae || (tb >= 0x921000 && tb < 0x921200) ||
+    return egold_pmic_selected_tb(tb) || tb == 0x9219b2 || tb == 0xdbbfae || (tb >= 0x921000 && tb < 0x921200) ||
            (tb >= 0x923000 && tb < 0x923800) || (tb >= 0xdc9e00 && tb < 0xdc9f00) || (tb >= 0x86b200 && tb < 0x86b400);
 }
 /* Exclude architectural pointer updates in postincrement/predecrement
@@ -630,6 +640,14 @@ void HELPER(egold_mem_store)(CPUC166State *env, uint32_t addr, uint32_t width, u
             egold_mem_stores[egold_mem_next].ancestry = egold_pending_source.ancestry;
         }
     }
+    if (egold_pmic_window(egold_current_tb) && egold_mem_insn_serial == egold_tb_serial) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-pmic-store virtual_ns=%" PRId64 " serial=%" PRIu64 " pc=%x kind=%u src=%u public=%x writer_pc=%x writer_serial=%" PRIu64 "\\n",
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), egold_tb_serial, egold_mem_insn_pc,
+            egold_mem_stores[egold_mem_next].kind, egold_mem_stores[egold_mem_next].src_kind,
+            egold_mem_stores[egold_mem_next].src_public, egold_mem_stores[egold_mem_next].src_pc,
+            egold_mem_stores[egold_mem_next].src_serial);
+    }
     egold_mem_next = (egold_mem_next + 1) % EGOLD_MEM_RING_CAP;
     if (egold_mem_used < EGOLD_MEM_RING_CAP) ++egold_mem_used;
 }
@@ -645,6 +663,11 @@ void HELPER(egold_mem_insn_begin)(uint32_t pc, uint32_t kind, uint32_t op)
     egold_mem_insn_op = op;
     egold_mem_insn_serial = egold_tb_serial;
     memset(&egold_pending_source, 0, sizeof(egold_pending_source));
+    if (egold_pmic_window(egold_current_tb)) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-pmic-insn virtual_ns=%" PRId64 " serial=%" PRIu64 " pc=%x kind=%u op=%u\\n",
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), egold_tb_serial, pc, kind, op);
+    }
 }
 
 static void egold_source_start(uint32_t pc, unsigned kind)
@@ -660,7 +683,7 @@ static uint32_t egold_source_public_address(uint32_t addr)
     if (addr == 0xe806 || addr == 0xef3a || addr == 0xef3e ||
         addr == 0xf1b2 || addr == 0xffd8 || addr == 0xf1d4 ||
         addr == 0xff9a || addr == 0xf052 || addr == 0xfe6c ||
-        addr == 0xf16c) return addr;
+        addr == 0xf16c || addr == 0xec16) return addr;
     return 0;
 }
 void HELPER(egold_mem_source_sfr)(uint32_t pc, uint32_t addr)
@@ -881,6 +904,14 @@ void HELPER(egold_gpr_write)(void *bank, uint32_t off, uint32_t width, uint32_t 
         }
     }
 
+    if (egold_pmic_window(egold_current_tb) && egold_mem_insn_serial == egold_tb_serial &&
+        egold_mem_insn_pc == pc) {
+        const EGoldOriginHop *hop = &egold_reg_stores[egold_reg_next].hop;
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-pmic-gpr virtual_ns=%" PRId64 " serial=%" PRIu64 " pc=%x kind=%u src=%u public=%x writer_pc=%x writer_serial=%" PRIu64 "\\n",
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), egold_tb_serial, pc,
+            hop->kind, hop->source_kind, hop->public_addr, hop->writer_pc, hop->writer_serial);
+    }
     egold_reg_next = (egold_reg_next + 1) % EGOLD_REG_RING_CAP;
     if (egold_reg_used < EGOLD_REG_RING_CAP) ++egold_reg_used;
     if (!egold_gpr_phase || egold_gpr_truncated) return;
