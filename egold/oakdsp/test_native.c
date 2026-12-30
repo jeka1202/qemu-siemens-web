@@ -158,8 +158,22 @@ static void measured_return_and_pop(void) {
     assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==2);
     assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==2&&cpu.acc[2]==2&&cpu.acc[1]==3);
 }
+static void measured_division_and_maximum(void) {
+    Fixture f;OakCPU cpu;
+    /* Physical golden case 199: 0x7fff / 3 through sixteen DIVS. */
+    const uint16_t div[]={0x0c0f,0x0e00};
+    init(&cpu,&f,div,2);cpu.st1=0x20;cpu.acc[0]=0x7fff;f.shared[0]=3;
+    assert(oak_step(&cpu)==OAK_OK);
+    for(unsigned n=0;n<16;n++)assert(oak_step(&cpu)==OAK_OK);
+    assert(cpu.acc[0]==0x12aaa&&cpu.pc==2);
+    /* Physical golden case 202: MAXD takes 1, latches 0x2000 and decrements. */
+    const uint16_t max[]={0x8070};
+    init(&cpu,&f,max,1);cpu.reg[OAK_REG_R0]=0x2000;f.shared[0]=1;
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==1&&(cpu.st0&0x400));
+    assert(cpu.reg[OAK_REG_R0]==0x1fff&&cpu.reg[OAK_REG_MIXP]==0x2000);
+}
 int main(void) {
-    decode_test();roundtrip();control();alu();additional_isa();irq_context();delayed_return();measured_return_and_pop();
+    decode_test();roundtrip();control();alu();additional_isa();irq_context();delayed_return();measured_return_and_pop();measured_division_and_maximum();
     puts("Native Oak: 65536 first-word classification, shared RAM execution, stack/control, arithmetic and fault atomicity passed");
     return 0;
 }
