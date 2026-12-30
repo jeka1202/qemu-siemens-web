@@ -117,3 +117,15 @@ The earlier 2048-entry window diverges substantially but no condition or cause i
 ## 2026-12-30 13:10 UTC — lower address mapping after Codex audit
 
 [Run 52755390295](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52755390295) passed, identical C55 image and correct reference rasters. Pinned [EBU implementation](https://github.com/siemens-mobile-hacks/qemu-pmb887x/blob/09e814446e3298949f6344800fcb4058496d7aed/hw/ifx16/ebu/ebu.c) maps device aliases by device size. Both HMP flatview samples at 495.340 and 540.367ms show the entire lower 8 MiB mapped, of which exactly 6 MiB has CFI mapping consistent with lower linear alias; 0 ordinary CFI ROMD bytes at the first sample and 6 MiB at the second. Both previously observed lower transfer-adjacent PCs 2869c/286a0 map outside CFI. No raw mapping or contents examined. Thus some lower execution might be ordinary array aliases, but these particular sites are not; the remaining gap is not solved by assuming a simple mirror. Next fixed-schema diagnostic classifies only region types and aggregate counts of actual earlier LCD-window PCs compatible with two topology snapshots, not continuous maps or instruction values. No new Codex task, native executable unchanged.
+
+## 2026-12-30 13:20 UTC — actual lower LCD-window PC categories
+
+[Run 52757000071](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52757000071) passed, original image and RGB intact, 16 accepted blocks. The two fixed lower display-adjacent code PCs resolve to RAM at both 495.578 and 540.751ms snapshots. Neither maps to CFI. Comparing the observed earlier single-instruction TB entries against both snapshots (not asserting uninterrupted mapping), actual counts:
+
+| Window | First high | First RAM | Second high | Second RAM |
+|--:|--:|--:|--:|--:|
+|2048|709|1335|709|1339|
+|8192|6391|1797|4672|3520|
+|32768|30948|1816|26041|6727|
+
+Four rejected entries in each first window, none in second. No low CFI-mirror entries in these sampled windows. This explains why flash-only static instruction decoding cannot reconstruct the continuous path; it does not identify an invalid operation. No runtime memory read or dump. Next opt-in native diagnostic build 0.122 adds only attempted CALL/RET category markers in the lower address range, no PC/target/operand/raw values or guest semantics; synthetic RAM-only CALL/RET fixture first. The marker must be attributed cautiously to an actual trace entry and is not a retired operation. Do not run the original image on it before verified synthetic success. No new Codex task.
