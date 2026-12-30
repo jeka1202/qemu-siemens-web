@@ -448,11 +448,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     pcl=re.search(r"egold-pcl-flashin virtual_ns=(-?\d+) pc=([0-9a-fA-F]+) rw=([RW]) cs0_enabled=([01]) cs1_enabled=([01])",line)
                     if pcl and len(pcl_marks)<64:
                         pcl_marks.append({"virtual_ns":int(pcl[1]),"pc":pcl[2],"rw":pcl[3],"cs0_enabled":bool(int(pcl[4])),"cs1_enabled":bool(int(pcl[5]))})
-                    protection=re.search(r"egold-protection-region-read region=([01]) virtual_ns=(-?\d+)",line)
+                    protection=re.search(r"egold-protection-region-read region=([01]) virtual_ns=(-?\d+)(?: category=(lock|factory|user) configured=([01]))?",line)
                     if protection:
                         counts["FLASH Intel protection region "+protection[1]+" read"]+=1
                         if len(protection_read_marks)<64:
-                            protection_read_marks.append({"region":int(protection[1]),"virtual_ns":int(protection[2])})
+                            protection_read_marks.append({"region":int(protection[1]),"virtual_ns":int(protection[2]),"category":protection[3],"provisioning_configured":bool(int(protection[4])) if protection[4] is not None else None})
                     mark=re.search(r"egold-c55-cc7 virtual_ns=(-?\d+) pc=([0-9a-fA-F]+) code=([0-9a-fA-F]{4})",line)
                     if mark and len(c55_cc7_marks)<64:
                         c55_cc7_marks.append({"virtual_ns":int(mark[1]),"pc":mark[2],"code":mark[3]})
