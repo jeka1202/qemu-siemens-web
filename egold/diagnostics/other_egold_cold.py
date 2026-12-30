@@ -272,33 +272,32 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                             if live_frame_summary and len(report["frames"])<12:
                                 report["frames"].append(sample_live_frame(status,"cc7_change"))
                         now=time.monotonic()
-                        if not released and virtual_key_hold and now>=next_clock_check:
-                            next_clock_check=now+.02
-                            virtual_now=guest_clock()
-                            if virtual_now-hold_start>=700000000:
-                                q.call("qom-set",{"path":key,"property":"power-key","value":False})
-                                report["power_key_release_virtual_ns"]=virtual_now-hold_start;released=True
-                        elif not released and not virtual_key_hold and now-started>=.7:
-                            q.call("qom-set",{"path":key,"property":"power-key","value":False})
-                            released=True
-                        if live_frame_summary and virtual_key_hold and released and "independent_frame" not in report and now>=next_clock_check:
+                        if virtual_key_hold and (not released or (live_frame_summary and "independent_frame" not in report)) and now>=next_clock_check:
                             next_clock_check=now+.02
                             stamp=guest_clock()
-                            if model.startswith("C55 FW24"):
+                            elapsed=stamp-hold_start
+                            if not released and elapsed>=700000000:
+                                q.call("qom-set",{"path":key,"property":"power-key","value":False})
+                                report["power_key_release_virtual_ns"]=elapsed;released=True
+                            if live_frame_summary and model.startswith("C55 FW24") and "independent_frame" not in report:
                                 early=report.setdefault("early_frame_samples",[])
-                                targets=(750000000,1000000000,1250000000)
-                                ready=[target for target in targets if stamp-hold_start>=target and
+                                targets=(495000000,540000000,575000000,650000000,850000000,1250000000)
+                                ready=[target for target in targets if elapsed>=target and
                                        (not early or target>early[-1]["requested_ns"])]
-                                if ready and len(early)<3:
+                                # Never start a pre-release screenshot close to the power-key deadline.
+                                if ready and len(early)<6 and (released or elapsed<675000000):
                                     target=max(ready)
                                     row=sample_live_frame(status,f"virtual_{target//1000000}ms")
                                     row["requested_ns"]=target
-                                    row["before_capture_ns"]=stamp-hold_start
+                                    row["before_capture_ns"]=elapsed
                                     row["after_capture_ns"]=guest_clock()-hold_start
                                     early.append(row)
-                            if stamp-hold_start>=1500000000:
+                            if live_frame_summary and released and "independent_frame" not in report and elapsed>=1500000000:
                                 report["independent_frame"]=sample_live_frame(status,"virtual_1p5s")
-                                report["independent_frame"]["virtual_ns"]=stamp-hold_start
+                                report["independent_frame"]["virtual_ns"]=elapsed
+                        elif not released and not virtual_key_hold and now-started>=.7:
+                            q.call("qom-set",{"path":key,"property":"power-key","value":False})
+                            released=True
                         if builtin_b102_path and not builtin_active and now>=next_builtin_check:
                             next_builtin_check=now+.015
                             if released:
