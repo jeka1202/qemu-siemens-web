@@ -1,5 +1,7 @@
 """Windows CPU fixture with independent RAM instructions and NO flash input."""
 import argparse
+import os
+import re
 import pathlib
 import subprocess
 import tempfile
@@ -20,7 +22,7 @@ EXPECTED = (0xf300, 0xf302, 0xf304, 0xf320, 0xf330, 0xf340, 0xf342,
             0xf334, 0xf322, 0xf308, 0xf30a, 0xf30c)
 
 
-def check(binary, board):
+def check(binary, board, verify_control_kind=False):
     ports = set()
     while len(ports) < 3:
         ports.add(port())
@@ -33,7 +35,10 @@ def check(binary, board):
                "-qtest", f"tcp:127.0.0.1:{tp},server=on,wait=off", "-qtest-log", "NUL",
                "-gdb", f"tcp:127.0.0.1:{gp}", "-d", "int,guest_errors", "-D", str(log),
                "-accel", "tcg,thread=single,vcpu-timers=on,tb-size=32"]
-        p = subprocess.Popen(cmd, cwd=binary.resolve().parent,
+        env=os.environ.copy()
+        env.pop("EGOLD_DISPLAY_CONTROL_KIND",None)
+        if verify_control_kind:env["EGOLD_DISPLAY_CONTROL_KIND"]="1"
+        p = subprocess.Popen(cmd, cwd=binary.resolve().parent, env=env,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             with connect_tcp(qp, p) as qs, connect_tcp(tp, p) as ts, connect_tcp(gp, p) as gs:
@@ -77,8 +82,11 @@ def check(binary, board):
                 p.wait()
         with log.open(encoding="utf-8", errors="replace") as stream:
             observed = []
+            observed_kinds=[]
             parsed = single = correct = 0
             for line in stream:
+                m=re.fullmatch(r"egold-display-control kind=([0-8])\s*",line)
+                if m:observed_kinds.append(int(m[1]))
                 if "Trace " in line:
                     m = TRACE.search(line)
                     if m:
@@ -111,11 +119,16 @@ def check(binary, board):
         if calls or events != ["CALLA", "CALLR", "CALLS", "RETS", "RET", "RET"]:
             raise RuntimeError("synthetic event mismatch")
         print("Synthetic C166: 12 consecutive dispatches, three nested calls and returns verified")
+        if verify_control_kind:
+            if observed_kinds != [0,1,2,6,5,5]:
+                raise RuntimeError("runtime control category fixture mismatch")
+            print("Synthetic low-address runtime CALL/RET categories: six expected events verified")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=pathlib.Path)
     parser.add_argument("board", type=pathlib.Path)
+    parser.add_argument("--verify-control-kind",action="store_true")
     args = parser.parse_args()
-    check(args.binary, args.board)
+    check(args.binary, args.board,args.verify_control_kind)
