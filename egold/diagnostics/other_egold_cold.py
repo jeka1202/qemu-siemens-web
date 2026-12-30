@@ -102,6 +102,60 @@ def summarize_display_trace(lines):
             "rows":rows,"rows_truncated":matched>len(rows),
             "note":"Nearest executed TB before LCD marker; temporal association only, not a call stack or resource cross-reference."}
 
+def summarize_display_differential(lines):
+    """Associate existing native LCD route events with bounded TB histories.
+    No guest register, stack, memory, operand, instruction bytes, or raw log output.
+    The ring contains TB-entry PCs, not 100000 retired instructions.
+    """
+    from collections import deque
+    recent=deque(maxlen=100000)
+    last_count=0;total=0;anchors={};marks={};route_pcs={0:Counter(),1:Counter()}
+    candidate_routes={0:0,1:0}
+    for line in lines:
+        m=re.search(r"\bTrace\s+\d+:\s+\S+\s+\[[0-9a-fA-F]+/([0-9a-fA-F]+)/",line)
+        if m:
+            pc=int(m[1],16)
+            if pc<=0xffffff:
+                recent.append(pc);total+=1
+            continue
+        m=re.search(r"\begold-pcf8812-aggregate bytes=(\d+) virtual_ns=(-?\d+)\b",line)
+        if m:
+            last_count,ns=map(int,m.groups())
+            if last_count in (102,816,918,1632):
+                marks[str(last_count)]={"virtual_ns":ns,"trace_entries":total}
+            continue
+        m=re.search(r"\begold-pcf8812-route selected=1 command=0 reset=0 framed=[012] words=(\d+)\b",line)
+        if not m or not recent or not (0<int(m[1])<=1024) or last_count>=1632:continue
+        phase=0 if last_count<816 else 1
+        candidate_routes[phase]+=1
+        route_pcs[phase][recent[-1]]+=1
+        if phase not in anchors:
+            anchors[phase]={"trace_entries":total,"history":list(recent)}
+    result={"ring_capacity_tb_entries":100000,"trace_entries":total,"raster_markers":marks,
+            "selected_data_route_counts":[candidate_routes[0],candidate_routes[1]],
+            "first_route_anchors":[]}
+    for phase in (0,1):
+        if phase not in anchors:continue
+        h=anchors[phase]["history"]
+        result["first_route_anchors"].append({"raster_candidate":phase+1,
+          "trace_entries":anchors[phase]["trace_entries"],"retained_tb_entries":len(h),
+          "unique_tb_count":len(set(h)),"nearest_tb_pc":hex(h[-1])})
+    if len(anchors)==2:
+        a,b=(anchors[i]["history"] for i in (0,1))
+        suffix=0
+        for x,y in zip(reversed(a),reversed(b)):
+            if x!=y:break
+            suffix+=1
+        common=set(a)&set(b)
+        result["anchor_comparison"]={"exact_common_suffix_tb_entries":suffix,
+          "shared_unique_tb_count":len(common),"first_only_unique_tb_count":len(set(a)-common),
+          "second_only_unique_tb_count":len(set(b)-common)}
+        shared=set(route_pcs[0])&set(route_pcs[1])
+        common_routes=sorted(shared,key=lambda p:(-min(route_pcs[0][p],route_pcs[1][p]),p))[:8]
+        result["shared_route_predecessors"]=[{"tb_pc":hex(p),"first_count":route_pcs[0][p],"second_count":route_pcs[1][p]} for p in common_routes]
+    result["note"]="Route marker is model transfer, not a retired call; nearest TB is a temporal association. First data route after 816 is a candidate onset, not guaranteed first accepted text pixel."
+    return result
+
 def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False,gpio_i2c=False,p8_14_high=False,poll_status_live=False,secsi_alias=False,p7_10_low=False,p7_12_high=False,p7_13_high=False,c55_bus_break=False,c55_sram_cs2=False,narrow_cc7_trace=False,c55_peripheral_trace=False,c55_pcl_gate=False,vcpu_timers=False,live_frame_summary=False,capcom2_live_mode=False,virtual_key_hold=False,capcom2_itc_trace=False,capcom2_start_reload=False,hardware_aggregate=False,mmio_diff=False,b102_path=False,builtin_b102_path=False,ssc_half_duplex_tx=False,inspect_frame=False,capture_dir=None,tcg_cache_mib=0,host_timeout=30,native_i2c=False,native_flash=False,j3a_timing_reference=False,display_origin=False):
     if capture_dir and os.environ.get("GITHUB_ACTIONS")=="true":raise ValueError("raw frame capture is local only")
     if capture_dir:capture_dir.mkdir(parents=True,exist_ok=True)
@@ -461,6 +515,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                 if display_origin:
                     with debug.open('r',encoding='utf-8',errors='replace') as stream:
                         report["display_trace"]=summarize_display_trace(stream)
+                    with debug.open('r',encoding='utf-8',errors='replace') as stream:
+                        report["display_differential"]=summarize_display_differential(stream)
                 if mmio_diff:
                     with debug.open('r',encoding='utf-8',errors='replace') as stream:
                         events,lost=parse_mmio(stream)
