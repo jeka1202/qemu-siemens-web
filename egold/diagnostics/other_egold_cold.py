@@ -110,6 +110,20 @@ def summarize_display_differential(lines):
     from collections import deque
     recent=deque(maxlen=100000)
     last_count=0;total=0;anchors={};marks={};route_pcs={0:Counter(),1:Counter()}
+    # Existing public model event labels only, no MMIO addresses/values or
+    # protected contents. Match timestamps in log order to TB ordinals.
+    events=deque(maxlen=65536);event_dropped=0
+    patterns=(
+      ("NOR_program_setup",re.compile(r"egold-nor-program ns=(-?\d+) event=setup\b")),
+      ("NOR_program_submit",re.compile(r"egold-nor-program ns=(-?\d+) event=submit\b")),
+      ("NOR_program_complete",re.compile(r"egold-nor-program ns=(-?\d+) event=complete\b")),
+      ("NOR_separate_region_read",re.compile(r"egold-protection-region-read region=[01] virtual_ns=(-?\d+)\b")),
+      ("PMIC_access",re.compile(r"egold-pmic-access virtual_ns=(-?\d+)\b")),
+      ("SSC_transfer",re.compile(r"egold-ssc-dispatch route=[0123] bits=\d+ virtual_ns=(-?\d+)\b")),
+      ("XBUS_cpu_access",re.compile(r"egold-xbus-cpu ns=(\d+)\b")),
+      ("public_mmio_access",re.compile(r"egold-mmio ns=(\d+)\b")),
+    )
+
     candidate_routes={0:0,1:0}
     for line in lines:
         m=re.search(r"\bTrace\s+\d+:\s+\S+\s+\[[0-9a-fA-F]+/([0-9a-fA-F]+)/",line)
@@ -118,6 +132,13 @@ def summarize_display_differential(lines):
             if pc<=0xffffff:
                 recent.append(pc);total+=1
             continue
+        if recent:
+            for category,pattern in patterns:
+                em=pattern.search(line)
+                if em:
+                    if len(events)==events.maxlen:event_dropped+=1
+                    events.append((total,category,int(em[1])))
+                    break
         m=re.search(r"\begold-pcf8812-aggregate bytes=(\d+) virtual_ns=(-?\d+)\b",line)
         if m:
             last_count,ns=map(int,m.groups())
@@ -130,7 +151,18 @@ def summarize_display_differential(lines):
         candidate_routes[phase]+=1
         route_pcs[phase][recent[-1]]+=1
         if phase not in anchors:
-            anchors[phase]={"trace_entries":total,"history":list(recent)}
+            windows=[]
+            for width in (512,2048,8192,32768,100000):
+                n=min(width,len(recent));lo=total-n
+                observed={}
+                for ordinal,category,ns in events:
+                    if not lo<ordinal<=total:continue
+                    row=observed.setdefault(category,{"count":0,"first_ns":ns,"last_ns":ns})
+                    row["count"]+=1
+                    row["last_ns"]=ns
+                windows.append({"requested_tb_entries":width,"retained_tb_entries":n,"categories":observed})
+            anchors[phase]={"trace_entries":total,"history":list(recent),
+                            "event_windows":windows,"event_ring_evictions":event_dropped}
     result={"ring_capacity_tb_entries":100000,"trace_entries":total,"raster_markers":marks,
             "selected_data_route_counts":[candidate_routes[0],candidate_routes[1]],
             "first_route_anchors":[]}
@@ -139,7 +171,9 @@ def summarize_display_differential(lines):
         h=anchors[phase]["history"]
         result["first_route_anchors"].append({"raster_candidate":phase+1,
           "trace_entries":anchors[phase]["trace_entries"],"retained_tb_entries":len(h),
-          "unique_tb_count":len(set(h)),"nearest_tb_pc":hex(h[-1])})
+          "unique_tb_count":len(set(h)),"nearest_tb_pc":hex(h[-1]),
+          "existing_event_windows":anchors[phase]["event_windows"],
+          "event_ring_evictions":anchors[phase]["event_ring_evictions"]})
     if len(anchors)==2:
         a,b=(anchors[i]["history"] for i in (0,1))
         suffix=0
