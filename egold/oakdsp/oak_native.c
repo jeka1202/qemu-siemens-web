@@ -299,7 +299,7 @@ static OakResult shift_instruction(OakCPU *s,const OakInstruction *i) {
     int count;uint64_t v,result;OakResult r;
     if(i->op==OAK_SHFC||i->op==OAK_SHFI) {
         if(i->op==OAK_SHFC&&!condition(s,i->cond))return OAK_OK;
-        if(i->op==OAK_SHFC&&logical)return OAK_UNSUPPORTED;
+        /* Physical logical SHFC cases use the documented logical shifter. */
         int a=acc_index(o[0].reg);if(a<0)return OAK_UNSUPPORTED;
         v=s->acc[a];
     } else {
