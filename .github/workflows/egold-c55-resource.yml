@@ -1,0 +1,31 @@
+name: E-Gold C55 public LCD resource candidates
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-resource.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  static-resource:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read-only public-text candidate counts
+        shell: bash
+        run: |
+          set -eu
+          python egold/diagnostics/c55_display_resource.py
+          img="$(mktemp)"
+          trap 'rm -f "$img"' EXIT
+          curl -fLsS --retry 2 --max-time 90 -o "$img" 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
+          python egold/diagnostics/c55_display_resource.py "$img" --sha256 e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f --report resource-status.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: C55-public-text-candidate-counts
+          path: resource-status.json
+          retention-days: 7
