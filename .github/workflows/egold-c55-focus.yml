@@ -49,7 +49,7 @@ jobs:
         run: |
           python -c "import sys;sys.path.insert(0,'egold/diagnostics');from lcd_call_trace import summarize_lower_window_coverage as f,GAP;from types import SimpleNamespace;pages=[SimpleNamespace(cd=4)]*8+[SimpleNamespace(cd=8)]*8;maps=[[(0,0x200000,'ram'),(0x200000,0x800000,'cfi_linear')]]*2;r=f([0x10000,0x300000,0x900000,GAP]*2,pages,maps);assert r['available'] and r['windows'][0]['classes']=={'ram':1,'cfi_linear':1,'high_window':1,'rejected':1} and r['windows'][3]['classes']['ram']==2"
           if ($LASTEXITCODE -ne 0) { throw "Lower window classification fixture failed" }
-      - name: Verify IRQ coverage, incomplete intervals and repeated service prefixes
+      - name: Verify IRQ coverage, RAM return endpoints and repeated service prefixes
         run: python egold/diagnostics/test_lcd_call_trace.py
       - name: Validate the native CPU sequence before downloading the reference
         shell: pwsh
@@ -62,7 +62,7 @@ jobs:
           $root = "dist/Siemens-EGold-0.122-new-upstream-win-x64"
           python egold/diagnostics/test_lcd_native_calls.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --verify-control-kind
           if ($LASTEXITCODE -ne 0) { throw "CPU fixture failed" }
-      - name: C55 FW24 fixed runtime CALL/RET categories in earlier display windows
+      - name: C55 FW24 verified display-adjacent RAM return endpoint candidates
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
