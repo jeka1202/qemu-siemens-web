@@ -20,7 +20,7 @@ typedef struct Pmb7850OakBridge {
     uint16_t *program, *data, *initial_data;
     size_t program_words, data_words;
     OakCPU cpu;
-    bool enabled, failed, mask_rom;
+    bool enabled, failed, mask_rom, startup_reported;
     PMB7850DSP *real;
     QEMUTimer *timer;
     uint16_t control, clock_req;
