@@ -64,7 +64,7 @@ int main(int argc,char **argv) {
     if(!prom||!drom||!images||!gold||np!=0xf000||nd!=0x9000||ng!=CASES*RECORD_WORDS)return 1;
     PMB7850DSP *s=calloc(1,sizeof(*s));if(!s)return 1;
     size_t off=0;unsigned done=0,matched=0,completed_shards=0,stopped_shards=0,diff_shards=0;
-    unsigned stop_type[5]={0};
+    unsigned stop_type[5]={0},field_diffs[RECORD_WORDS]={0};
     for(unsigned sh=0;sh<SHARDS;sh++) {
         Host h={0};
         pmb7850_dsp_init(s,prom,drom,0xa030,shared_read,shared_write,&h);
@@ -101,6 +101,8 @@ int main(int argc,char **argv) {
             if(h.shared[DONE_WORD]!=0xa55a||!all)continue;
             shard_complete++;done++;
             unsigned index=sh*SHARD_CASES+row;
+            for(unsigned j=0;j<RECORD_WORDS;j++)
+                if(h.shared[row*RECORD_WORDS+j]!=gold[index*RECORD_WORDS+j])field_diffs[j]++;
             if(!memcmp(h.shared+row*RECORD_WORDS,gold+index*RECORD_WORDS,
                        RECORD_WORDS*sizeof(uint16_t))){shard_match++;matched++;}
         }
@@ -116,6 +118,9 @@ int main(int argc,char **argv) {
     }
     if(off!=ni){fprintf(stderr,"unconsumed public test input\n");return 1;}
     printf("PHYSICAL_CORPUS total=%u complete=%u exact=%u shards_done=%u shards_stopped=%u diff_shards=%u\n",CASES,done,matched,completed_shards,stopped_shards,diff_shards);
+    printf("PHYSICAL_FIELD_MISMATCHES");
+    for(unsigned j=0;j<RECORD_WORDS;j++)printf(" %u:%u",j,field_diffs[j]);
+    puts("");
     /* Exploratory audit, not an all-instructions acceptance claim. */
     free(s);free(prom);free(drom);free(images);free(gold);return 0;
 }
