@@ -606,6 +606,13 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     "instructions":[x for x in pmic_insns if row["rxb_ns"]-1000<=x["virtual_ns"]<=row["rxb_ns"]+20000][:128],
                     "writes":[x for x in pmic_writes if row["rxb_ns"]-1000<=x["virtual_ns"]<=row["rxb_ns"]+20000][:128],
                     "note":"bounded actual ordinary source metadata, not full value dependence"} for row in paths]
+                life_links=[]
+                for event in pmic_lifetime:
+                    if event["event"]!="store":continue
+                    matches=[row["register"] for row in report["pmic_rxb_sources"]
+                        if any(w["type"]=="store" and w["pc"]=="0x9444c2" and w["virtual_ns"]==event["virtual_ns"] for w in row["writes"])]
+                    life_links.append({"slot":event["slot"],"register":matches[0] if len(matches)==1 else None,"matches":len(matches)})
+                report["pmic_result_lifetime"]["source_links"]=life_links
                 report["pmic_path_observation"]={"retained":len(pmic_path),"cap_reached":len(pmic_path)>=16384,
                     "first_ns":pmic_path[0]["virtual_ns"] if pmic_path else None,
                     "last_ns":pmic_path[-1]["virtual_ns"] if pmic_path else None}
