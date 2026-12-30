@@ -45,6 +45,9 @@ static bool reg_read(const OakCPU *s,unsigned r,uint16_t *out) {
     if(r==OAK_REG_ST0)*out=s->st0;
     else if(r==OAK_REG_ST1)*out=s->st1;
     else if(r==OAK_REG_ST2)*out=s->st2;
+    else if(r==OAK_REG_ICR)*out=s->icr|(s->block_depth?0x10:0);
+    else if(r==OAK_REG_LC)*out=s->block_depth?(uint16_t)(s->blocks[s->block_depth-1].remaining-1):0;
+    else if(r==OAK_REG_REPC)*out=s->repeat_remaining?(uint16_t)(s->repeat_remaining-1):0;
     else if(plain_reg(r))*out=s->reg[r];
     else return false;
     return true;
@@ -53,6 +56,8 @@ static bool reg_write(OakCPU *s,unsigned r,uint16_t v) {
     if(r==OAK_REG_ST0){s->st0=v;s->acc[0]=(s->acc[0]&UINT64_C(0xffffffff))|((uint64_t)(v>>12)<<32);}
     else if(r==OAK_REG_ST1){s->st1=v&0xfcff;s->acc[1]=(s->acc[1]&UINT64_C(0xffffffff))|((uint64_t)(v>>12)<<32);}
     else if(r==OAK_REG_ST2)s->st2=(s->st2&0xec00)|(v&0x03ff);
+    else if(r==OAK_REG_ICR){s->icr=v&15;if(v&0x10)s->block_depth=0;}
+    else if(r==OAK_REG_LC){if(!s->block_depth)return false;s->blocks[s->block_depth-1].remaining=(uint32_t)v+1;}
     else if(plain_reg(r))s->reg[r]=v;
     else return false;
     return true;
@@ -169,7 +174,8 @@ static OakResult move(OakCPU *s,const OakInstruction *i) {
     uint16_t v;OakResult x=bus_word(s,src,&v,false);if(x!=OAK_OK)return x;
     bool high=false;int half=dst->kind==OAK_KIND_REG?half_index(dst->reg,&high):-1;
     if(src->kind==OAK_KIND_IMM&&i->words==1) {
-        if(dst->kind==OAK_KIND_REG&&(plain_reg(dst->reg)||(half>=0&&high)))v=(uint16_t)sign8(v);
+        if(dst->kind==OAK_KIND_REG&&dst->reg==OAK_REG_ICR)v&=31;
+        else if(dst->kind==OAK_KIND_REG&&(plain_reg(dst->reg)||(half>=0&&high)))v=(uint16_t)sign8(v);
         else if(half<0)return OAK_UNSUPPORTED;
     }
     if(d>=0) {
@@ -207,6 +213,45 @@ static OakResult arithmetic(OakCPU *s,const OakInstruction *i) {
     if(op!=OAK_CMP&&op!=OAK_CMPU)put_acc(s,a,v);
     return OAK_OK;
 }
+static OakResult program_address(OakCPU *s,const OakOperand *o,uint16_t *out) {
+    if(o->kind==OAK_KIND_INDIRECT&&o->mode==4) {
+        int a=acc_index(o->reg);
+        if(a>=0&&a<=1){*out=(uint16_t)s->acc[a];return OAK_OK;}
+    }
+    return address(s,o,out);
+}
+static OakResult move_program(OakCPU *s,const OakInstruction *i) {
+    const OakOperand *src=&i->args[0],*dst=&i->args[1];
+    uint16_t a,v;OakResult r;
+    if(i->op==OAK_MOVP) {
+        r=program_address(s,src,&a);if(r!=OAK_OK)return r;
+        if(!s->bus.program_read||!s->bus.program_read(s->bus.opaque,a,&v))return OAK_MEMORY_FAULT;
+        int d=dst->kind==OAK_KIND_REG?acc_index(dst->reg):-1;
+        if(d>=0){uint64_t wide=(uint64_t)sign16(v)&MASK36;update_flags(s,wide,Z|M|N|E);put_acc(s,d,wide);return OAK_OK;}
+        return write_op(s,dst,v);
+    }
+    r=read_op(s,src,&v);if(r!=OAK_OK)return r;
+    r=program_address(s,dst,&a);if(r!=OAK_OK)return r;
+    if(a==s->pc||a==(uint16_t)(s->pc+1))return OAK_UNSUPPORTED;
+    return s->bus.program_write&&s->bus.program_write(s->bus.opaque,a,v)?OAK_OK:OAK_MEMORY_FAULT;
+}
+static OakResult test_bits(OakCPU *s,const OakInstruction *i) {
+    const OakOperand *a=&i->args[0],*b=&i->args[1];
+    uint16_t mask,v;OakResult r;
+    if(i->op==OAK_TSTB) {mask=(uint16_t)(1u<<a->value);r=bus_word(s,b,&v,true);}
+    else if(i->form==OAK_ALM_TST0||i->form==OAK_ALM_TST1) {
+        int ac=acc_index(b->reg);if(ac<0||ac>1)return OAK_UNSUPPORTED;
+        mask=(uint16_t)s->acc[ac];r=bus_word(s,a,&v,true);
+    } else {mask=(uint16_t)a->value;r=bus_word(s,b,&v,true);}
+    if(r!=OAK_OK)return r;
+    s->st0=(s->st0&~Z)|((v&mask)==(i->op==OAK_TST0?0:mask)?Z:0);return OAK_OK;
+}
+static bool loop_control(unsigned op) {
+    switch(op){case OAK_BR:case OAK_BRR:case OAK_CALL:case OAK_CALLR:
+    case OAK_CALLA:case OAK_RET:case OAK_RETS:case OAK_RETI:
+    case OAK_REP:case OAK_BKREP:case OAK_BREAK:case OAK_TRAP:return true;
+    default:return false;}
+}
 static OakResult push(OakCPU *s,uint16_t v) {
     uint16_t a=s->reg[OAK_REG_SP]-1;
     if(!s->bus.data_write||!s->bus.data_write(s->bus.opaque,a,v))return OAK_MEMORY_FAULT;
@@ -228,10 +273,34 @@ OakResult oak_step(OakCPU *cpu) {
     }
     if(e!=OAK_OK)return e;
     OakCPU s=*cpu;uint16_t next=(uint16_t)(s.pc+i.words);
+    uint8_t old_delay=s.delay_slots;
+    bool repeated=s.repeat_remaining&&s.pc==s.repeat_pc;
+    uint8_t old_depth=s.block_depth;
+    if(old_delay&&i.op!=OAK_NOP)return OAK_UNSUPPORTED;
+    if(repeated&&(loop_control(i.op)||i.words!=1))return OAK_UNSUPPORTED;
     unsigned ticks=i.cycles;
     const OakOperand *o=i.args;
     switch(i.op) {
     case OAK_NOP:break;
+    case OAK_REP: {
+        uint16_t count,w;OakInstruction following;
+        if(s.repeat_remaining)return OAK_UNSUPPORTED;
+        e=bus_word(&s,o,&count,true);if(e!=OAK_OK)return e;
+        if(!s.bus.program_read(s.bus.opaque,next,&w))return OAK_MEMORY_FAULT;
+        if(oak_decode(next,w,false,0,&following)!=OAK_OK||following.words!=1||
+           loop_control(following.op))return OAK_UNSUPPORTED;
+        s.repeat_pc=next;s.repeat_remaining=(uint32_t)count+1;break;
+    }
+    case OAK_BKREP: {
+        uint16_t count;
+        if(s.block_depth>=4||i.nargs!=2||o[1].kind!=OAK_KIND_PROGRAM||o[1].value<next)return OAK_UNSUPPORTED;
+        e=bus_word(&s,o,&count,true);if(e!=OAK_OK)return e;
+        OakBlock *b=&s.blocks[s.block_depth++];
+        b->first=next;b->last=(uint16_t)o[1].value;b->remaining=(uint32_t)count+1;break;
+    }
+    case OAK_BREAK:
+        if(!s.block_depth)return OAK_UNSUPPORTED;
+        s.block_depth--;break;
     case OAK_EINT:s.st0|=IE;break;
     case OAK_DINT:s.st0&=~IE;break;
     case OAK_LPG:s.st1=(s.st1&0xff00)|(o[0].value&255);break;
@@ -245,7 +314,19 @@ OakResult oak_step(OakCPU *cpu) {
         break;
     case OAK_MOV:
         if(i.form!=OAK_MOV||i.nargs!=2)return OAK_UNSUPPORTED;
-        e=move(&s,&i);break;
+        if(o[1].kind==OAK_KIND_REG&&o[1].reg==OAK_REG_PC) {
+            uint16_t w0,w1,target;
+            if(repeated||old_delay||!s.bus.program_read(s.bus.opaque,next,&w0)||
+               !s.bus.program_read(s.bus.opaque,(uint16_t)(next+1),&w1)||w0||w1)return OAK_UNSUPPORTED;
+            e=bus_word(&s,o,&target,true);if(e!=OAK_OK)return e;
+            s.delay_pc=target;s.delay_slots=2;
+        }else e=move(&s,&i);
+        break;
+    case OAK_MOVP:case OAK_MOVD:
+        if(i.nargs!=2)return OAK_UNSUPPORTED;
+        e=move_program(&s,&i);break;
+    case OAK_TST0:case OAK_TST1:case OAK_TSTB:
+        e=test_bits(&s,&i);break;
     case OAK_ADD:case OAK_ADDH:case OAK_ADDL:case OAK_SUB:case OAK_SUBH:case OAK_SUBL:
     case OAK_CMP:case OAK_CMPU:case OAK_OR:case OAK_XOR:case OAK_AND:
         e=arithmetic(&s,&i);break;
@@ -305,5 +386,14 @@ OakResult oak_step(OakCPU *cpu) {
     default:return OAK_UNSUPPORTED;
     }
     if(e!=OAK_OK)return e;
+    if(old_delay){s.delay_slots--;if(!s.delay_slots)next=s.delay_pc;}
+    if(repeated&&--s.repeat_remaining)next=s.repeat_pc;
+    if(old_depth&&old_depth==s.block_depth) {
+        OakBlock *b=&s.blocks[s.block_depth-1];
+        if((uint16_t)(s.pc+i.words-1)==b->last) {
+            if(--b->remaining)next=b->first;
+            else s.block_depth--;
+        }
+    }
     s.pc=next;s.cycles+=ticks;*cpu=s;return OAK_OK;
 }
