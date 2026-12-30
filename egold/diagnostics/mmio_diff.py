@@ -15,6 +15,7 @@ def summarize_pcf8812(lines):
     """Payload-free accepted DDRAM byte count across observed reset epochs."""
     explicit_resets=implicit_resets=samples=total=max_epoch=current=0
     select_events=cd_events=route_calls=0
+    ddram_timeline=[]
     route=Counter();ssc_dispatch=Counter();ssc_config=Counter();ssc_config_examples=[]
     pin_state={};pin_last_change={};pin_counts={};gpio_events=timed_bus_dispatches=0
     for line in lines:
@@ -71,13 +72,15 @@ def summarize_pcf8812(lines):
             explicit_resets+=1
             current=0
             continue
-        match=re.search(r"\begold-pcf8812-aggregate bytes=(\d+)\b",line)
+        match=re.search(r"\begold-pcf8812-aggregate bytes=(\d+)(?: virtual_ns=(-?\d+))?\b",line)
         if not match:continue
         count=int(match[1])
         samples+=1
         if count<current:
             implicit_resets+=1
             current=0
+        if match[2] is not None and len(ddram_timeline)<128 and count>current:
+            ddram_timeline.append({"virtual_ns":int(match[2]),"epoch":explicit_resets+implicit_resets,"bytes":count,"delta":count-current})
         total+=count-current
         current=count
         max_epoch=max(max_epoch,count)
@@ -95,7 +98,7 @@ def summarize_pcf8812(lines):
                  "inherited_lcd_pin":(p,b) in known} for p,b in selected],
         "note":"GPIO latch and direction/function in the model at SSC completion. Correlation only; no physical pin assignment."}
     return {"reset_events":explicit_resets,"implicit_counter_resets":implicit_resets,
-            "aggregate_samples":samples,"accepted_bytes_observed":total,
+            "aggregate_samples":samples,"accepted_bytes_observed":total,"ddram_timeline":ddram_timeline,
             "max_bytes_per_observed_epoch":max_epoch,"final_epoch_bytes":current,
             "trace_observed":bool(explicit_resets or samples or route_calls or select_events or cd_events),
             "routing":{"select_transitions":select_events,"cd_transitions":cd_events,"target_calls":route_calls,
