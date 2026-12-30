@@ -478,6 +478,20 @@ class TestDiff(unittest.TestCase):
 
 
 
+    def test_pcf8812_timed_blocks(self):
+        report=summarize_pcf8812(["egold-pcf8812-reset",
+            "egold-pcf8812-aggregate bytes=3 virtual_ns=100",
+            "egold-pcf8812-aggregate bytes=7 virtual_ns=120",
+            "egold-pcf8812-reset",
+            "egold-pcf8812-aggregate bytes=2 virtual_ns=200",
+            "egold-pcf8812-aggregate bytes=2 virtual_ns=210",
+            "egold-pcf8812-aggregate bytes=5"])
+        self.assertEqual(report["accepted_bytes_observed"],12)
+        self.assertEqual(report["ddram_timeline"],[
+            {"virtual_ns":100,"epoch":1,"bytes":3,"delta":3},
+            {"virtual_ns":120,"epoch":1,"bytes":7,"delta":4},
+            {"virtual_ns":200,"epoch":2,"bytes":2,"delta":2}])
+
     def test_pcf8812_aggregate_reset(self):
         report=summarize_pcf8812(["egold-pcf8812-reset","egold-pcf8812-aggregate bytes=3",
                                   "egold-pcf8812-aggregate bytes=7","egold-pcf8812-reset",
