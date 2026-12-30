@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Compare physical fixture after measured accumulator transfer fixes
+      - name: Compare complete hardware records after ST1 fixed-bit and delayed-return corrections
         shell: bash
         run: |
           set -euxo pipefail
