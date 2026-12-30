@@ -1,0 +1,65 @@
+name: E-Gold frozen 0.125 incremental Windows package
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-frozen-delta.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 34514c198e54d7e5eeab60750e0670b09b47195e
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.102-new-upstream-win-x64
+          run-id: 52619004759
+          github-token: ${{ github.token }}
+          path: a
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.125-new-upstream-win-x64
+          run-id: 52786939764
+          github-token: ${{ github.token }}
+          path: b
+      - name: Compare byte-identical files and package changed files only
+        run: |
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          import hashlib, json, zipfile
+          def read_package(folder):
+              z=next(Path(folder).glob('*.zip'))
+              expected=Path(str(z)+'.sha256').read_text().split()[0].lower()
+              assert hashlib.sha256(z.read_bytes()).hexdigest()==expected
+              archive=zipfile.ZipFile(z)
+              files={}
+              for info in archive.infolist():
+                  if info.is_dir(): continue
+                  parts=PurePosixPath(info.filename).parts
+                  assert len(parts)>1 and '..' not in parts and not info.filename.startswith('/')
+                  path='/'.join(parts[1:])
+                  assert path not in files
+                  files[path]=(hashlib.sha256(archive.read(info)).hexdigest(),info)
+              return archive, files
+          old, a=read_package('a')
+          new, b=read_package('b')
+          changed=[p for p in sorted(b) if p not in a or a[p][0]!=b[p][0]]
+          manifest={p:{'sha256':digest,'from_old':p not in changed,'size':info.file_size} for p,(digest,info) in sorted(b.items())}
+          with zipfile.ZipFile('delta-0102-to-0125.zip','w',zipfile.ZIP_DEFLATED,compresslevel=9) as d:
+              for p in changed: d.writestr('changed/'+p,new.read(b[p][1]))
+              d.writestr('manifest.json', json.dumps(manifest,sort_keys=True))
+              for name in ('other_egold_cold.py','c60_identity_boot.py','mmio_diff.py','lcd_call_trace.py'):
+                  d.write(Path('egold/diagnostics')/name,'diagnostics/'+name)
+          print('Total files:',len(b),'Changed:',len(changed),'Delta bytes:',Path('delta-0102-to-0125.zip').stat().st_size)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EGold-0.125-frozen-delta-from-0.102
+          path: delta-0102-to-0125.zip
+          retention-days: 7
