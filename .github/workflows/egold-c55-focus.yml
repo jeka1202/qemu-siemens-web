@@ -21,8 +21,8 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: Siemens-EGold-0.124-new-upstream-win-x64
-          run-id: 52770782239
+          name: Siemens-EGold-0.125-new-upstream-win-x64
+          run-id: 52786939764
           github-token: ${{ github.token }}
       - name: Check screen summary allowlist
         run: python -c "import sys;sys.path.insert(0,'egold/diagnostics');from other_egold_cold import public_screen_acceptance;assert 'synthetic_private_marker' not in str(public_screen_acceptance({'private':'synthetic_private_marker'}))"
@@ -33,11 +33,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $zip = "Siemens-EGold-0.124-new-upstream-win-x64.zip"
+          $zip = "Siemens-EGold-0.125-new-upstream-win-x64.zip"
           $expected = (Get-Content "$zip.sha256").Split(' ')[0]
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Artifact checksum mismatch" }
           Expand-Archive $zip dist
-          $root = "dist/Siemens-EGold-0.124-new-upstream-win-x64"
+          $root = "dist/Siemens-EGold-0.125-new-upstream-win-x64"
           $img = "c55-test.bin"
           $hash = "e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f"
           try {
