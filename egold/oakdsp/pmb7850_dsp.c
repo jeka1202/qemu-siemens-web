@@ -15,7 +15,7 @@ static bool program_read(void *opaque,uint16_t a,uint16_t *v) {
 static bool program_write(void *opaque,uint16_t a,uint16_t v) {
     PMB7850DSP *s=opaque;
     if(a>=PMB7850_PRAM_WORDS)return false;
-    if(a>1)s->pram[a]=v; /* immutable vector ignores writes, as measured */
+    if(a>1){s->pram[a]=v;s->program_writes++;} /* immutable vector ignores writes, as measured */
     return true;
 }
 static bool peripheral_read(PMB7850DSP *s,uint16_t a,uint16_t *v) {
@@ -116,8 +116,10 @@ static bool data_read(void *opaque,uint16_t a,uint16_t *v) {
 static bool data_write(void *opaque,uint16_t a,uint16_t v) {
     PMB7850DSP *s=opaque;
     if(a<PMB7850_XRAM_WORDS)s->xram[a]=v;
-    else if(a>=0xe000&&a<0xe200)
-        return s->shared_write&&s->shared_write(s->shared_opaque,a-0xe000,v);
+    else if(a>=0xe000&&a<0xe200){
+        bool ok=s->shared_write&&s->shared_write(s->shared_opaque,a-0xe000,v);
+        if(ok)s->shared_writes++;return ok;
+    }
     else if(a>=0xf800)s->yram[a-0xf800]=v;
     else if(a>=0xe501&&a<=0xe50c) {
         unsigned n=(a-0xe501)>>2;
@@ -147,6 +149,7 @@ void pmb7850_dsp_reset(PMB7850DSP *s) {
     /* The measured 915 records also all retain ST1 reserved bits 8/9. */
     s->cpu.st1_fixed=0x0300;s->cpu.st1=0x0300;
     s->flags=0;s->debug=0;s->tomcu=0;s->stopped=false;
+    s->instructions=s->pram_instructions=s->program_writes=s->shared_writes=s->host_pulses=s->irq_entries=0;
     memset(s->sem_owner,0,sizeof(s->sem_owner));
     memset(s->sem_wait,0,sizeof(s->sem_wait));
     memset(s->irq_flags,0,sizeof(s->irq_flags));
@@ -172,14 +175,18 @@ void pmb7850_dsp_mcu_clear_flags(PMB7850DSP *s,uint16_t v){s->flags&=~v;}
 void pmb7850_dsp_mcu_pulse(PMB7850DSP *s,unsigned line) {
     if(line<3)s->irq_flags[0]|=1u<<line;
     else if(line==3)s->irq_flags[1]|=1;
-    if(line<4)s->stopped=false;
+    if(line<4){s->stopped=false;s->host_pulses++;}
 }
 OakResult pmb7850_dsp_step(PMB7850DSP *s){
     unsigned inputs=0;bool accepted;
     for(unsigned n=0;n<3;n++)if(s->irq_flags[n]&s->irq_enable[n])inputs|=1u<<n;
     OakResult r=oak_accept_irq(&s->cpu,inputs,&accepted);
-    if(r!=OAK_OK||accepted)return r;
-    return oak_step(&s->cpu);
+    if(r!=OAK_OK)return r;
+    if(accepted){s->irq_entries++;return OAK_OK;}
+    bool pram=s->cpu.pc<0x1000;
+    r=oak_step(&s->cpu);
+    if(r==OAK_OK){s->instructions++;if(pram)s->pram_instructions++;}
+    return r;
 }
 
 /* Measured ownership and waiting transfer in egold-dev unit/dsp/mcs.c.
