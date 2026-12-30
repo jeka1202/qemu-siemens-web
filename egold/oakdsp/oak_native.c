@@ -248,7 +248,7 @@ static OakResult test_bits(OakCPU *s,const OakInstruction *i) {
 }
 static bool loop_control(unsigned op) {
     switch(op){case OAK_BR:case OAK_BRR:case OAK_CALL:case OAK_CALLR:
-    case OAK_CALLA:case OAK_RET:case OAK_RETS:case OAK_RETI:
+    case OAK_CALLA:case OAK_RET:case OAK_RETS:case OAK_RETI:case OAK_RETD:case OAK_RETID:
     case OAK_REP:case OAK_BKREP:case OAK_BREAK:case OAK_TRAP:return true;
     default:return false;}
 }
@@ -448,7 +448,15 @@ OakResult oak_step(OakCPU *cpu) {
     uint8_t old_delay=s.delay_slots;
     bool repeated=s.repeat_remaining&&s.pc==s.repeat_pc;
     uint8_t old_depth=s.block_depth;
-    if(old_delay&&i.op!=OAK_NOP)return OAK_UNSUPPORTED;
+    if(old_delay) {
+        if(!s.delay_return&&i.op!=OAK_NOP)return OAK_UNSUPPORTED;
+        if(s.delay_return) {
+            /* AT75C RETD/RETID: execute two ordinary cycles before jump;
+             * pipeline-breaking operations cannot occupy these slots. */
+            if(loop_control(i.op)||i.cycles>old_delay)return OAK_UNSUPPORTED;
+            for(unsigned n=0;n<i.nargs;n++)if(i.args[n].reg==OAK_REG_PC)return OAK_UNSUPPORTED;
+        }
+    }
     if(repeated&&(loop_control(i.op)||i.words!=1))return OAK_UNSUPPORTED;
     unsigned ticks=i.cycles;
     const OakOperand *o=i.args;
@@ -492,7 +500,7 @@ OakResult oak_step(OakCPU *cpu) {
             if(repeated||old_delay||!s.bus.program_read(s.bus.opaque,next,&w0)||
                !s.bus.program_read(s.bus.opaque,(uint16_t)(next+1),&w1)||w0||w1)return OAK_UNSUPPORTED;
             e=bus_word(&s,o,&target,true);if(e!=OAK_OK)return e;
-            s.delay_pc=target;s.delay_slots=2;
+            s.delay_pc=target;s.delay_slots=2;s.delay_return=false;s.delay_irq_return=false;
         }else e=move(&s,&i);
         break;
     case OAK_MOVP:case OAK_MOVD:
@@ -567,6 +575,18 @@ OakResult oak_step(OakCPU *cpu) {
         int a=acc_index(o[0].reg);if(a<0||a>1)return OAK_UNSUPPORTED;
         e=push(&s,next);next=(uint16_t)s.acc[a];break;
     }
+    case OAK_RETD:case OAK_RETID: {
+        uint16_t sp=s.reg[OAK_REG_SP],target;
+        bool irq_return=s.irq_depth&&s.irq_sp[s.irq_depth-1]==sp;
+        if(old_delay||repeated)return OAK_UNSUPPORTED;
+        if(i.op==OAK_RETID&&!irq_return)return OAK_UNSUPPORTED;
+        if(irq_return&&s.shadow_valid&&s.shadow_owner==s.irq_depth)return OAK_UNSUPPORTED;
+        if(!s.bus.data_read||!s.bus.data_read(s.bus.opaque,sp,&target))return OAK_MEMORY_FAULT;
+        s.reg[OAK_REG_SP]=(uint16_t)(sp+1);
+        s.delay_pc=target;s.delay_slots=2;s.delay_return=true;s.delay_irq_return=irq_return;
+        if(i.op==OAK_RETID)s.st0|=IE;
+        ticks=1;break;
+    }
     case OAK_RET:case OAK_RETS:case OAK_RETI: {
         bool take=i.op==OAK_RETS||condition(&s,i.cond);
         if(take) {
@@ -586,7 +606,14 @@ OakResult oak_step(OakCPU *cpu) {
     default:return OAK_UNSUPPORTED;
     }
     if(e!=OAK_OK)return e;
-    if(old_delay){s.delay_slots--;if(!s.delay_slots)next=s.delay_pc;}
+    if(old_delay){
+        s.delay_slots=(uint8_t)(old_delay-ticks);
+        if(!s.delay_slots){
+            next=s.delay_pc;
+            if(s.delay_irq_return)s.irq_depth--;
+            s.delay_return=false;s.delay_irq_return=false;
+        }
+    }
     if(repeated&&--s.repeat_remaining)next=s.repeat_pc;
     if(old_depth&&old_depth==s.block_depth) {
         OakBlock *b=&s.blocks[s.block_depth-1];
