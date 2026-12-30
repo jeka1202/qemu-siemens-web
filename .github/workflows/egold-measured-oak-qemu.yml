@@ -1,0 +1,210 @@
+name: E-Gold original Mask ROM inside QEMU
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-measured-oak-qemu.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: egold-measured-oak-qemu-win-x64
+  cancel-in-progress: true
+jobs:
+  build-win-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test differential trace parser (synthetic)
+        run: python3 egold/diagnostics/test_mmio_diff.py
+      - name: Checkout upstream QEMU
+        uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/qemu-pmb887x
+          ref: 09e814446e3298949f6344800fcb4058496d7aed
+          path: qemu-src
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Obtain pinned C60 board and toolchain recipe
+        run: |
+          mkdir -p cross
+          curl -fLsS --retry 4 --retry-delay 2 --max-time 60 -o cross/Dockerfile.windows https://raw.githubusercontent.com/siemens-mobile-hacks/pmb887x-emu/6b43d09f926e7fb326a8f86ef4656cc33c4aaa2c/docker/Dockerfile.windows
+          curl -fLsS --retry 4 --retry-delay 2 --max-time 60 -o cross/siemens-c60.toml https://raw.githubusercontent.com/siemens-mobile-hacks/hwdb/651454f62bbdd1352bfdd5c52156302594616808/board/siemens-c60.toml
+          docker build --build-arg MSYS2_REPO=clang64 --build-arg MSYS2_PACKAGE_PREFIX=mingw-w64-clang-x86_64 -t egold-win-cross -f cross/Dockerfile.windows cross
+      - name: Apply W30 CFI/PRI chip definitions
+        run: |
+          python3 egold/nor/apply_w30.py
+          python3 egold/nor/apply_w30.py --qemu qemu-src
+          python3 egold/nor/apply_j3.py qemu-src
+          python3 egold/nor/apply_j3_read_command.py qemu-src
+          python3 egold/nor/apply_j3_busy_array.py qemu-src
+          python3 egold/nor/apply_j3_buffer_bounds.py qemu-src
+          # Native EBU A22/A23 are now present in the pinned source.
+          python3 egold/hardware/apply_cc7.py qemu-src
+          # Native CPU now handles measured SCXT SP after push.
+          # Native SCU external interrupt routing is already implemented upstream.
+          # Native AMD PRI 1.3 LV128ML supersedes the local chip and read-alias hypotheses.
+          python3 egold/tpu/apply_tpu.py qemu-src
+          python3 egold/boardid/apply_c60_boardid.py qemu-src cross/siemens-c60.toml
+          python3 egold/xbusid/apply_startup_ids.py qemu-src
+          python3 egold/rtc/apply_rtc.py qemu-src
+          python3 egold/mailbox/apply_mailbox.py qemu-src
+          # Native PMB7850 I2C and D0950 replace the experimental TWI shadow.
+          python3 egold/keypad/apply_keypad.py qemu-src
+          python3 egold/capcom/apply_capcom.py qemu-src
+          python3 egold/capcom/apply_capcom2_candidate.py qemu-src
+          python3 egold/lcd/apply_lcd.py qemu-src cross/siemens-c60.toml
+          python3 egold/lcd/apply_pcf8812.py qemu-src cross/siemens-c60.toml
+          python3 egold/diagnostics/apply_cpu_status.py qemu-src
+          python3 egold/diagnostics/apply_c55_observation.py qemu-src
+          python3 egold/diagnostics/apply_mmio_provenance.py qemu-src
+          python3 egold/hardware/apply_pcl.py qemu-src
+          python3 egold/diagnostics/apply_display_control_category.py qemu-src
+          python3 egold/diagnostics/apply_display_nor_category.py qemu-src
+          python3 egold/scu/apply_syscon3_candidate.py qemu-src
+          python3 egold/hardware/apply_ebu_extension_candidate.py qemu-src
+          python3 egold/oakdsp/apply_native_oak.py qemu-src
+          python3 egold/oakdsp/apply_measured_oak.py qemu-src
+      - name: Cross-compile C166 QEMU for Windows x64
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/app" -w /app egold-win-cross bash -c '
+            set -eux
+            mkdir -p qemu-src/build-win dist/Siemens-EGold-0.125-measured-oak-win-x64/qemu dist/Siemens-EGold-0.125-measured-oak-win-x64/lib/gstreamer-1.0
+            cd qemu-src/build-win
+            ../configure --cross-prefix=x86_64-w64-mingw32- --disable-user --target-list=c166-softmmu --disable-werror --disable-docs --disable-install-blobs --disable-tests --without-default-features -Dbuildtype=release --disable-qom-cast-debug --enable-trace-backends=log --enable-hmp --enable-gtk --enable-pixman --enable-png --enable-gstreamer --enable-iconv --enable-opengl --enable-dsound --enable-sdl --enable-tcg --enable-slirp --enable-vvfat --enable-qcow1
+            ninja -j"$(nproc)" qemu-system-c166.exe
+            cd /app
+            cp qemu-src/build-win/qemu-system-c166.exe dist/Siemens-EGold-0.125-measured-oak-win-x64/qemu/
+            cp /opt/msys2/clang64/bin/*.dll dist/Siemens-EGold-0.125-measured-oak-win-x64/qemu/
+            cp /opt/msys2/clang64/lib/gstreamer-1.0/*.dll dist/Siemens-EGold-0.125-measured-oak-win-x64/lib/gstreamer-1.0/
+            find /opt/llvm-mingw/x86_64-w64-mingw32/bin -maxdepth 1 -name "*.dll" -exec cp -n {} dist/Siemens-EGold-0.125-measured-oak-win-x64/qemu/ \; || true
+          '
+      - name: Package portable Windows build
+        run: |
+          d=dist/Siemens-EGold-0.125-measured-oak-win-x64
+          cp cross/siemens-c60.toml cross/siemens-c60-epson.toml cross/pcf8812-synthetic.toml cross/pcf8812-p76-synthetic.toml "$d/"
+          cp qemu-src/COPYING "$d/QEMU-COPYING"
+          cp egold/windows/win_smoke.py "$d/"
+          cp egold/E-GOLD-0.2-RU.md egold/E-GOLD-WINDOWS-RU.md egold/STATUS.md "$d/"
+          mkdir -p "$d/egold/nor" "$d/egold/windows" "$d/egold/boot"
+          cp egold/boot/*.py "$d/egold/boot/"
+          mkdir -p "$d/egold/hardware"
+          cp egold/hardware/* "$d/egold/hardware/"
+          mkdir -p "$d/egold/sram"
+          cp egold/sram/*.py "$d/egold/sram/"
+          mkdir -p "$d/egold/iram"
+          cp egold/iram/*.py "$d/egold/iram/"
+          mkdir -p "$d/egold/scxt"
+          cp egold/scxt/*.py "$d/egold/scxt/"
+          mkdir -p "$d/egold/amd"
+          cp egold/amd/*.py "$d/egold/amd/"
+          mkdir -p "$d/egold/secsi"
+          cp egold/secsi/*.py "$d/egold/secsi/"
+          mkdir -p "$d/egold/tpu"
+          cp egold/tpu/*.py "$d/egold/tpu/"
+          mkdir -p "$d/egold/boardid"
+          cp egold/boardid/*.py "$d/egold/boardid/"
+          mkdir -p "$d/egold/scu"
+          cp egold/scu/*.py "$d/egold/scu/"
+          mkdir -p "$d/egold/xbusid"
+          cp egold/xbusid/*.py "$d/egold/xbusid/"
+          mkdir -p "$d/egold/rtc"
+          cp egold/rtc/* "$d/egold/rtc/"
+          mkdir -p "$d/egold/mailbox"
+          cp egold/mailbox/* "$d/egold/mailbox/"
+          mkdir -p "$d/egold/lcd"
+          cp egold/lcd/* "$d/egold/lcd/"
+          mkdir -p "$d/egold/bootlcd"
+          cp egold/bootlcd/* "$d/egold/bootlcd/"
+          mkdir -p "$d/egold/twi" "$d/egold/diagnostics"
+          cp egold/twi/* "$d/egold/twi/"
+          cp egold/diagnostics/mmio_diff.py egold/diagnostics/other_egold_cold.py egold/diagnostics/c60_identity_boot.py egold/diagnostics/lcd_call_trace.py egold/diagnostics/MMIO-DIFF.md "$d/egold/diagnostics/"
+          mkdir -p "$d/egold/keypad"
+          cp egold/keypad/* "$d/egold/keypad/"
+          mkdir -p "$d/egold/capcom"
+          cp egold/capcom/* "$d/egold/capcom/"
+          mkdir -p "$d/egold/itc"
+          cp egold/itc/*.py "$d/egold/itc/"
+          mkdir -p "$d/egold/pec"
+          cp egold/pec/*.py "$d/egold/pec/"
+          cp egold/nor/*.py "$d/egold/nor/"
+          cp egold/windows/win_smoke.py "$d/egold/windows/"
+          printf '%s\n' 'Experimental newer upstream C166 QEMU compatibility candidate. Existing peripheral models with upstream core, SCU and memory implementation. No menu claim.' 'Windows 10 x64 target; CI regression checks target Windows Server, not a physical Win10 host.' 'QEMU commit: 09e814446e3298949f6344800fcb4058496d7aed' 'Board hwdb commit: 651454f62bbdd1352bfdd5c52156302594616808' > "$d/WINDOWS.txt"
+          file "$d/qemu/qemu-system-c166.exe"
+          cd dist
+          zip -q -r Siemens-EGold-0.125-measured-oak-win-x64.zip Siemens-EGold-0.125-measured-oak-win-x64
+          sha256sum Siemens-EGold-0.125-measured-oak-win-x64.zip > Siemens-EGold-0.125-measured-oak-win-x64.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Siemens-EGold-0.125-measured-oak-win-x64
+          path: |
+            dist/Siemens-EGold-0.125-measured-oak-win-x64.zip
+            dist/Siemens-EGold-0.125-measured-oak-win-x64.zip.sha256
+          retention-days: 14
+  smoke-windows:
+    needs: build-win-x64
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.125-measured-oak-win-x64
+      - uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/egold-dev
+          ref: f9381964e53715fa596cb05ae04a21f261b9f3a0
+          path: upstream-dsp
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            rom/dsp/1203-program-rom.bin
+            rom/dsp/1203-data-rom.bin
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify default and native QEMU actual ROM boot
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip='Siemens-EGold-0.125-measured-oak-win-x64.zip'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
+          Expand-Archive $zip dist
+          $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
+          python egold/diagnostics/test_native_oak_bridge.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Legacy and synthetic bridge failed" }
+          python egold/diagnostics/test_measured_oak_qemu.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          if ($LASTEXITCODE -ne 0) { throw "Original Mask ROM live QEMU boot failed" }
+      - name: Observe unchanged C55 with actual Mask ROM 1203 as measured C60 hardware hypothesis
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
+          $img='c55-test.bin'
+          $expected='e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f'
+          try {
+            curl.exe -fLsS --retry 2 --max-time 90 -o $img 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Reference mismatch" }
+            $env:EGOLD_REAL_DSP_PROGRAM=(Resolve-Path upstream-dsp/rom/dsp/1203-program-rom.bin).Path
+            $env:EGOLD_REAL_DSP_DATA=(Resolve-Path upstream-dsp/rom/dsp/1203-data-rom.bin).Path
+            python egold/diagnostics/prepare_measured_dsp_screen.py
+            if ($LASTEXITCODE -ne 0) { throw "Screen observer preparation failed" }
+            python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --capcom2-start-reload --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report measured-dsp-screen.json
+            if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
+            $s=(Get-Content measured-dsp-screen.json -Raw|ConvertFrom-Json)[0]
+            if (!$s.unchanged_image -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Original changed" }
+            if ($s.observation_host_error) { throw "Host error" }
+            Write-Output "KnownWrongSoftware=$($s.known_error_frame_seen) AcceptedBytes=$($s.native_display_accepted_bytes)"
+            Write-Output ($s.native_dsp_model|ConvertTo-Json -Compress)
+          } finally {
+            Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EGold-measured-dsp-screen-summary
+          path: measured-dsp-screen.json
+          retention-days: 7
