@@ -1,0 +1,33 @@
+name: E-Gold original Mask ROM 1203 boot
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['egold/oakdsp/pmb7850_boot.py','.github/workflows/egold-oak-rom.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: egold-oak-rom-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  boot:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/egold-dev
+          ref: f9381964e53715fa596cb05ae04a21f261b9f3a0
+          path: upstream-dsp
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            rom/dsp/1203-program-rom.bin
+            rom/dsp/1203-data-rom.bin
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Execute original immutable DSP ROM and verify its actual output
+        run: python egold/oakdsp/pmb7850_boot.py upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
