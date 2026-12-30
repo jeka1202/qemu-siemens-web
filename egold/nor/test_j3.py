@@ -19,9 +19,9 @@ def qtest(sock):
         return reply
     return call
 
-def verify(binary, board, mib, pid, wide_commands=False,pcl_gate=False):
+def verify(binary, board, mib, pid, wide_commands=False,pcl_gate=False,protection_fixture=False):
     report = {"mib": mib, "pid": hex(pid), "synthetic": True,
-              "upper_address_line_strapped_low": True,"wide_commands":wide_commands,"pcl_gate":pcl_gate}
+              "upper_address_line_strapped_low": True,"wide_commands":wide_commands,"pcl_gate":pcl_gate,"protection_fixture":protection_fixture}
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         config = root / "nor-test.toml"
@@ -32,6 +32,10 @@ def verify(binary, board, mib, pid, wide_commands=False,pcl_gate=False):
             assert board_text.count("[gpio.aliases]")==1
             board_text=board_text.replace("[gpio.aliases]","[gpio.aliases]\nPCL_CS0_WRITE_ALLOWED = \"FLASH_WRITE_ALLOWED\"")
         gate_prop=", pcl-write-gate = true" if pcl_gate else ""
+        # Arbitrary marker for independently generated synthetic NOR only.
+        # Never substitute this into a handset image or actual device state.
+        marker=bytes(range(0x10,0x20))
+        if protection_fixture:gate_prop+=\', otp0-data = "\'+marker.hex()+\'"\'
         gate_pin='    PCL_WRITE_ALLOWED = "FLASH_WRITE_ALLOWED",\n' if pcl_gate else ""
         config.write_text(board_text + f"""
 [peripheral.FLASH0]
@@ -142,6 +146,22 @@ pins = {{
                             report["wide_array"]==["0x1234","0x5678"])
                         if not report["wide_pass"]:
                             raise AssertionError("J3A wide command decoding differs from Table 4")
+                    if protection_fixture:
+                        # Intel J3A §8.6, Figure 6 / Table 8: ID plane
+                        # lock and two 64-bit fields separate from array.
+                        before=[readw(base+n*2) for n in range(0x81,0x89)]
+                        writew(base,0x90)
+                        observed=[readw(base+n*2) for n in range(0x81,0x89)]
+                        expected=[int.from_bytes(marker[i:i+2],"little") for i in range(0,16,2)]
+                        writew(base,0xff)
+                        after=[readw(base+n*2) for n in range(0x81,0x89)]
+                        report["synthetic_region_separation"]={
+                            "factory_marker_visible":observed[:4]==expected[:4],
+                            "user_marker_visible":observed[4:]==expected[4:],
+                            "array_distinct":before!=observed,
+                            "array_restored":after==before,
+                            "array_file_unchanged":flash.read_bytes()==image}
+                        assert all(report["synthetic_region_separation"].values())
                     report["pass"] = True
                     q.call("quit")
             except Exception as e:
@@ -162,8 +182,9 @@ if __name__ == "__main__":
     parser.add_argument("--report", type=pathlib.Path, required=True)
     parser.add_argument("--wide-commands",action="store_true")
     parser.add_argument("--pcl-gate",action="store_true")
+    parser.add_argument("--protection-fixture",action="store_true")
     a = parser.parse_args()
-    results = [verify(a.qemu, a.board, m, pid,a.wide_commands,a.pcl_gate) for m,pid in ((8,0x0017),)]
+    results = [verify(a.qemu, a.board, m, pid,a.wide_commands,a.pcl_gate,a.protection_fixture) for m,pid in ((8,0x0017),)]
     s=json.dumps(results,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8")
     print(s)
