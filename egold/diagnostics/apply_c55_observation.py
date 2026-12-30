@@ -282,7 +282,7 @@ static void observe_xram_access(TCGv_i32 addr, bool is_byte, bool is_write) {
     s=once(s,a,a+"""
     observe_xram_access(addr, is_byte, false);
     if (g_strcmp0(g_getenv("EGOLD_B102_PATH"), "1") == 0) {
-        gen_helper_egold_pmic_watch_read(addr, tcg_constant_i32(is_byte ? 1 : 2));
+        gen_helper_egold_pmic_watch_read(tcg_env, addr, tcg_constant_i32(is_byte ? 1 : 2));
     }
 """)
     a="    tcg_gen_qemu_st_i32(value, addr, MMU_DATA_IDX, operand_memop(is_byte));"
@@ -294,7 +294,7 @@ static void observe_xram_access(TCGv_i32 addr, bool is_byte, bool is_write) {
     # Static ring is appropriate for this single-vCPU diagnostic only.
     p=root/"target/c166/helper.h";s=p.read_text()
     a="DEF_HELPER_4(egold_xram_access, void, env, i32, i32, i32)"
-    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)\nDEF_HELPER_5(egold_runtime_edge, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_runtime_flags, void, env, i32, i32)\nDEF_HELPER_5(egold_compare_source, void, env, i32, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_write, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_compare, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_first_input, void, env, i32, i32, i32)\nDEF_HELPER_5(egold_mem_store, void, env, i32, i32, i32, i32)\nDEF_HELPER_2(egold_pmic_watch_read, void, i32, i32)\nDEF_HELPER_3(egold_mem_insn_begin, void, i32, i32, i32)\nDEF_HELPER_4(egold_mem_source_gpr, void, ptr, i32, i32, i32)\nDEF_HELPER_5(egold_mem_source_address, void, env, i32, i32, i32, i32)\nDEF_HELPER_2(egold_mem_source_sfr, void, i32, i32)\nDEF_HELPER_4(egold_decision_operand, void, ptr, i32, i32, i32)")
+    s=once(s,a,a+"\nDEF_HELPER_1(egold_path_record, void, i32)\nDEF_HELPER_2(egold_path_snapshot, void, env, i32)\nDEF_HELPER_5(egold_runtime_edge, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_runtime_flags, void, env, i32, i32)\nDEF_HELPER_5(egold_compare_source, void, env, i32, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_write, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_gpr_compare, void, ptr, i32, i32, i32)\nDEF_HELPER_4(egold_first_input, void, env, i32, i32, i32)\nDEF_HELPER_5(egold_mem_store, void, env, i32, i32, i32, i32)\nDEF_HELPER_3(egold_pmic_watch_read, void, env, i32, i32)\nDEF_HELPER_3(egold_mem_insn_begin, void, i32, i32, i32)\nDEF_HELPER_4(egold_mem_source_gpr, void, ptr, i32, i32, i32)\nDEF_HELPER_5(egold_mem_source_address, void, env, i32, i32, i32, i32)\nDEF_HELPER_2(egold_mem_source_sfr, void, i32, i32)\nDEF_HELPER_4(egold_decision_operand, void, ptr, i32, i32, i32)")
     p.write_text(s)
     p=root/"target/c166/op_helper.c";s=p.read_text()
     a="#define MUL_STEPS 5"
@@ -620,33 +620,47 @@ static void egold_record_local_sram(CPUC166State *env, uint32_t addr, uint32_t w
 /* Observe the lifetime of the three confirmed PMIC result stores.
  * Private guest addresses are matched only inside this process; output
  * is slot, memory class, relative byte mask and actual instruction/TB.
- * Ordinary direct-address accesses only; missing events do not prove
- * absence of aliases, PEC or odd-word helper accesses. */
+ * Normal local-SRAM accesses are compared by canonical backing offset,
+ * including ordinary mirrors. PEC and odd-word helper accesses excluded. */
 static struct {
-    uint32_t addr, width, live, read;
+    hwaddr offset;
+    uint32_t width, live, read;
 } egold_pmic_watch[3];
 static unsigned egold_pmic_watch_used, egold_pmic_watch_rx;
 static bool egold_pmic_watch_live;
 
-static uint32_t egold_pmic_watch_overlap(unsigned i, uint32_t addr, uint32_t width)
+static bool egold_pmic_watch_local(CPUC166State *env, uint32_t addr,
+                                    uint32_t width, bool write, hwaddr *offset)
+{
+    hwaddr len = width;
+    C166CPU *cpu = env_archcpu(env);
+    RCU_READ_LOCK_GUARD();
+    MemoryRegion *mr = address_space_translate(&address_space_memory,
+        addr & C166_ADDR_MASK, offset, &len, write, MEMTXATTRS_UNSPECIFIED);
+    return mr && mr == cpu->local_memory && len >= width;
+}
+
+static uint32_t egold_pmic_watch_overlap(unsigned i, hwaddr offset, uint32_t width)
 {
     uint32_t mask = 0;
     for (unsigned b = 0; b < width; ++b) {
-        uint32_t off = ((addr + b) - egold_pmic_watch[i].addr) & C166_ADDR_MASK;
+        hwaddr off = (offset + b) - egold_pmic_watch[i].offset;
         if (off < egold_pmic_watch[i].width) mask |= 1u << off;
     }
     return mask & egold_pmic_watch[i].live;
 }
 
-void HELPER(egold_pmic_watch_read)(uint32_t addr, uint32_t width)
+void HELPER(egold_pmic_watch_read)(CPUC166State *env, uint32_t addr, uint32_t width)
 {
     if (!egold_pmic_watch_live || width < 1 || width > 2) return;
     if (qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) > 600000000) {
         egold_pmic_watch_live = false;
         return;
     }
+    hwaddr offset;
+    if (!egold_pmic_watch_local(env, addr, width, false, &offset)) return;
     for (unsigned i = 0; i < egold_pmic_watch_used; ++i) {
-        uint32_t mask = egold_pmic_watch_overlap(i, addr, width) & ~egold_pmic_watch[i].read;
+        uint32_t mask = egold_pmic_watch_overlap(i, offset, width) & ~egold_pmic_watch[i].read;
         if (!mask) continue;
         egold_pmic_watch[i].read |= mask;
         qemu_log_mask(LOG_GUEST_ERROR,
@@ -659,10 +673,16 @@ static void egold_pmic_watch_store(CPUC166State *env, uint32_t addr, uint32_t wi
 {
     int64_t ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     if (ns < 389900000 || ns > 600000000) return;
-    if (egold_pmic_watch_live) {
+    bool candidate = pc == 0x9444c2 && egold_pmic_window(egold_current_tb) &&
+        egold_pmic_watch_used < ARRAY_SIZE(egold_pmic_watch) &&
+        egold_pmic_watch_used < egold_pmic_watch_rx;
+    if (!egold_pmic_watch_live && !candidate) return;
+    hwaddr offset;
+    bool local = egold_pmic_watch_local(env, addr, width, true, &offset);
+    if (egold_pmic_watch_live && local) {
         bool any = false;
         for (unsigned i = 0; i < egold_pmic_watch_used; ++i) {
-            uint32_t mask = egold_pmic_watch_overlap(i, addr, width);
+            uint32_t mask = egold_pmic_watch_overlap(i, offset, width);
             if (mask) {
                 egold_pmic_watch[i].live &= ~mask;
                 qemu_log_mask(LOG_GUEST_ERROR,
@@ -673,9 +693,7 @@ static void egold_pmic_watch_store(CPUC166State *env, uint32_t addr, uint32_t wi
         }
         egold_pmic_watch_live = any;
     }
-    if (pc != 0x9444c2 || !egold_pmic_window(egold_current_tb) ||
-        egold_pmic_watch_used >= ARRAY_SIZE(egold_pmic_watch) ||
-        egold_pmic_watch_used >= egold_pmic_watch_rx) return;
+    if (!candidate) return;
     unsigned i = egold_pmic_watch_used++;
     unsigned region = 0;
     {
@@ -692,13 +710,13 @@ static void egold_pmic_watch_store(CPUC166State *env, uint32_t addr, uint32_t wi
             else region = 7;
         }
     }
-    egold_pmic_watch[i].addr = addr & C166_ADDR_MASK;
+    egold_pmic_watch[i].offset = local ? offset : 0;
     egold_pmic_watch[i].width = width;
-    egold_pmic_watch[i].live = (1u << width) - 1u;
-    egold_pmic_watch_live = true;
+    egold_pmic_watch[i].live = local ? (1u << width) - 1u : 0;
+    egold_pmic_watch_live |= local;
     qemu_log_mask(LOG_GUEST_ERROR,
         "egold-pmic-lifetime ns=%" PRId64 " event=store slot=%u region=%u mask=%u tb=%x pc=%x\\n",
-        ns, i, region, egold_pmic_watch[i].live, egold_current_tb, pc);
+        ns, i, region, (1u << width) - 1u, egold_current_tb, pc);
 }
 
 void HELPER(egold_mem_store)(CPUC166State *env, uint32_t addr, uint32_t width, uint32_t value, uint32_t pc)
