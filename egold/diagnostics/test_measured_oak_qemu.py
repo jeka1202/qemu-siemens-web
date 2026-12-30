@@ -21,6 +21,7 @@ def run(binary,board,prom,drom,pwords,dwords):
          "-display","none","-monitor","none","-serial","none","-S","-nic","none",
          "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
          "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off","-qtest-log","NUL" if os.name=="nt" else "/dev/null",
+         "-global","pmb7850-tpu.egold-measured=on",
          "-global","pmb7850-mailbox.egold-oak-mask-rom=on",
          "-global","pmb7850-mailbox.egold-oak-program="+str(prom.resolve()),
          "-global","pmb7850-mailbox.egold-oak-data="+str(drom.resolve())]
@@ -34,6 +35,17 @@ def run(binary,board,prom,drom,pwords,dwords):
                 def ww(a,v):t(f"writew 0x{a:x} 0x{v:x}")
                 ww(0xf018,0x0e82);ww(0xf118,0x14bf)
                 ww(0xf014,0x0ef0);ww(0xf114,0x14bf)
+                # Physical TPU XBUS map and measured 15/9-bit fields.
+                ww(0xf016,0x0e03);ww(0xf116,0x14bf)
+                ww(0xe060,0);ww(0xe022,9999);ww(0xe040,0);ww(0xe042,6)
+                ww(0xe046,0);ww(0xe048,1)
+                ww(0xe400,0x1234);ww(0xe402,0x5678);ww(0xe7fe,0x9abc)
+                result["tpu_xbus_ram"]=rw(0xe400)==0x1234 and rw(0xe402)==0x5678 and rw(0xe7fe)==0x9abc
+                result["tpu_config"]=rw(0xe022)==9999 and rw(0xe040)==0 and rw(0xe042)==6 and rw(0xe048)==1
+                ww(0xe060,3)
+                result["tpu_timer_start"]=rw(0xe060)==3 and 0<=rw(0xe034)<=9999
+                ww(0xe060,0)
+                result["tpu_timer_stop"]=rw(0xe060)==0
                 # Physical host reset sequence, no static startup identity.
                 ww(0xef3c,0xffff);ww(0xe800,0);ww(0xe802,0)
                 result["shared_writable_before_dsp_reset"]=rw(0xe800)==0 and rw(0xe802)==0
