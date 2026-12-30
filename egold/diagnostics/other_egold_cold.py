@@ -120,7 +120,13 @@ def summarize_display_differential(lines):
       ("NOR_separate_region_read",re.compile(r"egold-protection-region-read region=[01] virtual_ns=(-?\d+)\b")),
       ("PMIC_access",re.compile(r"egold-pmic-access virtual_ns=(-?\d+)\b")),
       ("SSC_transfer",re.compile(r"egold-ssc-dispatch route=[0123] bits=\d+ virtual_ns=(-?\d+)\b")),
-      ("XBUS_cpu_access",re.compile(r"egold-xbus-cpu ns=(\d+)\b")),
+      ("XBUS_cpu_read",re.compile(r"egold-xbus-cpu ns=(\d+) off=[0-9a-fA-F]+ width=\d+ rw=R\b")),
+      ("XBUS_cpu_write",re.compile(r"egold-xbus-cpu ns=(\d+) off=[0-9a-fA-F]+ width=\d+ rw=W\b")),
+      ("mailbox_model_read",re.compile(r"egold-mbox-device ns=(\d+) event=read\b")),
+      ("mailbox_model_write",re.compile(r"egold-mbox-device ns=(\d+) event=write\b")),
+      ("mailbox_model_accept",re.compile(r"egold-mbox-device ns=(\d+) event=accept\b")),
+      ("mailbox_model_complete",re.compile(r"egold-mbox-device ns=(\d+) event=complete\b")),
+      ("mailbox_model_unsupported",re.compile(r"egold-mbox-device ns=(\d+) event=unsupported\b")),
       ("public_mmio_access",re.compile(r"egold-mmio ns=(\d+)\b")),
     )
 
