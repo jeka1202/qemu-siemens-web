@@ -1,8 +1,6 @@
 # Experimental Oak DSP instruction engine
 
-**Status:** standalone reference only. It is not integrated into QEMU and is
-not a complete OAK78. No genuine DSP mask ROM is included. It cannot currently
-change C55 boot behavior; no guest firmware or default QEMU behavior changed.
+**Status:** standalone reference and native C execution subset verified. Opt-in QEMU bridge build pending. An authentic C60 Mask ROM 1203 was located upstream but is not included here, and C55 compatibility is unverified. No guest firmware or default QEMU behavior changed.
 
 An independently usable decoder is now implemented in Python, without IDA or
 its SDK at runtime. The complete *ordered* 124-entry recognition table and
@@ -62,11 +60,10 @@ verified against the four documented examples. The interrupt vector reference
 is Atmel Table 8; it does not establish which physical PMB7850 signal is wired
 to each input.
 
-## PMB7850 next requirements
+## PMB7850 measurements and original ROM
 
 The Siemens A55/C55 [service diagram p.21](https://firmware.center/firmware/Siemens/A55%20%28Piranha%29/Service%20Docs/Manual_L25e_A55_C55_V12.pdf#page=21)
 specifies the DSP's distinct program ROM and data ROM, the program/data RAM,
-and the 512-word shared memory. Their actual OAK78 program/data address map and
-legitimate matching ROM or host-loaded executable remain absent.
-Integrate only when a verified CPU/host interface is available; never replace
-the real firmware with guessed success or an imitation menu.
+and the 512-word shared memory. New upstream measurements published 2026-12-30 establish the C60 PMB7850 OAK hardware A030 memory map, with shared DSP D:E000–E1FF and MCU E800–EBFF, PRAM P:0000–0FFF, PROM P:1000–FFFF, XRAM/DROM/YRAM, MCS flags, clock/reset and interrupt registers. See [hwdb a928063a](https://github.com/siemens-mobile-hacks/hwdb/commit/a928063a5f486abeb2915ddd5ee17dffea405e04). [egold-dev f9381964](https://github.com/siemens-mobile-hacks/egold-dev/commit/f9381964e53715fa596cb05ae04a21f261b9f3a0) supplies two publicly available, independently identical Mask ROM 1203 dumps from a physical Siemens C60 and 915 measured instruction forms. [ROM source and hashes](https://github.com/siemens-mobile-hacks/egold-dev/blob/f9381964e53715fa596cb05ae04a21f261b9f3a0/rom/dsp/README.md). C55 ROM compatibility is not yet established. Our repository does not redistribute the ROMs; the focused CI reads pinned upstream files and verifies hashes.
+
+Native C decode/execution (`oak_native*.c`, `gen_native_decode.py`) passes [Windows and Linux](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52854601771). Opt-in native QEMU integration under `apply_native_oak.py` is building; no default or handset behavior is changed. The original ROM boot harness `pmb7850_boot.py` now uses the measured C60 map, fixed reset-vector behavior, actual ROM instruction fetch and MCS/interrupt flags. It must produce startup values and memory transfer results from instructions, not guessed responses. Never replace the real firmware with guessed success or an imitation menu.
