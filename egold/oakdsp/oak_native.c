@@ -388,6 +388,47 @@ static OakResult push(OakCPU *s,uint16_t v) {
     if(!s->bus.data_write||!s->bus.data_write(s->bus.opaque,a,v))return OAK_MEMORY_FAULT;
     s->reg[OAK_REG_SP]=a;return OAK_OK;
 }
+static OakResult context_switch(OakCPU *s,bool restore,unsigned owner) {
+    if(restore) {
+        if(!s->shadow_valid||s->shadow_owner!=owner)return OAK_UNSUPPORTED;
+    } else {
+        if(s->shadow_valid)return OAK_UNSUPPORTED;
+        s->shadow_st0=s->st0&0x0ffd;s->shadow_st1=s->st1&0x0c00;
+        s->shadow_st2=s->st2&0xff;s->shadow_valid=true;s->shadow_owner=owner;
+    }
+    uint8_t page=(uint8_t)s->st1;
+    s->st1=(s->st1&~0xff)|s->shadow_page;s->shadow_page=page;
+    uint64_t a=s->acc[1],b=s->acc[3];put_acc(s,1,b);put_acc(s,3,a);
+    if(restore) {
+        s->st0=(s->st0&~0x0ffd)|s->shadow_st0;
+        s->st1=(s->st1&~0x0c00)|s->shadow_st1;
+        s->st2=(s->st2&~0xff)|s->shadow_st2;s->shadow_valid=false;
+    } else update_flags(s,b,Z|M|N|E);
+    return OAK_OK;
+}
+OakResult oak_accept_irq(OakCPU *cpu,unsigned inputs,bool *accepted) {
+    static const unsigned pending[]={1<<14,1<<15,1<<13};
+    static const uint16_t vector[]={6,14,22};
+    OakCPU s=*cpu;*accepted=false;
+    s.st2&=~0xe000;
+    for(unsigned n=0;n<3;n++)if(inputs&(1u<<n))s.st2|=pending[n];
+    /* Until the per-level loop suspension is ported, do not accept IRQs
+     * inside an active repeat or pending control-transfer delay. */
+    if(s.delay_slots||s.repeat_remaining||s.block_depth||!(s.st0&IE)){*cpu=s;return OAK_OK;}
+    for(unsigned n=0;n<3;n++) {
+        bool mask=n<2?!!(s.st0&(1u<<(n+2))):!!(s.st2&0x40);
+        if(!(inputs&(1u<<n))||!mask)continue;
+        if(s.irq_depth>=4)return OAK_UNSUPPORTED;
+        bool context=!!(s.icr&(1u<<(n+1)));
+        if(context&&s.shadow_valid)return OAK_UNSUPPORTED;
+        OakResult r=push(&s,s.pc);if(r!=OAK_OK)return r;
+        if(context){r=context_switch(&s,false,s.irq_depth+1);if(r!=OAK_OK)return r;}
+        s.irq_sp[s.irq_depth]=s.reg[OAK_REG_SP];s.irq_context[s.irq_depth]=context;
+        s.irq_depth++;s.st0&=~IE;s.pc=vector[n];s.cycles++;
+        *cpu=s;*accepted=true;return OAK_OK;
+    }
+    *cpu=s;return OAK_OK;
+}
 void oak_init(OakCPU *s,const OakBus *bus) {
     memset(s,0,sizeof(*s));
     if(bus)s->bus=*bus;
@@ -432,6 +473,7 @@ OakResult oak_step(OakCPU *cpu) {
     case OAK_BREAK:
         if(!s.block_depth)return OAK_UNSUPPORTED;
         s.block_depth--;break;
+    case OAK_CNTX:e=context_switch(&s,!!o[0].value,s.irq_depth);break;
     case OAK_EINT:s.st0|=IE;break;
     case OAK_DINT:s.st0&=~IE;break;
     case OAK_LPG:s.st1=(s.st1&0xff00)|(o[0].value&255);break;
@@ -525,12 +567,19 @@ OakResult oak_step(OakCPU *cpu) {
         int a=acc_index(o[0].reg);if(a<0||a>1)return OAK_UNSUPPORTED;
         e=push(&s,next);next=(uint16_t)s.acc[a];break;
     }
-    case OAK_RET:case OAK_RETS: {
+    case OAK_RET:case OAK_RETS:case OAK_RETI: {
         bool take=i.op==OAK_RETS||condition(&s,i.cond);
         if(take) {
             uint16_t sp=s.reg[OAK_REG_SP];
+            bool irq_return=s.irq_depth&&s.irq_sp[s.irq_depth-1]==sp;
+            if(i.op==OAK_RETI&&(!irq_return||s.irq_context[s.irq_depth-1]!=!!i.context))
+                return OAK_UNSUPPORTED;
+            if(irq_return&&s.shadow_valid&&s.shadow_owner==s.irq_depth&&!(i.op==OAK_RETI&&i.context))
+                return OAK_UNSUPPORTED;
             if(!s.bus.data_read||!s.bus.data_read(s.bus.opaque,sp,&next))return OAK_MEMORY_FAULT;
+            if(i.op==OAK_RETI&&i.context){e=context_switch(&s,true,s.irq_depth);if(e!=OAK_OK)return e;}
             s.reg[OAK_REG_SP]=(uint16_t)(sp+1+(i.op==OAK_RETS?o[0].value:0));
+            if(irq_return){s.irq_depth--;if(i.op==OAK_RETI)s.st0|=IE;}
         }
         ticks=take?3:2;break;
     }
