@@ -7,16 +7,17 @@ Unsupported operations stop before changing architectural state.
 from dataclasses import dataclass, field
 try:
     from .decoder import decode, TruncatedInstruction, sx
-    from . import alu
+    from . import alu, daau
 except ImportError:
     from decoder import decode, TruncatedInstruction, sx
-    import alu
+    import alu, daau
 
 class ExecutionFault(RuntimeError): pass
 class UnsupportedInstruction(ExecutionFault): pass
 
 MASK = 0xffff
-GPR = {"R0","R1","R2","R3","R4","R5","RB","SP","Y","X","SV"}
+GPR = {"R0","R1","R2","R3","R4","R5","RB","SP","Y","X","SV","CFGI","CFGJ","LC"}
+STATUS = {"ST0","ST1","ST2"}
 # AT75C DSP subsystem manual, status register 0/1/2 fields.
 Z,M,N,V,C,E,L,R,IE = (1<<k for k in (11,10,9,8,7,6,5,4,1))
 
@@ -24,6 +25,7 @@ Z,M,N,V,C,E,L,R,IE = (1<<k for k in (11,10,9,8,7,6,5,4,1))
 class WordMemory:
     words: dict[int,int] = field(default_factory=dict)
     writable: bool = True
+    writable_addresses: set[int] | None = None
     def read(self, address):
         address &= MASK
         if address not in self.words:
@@ -31,7 +33,8 @@ class WordMemory:
         return self.words[address] & MASK
     def write(self, address, value):
         address &= MASK
-        if not self.writable or address not in self.words:
+        if (not self.writable or address not in self.words or
+                (self.writable_addresses is not None and address not in self.writable_addresses)):
             raise ExecutionFault(f"unmapped or readonly write at {address:04x}")
         self.words[address] = value & MASK
 
@@ -47,6 +50,9 @@ class Core:
     st2: int = 0
     acc: dict[str,int] = field(default_factory=lambda: {a:0 for a in ("A0","A1","B0","B1")})
     product: int = 0
+    alternate: dict[str,int] = field(default_factory=lambda: {r:0 for r in ("R0","R1","R4","CFGI")})
+    irq_frames: list[tuple[int,int]] = field(default_factory=list)
+    _post: dict[str,int] = field(default_factory=dict,init=False,repr=False)
 
     def condition(self, cond):
         z,m,n,v,c,e,l,r=(bool(self.st0 & mask) for mask in (Z,M,N,V,C,E,L,R))
@@ -55,9 +61,35 @@ class Core:
                 v,c,e,l,not r,not iu0,iu0,iu1)[cond]
 
     def reg(self, name):
+        if name in STATUS: return getattr(self,name.lower())&MASK
         if name not in GPR:
             raise UnsupportedInstruction(f"register {name} not implemented")
         return self.regs[name] & MASK
+
+    def write_reg(self,name,value):
+        value &= MASK
+        self.reg(name)
+        if name=="ST0":
+            self.st0=value
+            self.acc["A0"]=(self.accumulator("A0")&0xffffffff)|((value>>12)<<32)
+        elif name=="ST1":
+            self.st1=value&0xfcff
+            self.acc["A1"]=(self.accumulator("A1")&0xffffffff)|((value>>12)<<32)
+        elif name=="ST2":
+            # Pending and user-input pin fields are read-only.
+            self.st2=(self.st2&0xec00)|(value&0x03ff)
+        else:
+            self.regs[name]=value
+
+    def modified_pointer(self,name,mode,disable_modulo=False):
+        if name not in ("R0","R1","R2","R3","R4","R5"):
+            raise UnsupportedInstruction("invalid address modifier register")
+        index=int(name[1])
+        try:
+            return daau.modify(self.reg(name),mode,self.reg("CFGJ" if index>=4 else "CFGI"),
+                               not disable_modulo and bool(self.st2&(1<<index)))
+        except ValueError as e:
+            raise UnsupportedInstruction(str(e)) from e
 
     def address(self, operand):
         if operand.kind=="data-page":
@@ -67,8 +99,12 @@ class Core:
         if operand.kind=="data-index":
             return (self.reg("RB")+operand.value)&MASK
         if operand.kind=="indirect":
-            # Post-increment/modulo/step will be implemented separately.
             if operand.mode in (0,4) and operand.reg in GPR:
+                return self.reg(operand.reg)
+            if operand.mode in (1,2,3):
+                if operand.reg in self._post:
+                    raise UnsupportedInstruction("duplicate pointer modification")
+                self._post[operand.reg]=self.modified_pointer(operand.reg,operand.mode)
                 return self.reg(operand.reg)
         raise UnsupportedInstruction(f"unsupported address operand {operand}")
 
@@ -79,8 +115,7 @@ class Core:
 
     def write_operand(self, operand, value):
         if operand.kind=="reg":
-            self.reg(operand.reg) # validate before mutation
-            self.regs[operand.reg]=value & MASK
+            self.write_reg(operand.reg,value)
         else:
             self.data.write(self.address(operand),value)
 
@@ -112,6 +147,8 @@ class Core:
         dr=dest.reg if dest.kind=="reg" else None
         if sr is not None and sr==dr:
             raise UnsupportedInstruction("same register MOV not legal")
+        if (source.kind=="indirect" and source.mode in (1,2,3) and source.reg==dr) or (dest.kind=="indirect" and dest.mode in (1,2,3) and dest.reg==sr):
+            raise UnsupportedInstruction("post-modifying MOV to/from its own pointer")
         if sr in self.acc or sr=="P":
             if dr not in self.acc or (sr=="P" and dr not in ("A0","A1")):
                 raise UnsupportedInstruction("unsupported full accumulator/product move")
@@ -248,6 +285,54 @@ class Core:
         self.regs["Y"],self.regs["X"]=y,x
         self.product=(ys*xs)&0xffffffff
 
+    def program_address(self,operand):
+        if operand.kind=="indirect" and operand.mode==4 and operand.reg in ("A0","A1"):
+            return self.accumulator(operand.reg)&MASK
+        return self.address(operand)
+
+    def move_program(self,insn):
+        source,dest=insn.operands
+        if insn.mnemonic=="movp":
+            value=self.program.read(self.program_address(source))
+            if dest.kind=="reg" and dest.reg in self.acc:
+                wide=alu.signed(value,16)&alu.MASK36
+                self.st0=alu.update_flags(self.st0,wide)
+                self.put_acc(dest.reg,wide)
+            else:
+                self.write_operand(dest,value)
+        else:
+            value=self.read_operand(source)
+            address=self.program_address(dest)
+            if address in (self.pc,(self.pc+1)&MASK):
+                raise UnsupportedInstruction("self-overlapping program move")
+            self.program.write(address,value)
+
+    def set_irq(self,line,level):
+        """Set an external maskable input level; no PMB7850 wiring is presumed."""
+        if line not in (0,1,2): raise ValueError("invalid IRQ line")
+        bit=1<<(14,15,13)[line]
+        if level: self.st2|=bit
+        else: self.st2&=~bit
+
+    def accept_interrupt(self,interruptible=True):
+        """Accept at an explicitly provided instruction boundary.
+        Context-switch/pipeline exceptions are not yet modeled. Caller controls
+        IRQ signal levels and supplies interruptible=False at unsafe boundaries.
+        Atmel vectors are core-reference values, not PMB7850 wiring.
+        """
+        if not interruptible or not self.st0&IE: return None
+        for line,vector in enumerate((0x0006,0x000e,0x0016)):
+            pending=bool(self.st2&(1<<(14,15,13)[line]))
+            mask=bool((self.st0&(1<<(2+line))) if line<2 else (self.st2&(1<<6)))
+            if pending and mask:
+                self.push(self.pc)
+                self.irq_frames.append((self.reg("SP"),line))
+                self.st0&=~IE
+                self.pc=vector
+                self.cycles+=1
+                return line
+        return None
+
     def push(self,value):
         sp=(self.reg("SP")-1)&MASK
         self.data.write(sp,value)
@@ -257,6 +342,7 @@ class Core:
         return self.data.read(self.reg("SP"))
 
     def step(self):
+        self._post={}
         first=self.program.read(self.pc)
         try:
             insn=decode(first,pc=self.pc)
@@ -276,6 +362,22 @@ class Core:
             self.st1=(self.st1 & 0xff00)|(op[0].value & 0xff)
         elif m=="load" and len(op)==2 and op[1].reg=="PS":
             self.st1=(self.st1 & ~(3<<10))|((op[0].value & 3)<<10)
+        elif m=="load" and len(op)==2 and op[1].reg in ("MODI","MODJ","STEPI","STEPJ"):
+            name=op[1].reg
+            cfg="CFGI" if name.endswith("I") else "CFGJ"
+            old=self.reg(cfg)
+            self.write_reg(cfg,((old&0x7f)|((op[0].value&0x1ff)<<7)) if name.startswith("MOD") else ((old&0xff80)|(op[0].value&0x7f)))
+        elif m=="modr" and len(op)==2 and op[0].kind=="indirect":
+            name=op[0].reg
+            value=self.modified_pointer(name,op[0].mode,bool(op[1].value))
+            self.write_reg(name,value)
+            self.st0=(self.st0&~R)|(R if value==0 else 0)
+        elif m=="banke":
+            for bit,name in enumerate(("CFGI","R4","R1","R0")):
+                if op[0].value&(1<<bit):
+                    self.regs[name],self.alternate[name]=self.alternate[name],self.regs[name]
+        elif m in ("movp","movd") and len(op)==2:
+            self.move_program(insn)
         elif m=="mov" and insn.form=="mov" and len(op)==2:
             self.move(insn)
         elif m in ("add","addh","addl","sub","subh","subl","cmp","cmpu","or","xor","and") and len(op)==2:
@@ -309,15 +411,24 @@ class Core:
                 if m in ("call","callr"): self.push(next_pc)
                 next_pc=op[0].value
             ticks=2+int(take) if m in ("br","call") else 2
-        elif m in ("ret","rets"):
+        elif m in ("ret","rets","reti"):
             take=m=="rets" or self.condition(insn.condition)
             if take:
+                sp=self.reg("SP")
+                irq_return=bool(self.irq_frames and self.irq_frames[-1][0]==sp)
+                if m=="reti" and (not irq_return or insn.context):
+                    raise UnsupportedInstruction("unsupported interrupt return/context switch")
                 next_pc=self.peek_stack()
                 extra=op[0].value if m=="rets" else 0
-                self.regs["SP"]=(self.reg("SP")+1+extra)&MASK
+                self.regs["SP"]=(sp+1+extra)&MASK
+                if irq_return:
+                    self.irq_frames.pop()
+                    if m=="reti": self.st0|=IE
             ticks=3 if take else 2
         else:
             raise UnsupportedInstruction(f"{m} execution not implemented")
+        for reg,value in self._post.items(): self.regs[reg]=value
+        self._post={}
         self.pc=next_pc & MASK
         self.cycles+=ticks
         return insn
