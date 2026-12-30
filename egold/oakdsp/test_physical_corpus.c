@@ -159,7 +159,7 @@ int main(int argc,char **argv) {
             for(unsigned j=0;j<RECORD_WORDS;j++)
                 if(h.shared[row*RECORD_WORDS+j]!=gold[index*RECORD_WORDS+j]){
                     if(!mismatch){printf("PHYSICAL_CASE_DIFF %u slots",index);mismatch=true;}
-                    printf(" %u",j);field_diffs[j]++;
+                    printf(" %u:%04x/%04x",j,h.shared[row*RECORD_WORDS+j],gold[index*RECORD_WORDS+j]);field_diffs[j]++;
                 }
             if(mismatch)puts("");
             if(!memcmp(h.shared+row*RECORD_WORDS,gold+index*RECORD_WORDS,
