@@ -998,7 +998,31 @@ def summarize_display_ram_return_intervals(pcs,irqs,pages,image,controls,low_map
                 "min_entries":min(lengths,default=None),"max_entries":max(lengths,default=None)},sequences
     a,aa=inspect(pages[0].cd);b,bb=inspect(pages[8].cd)
     shared=set(aa)&set(bb)
+    # Count exact recurrence of the second-only complete RAM sequences
+    # across the already captured *early display* trace. Only compare
+    # sequence identity and endpoints; never emit the sequence or digest.
+    recurrence=[]
+    for sig in sorted((k for k in bb if k not in shared),key=lambda k:(len(k),-bb[k])):
+        phases=Counter()
+        length=len(sig)
+        for i in range(1,len(pcs)-length):
+            if pcs[i]!=sig[0] or tuple(pcs[i:i+length])!=sig:continue
+            last=i+length-1
+            prev=pcs[i-1];dest=pcs[last+1];off=prev-BASE
+            if not (0<=off<len(image) and image[off]==0xdb and
+                    controls.get(last)==6 and BASE<=dest<2*BASE):continue
+            if any(j in irqs for j in range(i,last+2)):continue
+            if last<pages[0].cd:phase="before_first_cd"
+            elif pages[0].cd<=i and last<=pages[7].last:phase="first_raster"
+            elif pages[7].last<i and last<pages[8].cd:phase="between_rasters"
+            elif pages[8].cd<=i and last<=pages[15].last:phase="second_raster"
+            elif pages[15].last<i:phase="after_second_raster"
+            else:phase="crosses_phase_boundary"
+            phases[phase]+=1
+        recurrence.append({"ram_entries":length,"second_window_instances":bb[sig],
+                           "exact_interval_instances_by_phase":dict(phases)})
     return {"available":True,"rasters":[a,b],
+        "second_only_recurrence":recurrence,
         "shared_sequence_types":len(shared),
         "first_only_types":len(set(aa)-shared),"second_only_types":len(set(bb)-shared),
         "first_shared_instances":sum(aa[key] for key in shared),
