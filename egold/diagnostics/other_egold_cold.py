@@ -266,6 +266,7 @@ def summarize_display_memory_map(text,check_high_window=False):
     """
     pcs=(0x91aa50,0x91aa68,0x91aac4)
     rows=[];memory_view=False;in_memory=False;linear=[]
+    low=[];low_examples=[];low_pcs=(0x2869c,0x286a0)
     for line in text.splitlines():
         if line.startswith("FlatView #"):in_memory=False
         if re.match(r'\s*AS "memory",',line):
@@ -276,6 +277,16 @@ def summarize_display_memory_map(text,check_high_window=False):
         start,end=int(m[1],16),int(m[2],16)
         offset=int(m[5],16) if m[5] else 0
         cfi=m[4].strip().startswith("cfi-flash[")
+        if check_high_window and 0<=start<0x800000 and end>=start:
+            # Low-window topology only. Do not read any code or memory data.
+            stop=min(end+1,0x800000)
+            ordinary=cfi and m[3] in ("romd","nv-romd","rom","nv-rom")
+            low.append((start,stop,cfi,cfi and offset==start,ordinary))
+            for pc in low_pcs:
+                if start<=pc<stop:
+                    low_examples.append({"already_observed_pc":hex(pc),"cfi_mapping":cfi,
+                        "low_linear_consistent":cfi and pc-start+offset==pc,
+                        "ordinary_cfi_romd":ordinary})
         if check_high_window and cfi and offset==start-0x800000 and start<0x1000000:
             linear.append((start,min(end+1,0x1000000)))
         for pc in pcs:
@@ -292,6 +303,18 @@ def summarize_display_memory_map(text,check_high_window=False):
                 break
             cursor=hi
         result["full_linear"]=not result["ambiguous"] and cursor==0x1000000
+        # No low region names or addresses beyond two pre-observed PCs.
+        overlap=False;prev=0
+        for lo,hi,*_ in sorted(low):
+            if lo<prev:overlap=True
+            prev=max(prev,hi)
+        result["low_topology"]={"valid":memory_view and not overlap and bool(low),
+            "mapped_bytes":sum(hi-lo for lo,hi,*_ in low) if not overlap else None,
+            "cfi_bytes":sum(hi-lo for lo,hi,cfi,_,_ in low if cfi) if not overlap else None,
+            "linear_cfi_bytes":sum(hi-lo for lo,hi,_,linearity,_ in low if linearity) if not overlap else None,
+            "ordinary_cfi_bytes":sum(hi-lo for lo,hi,_,_,ordinary in low if ordinary) if not overlap else None,
+            "known_low_pc_matches":low_examples[:4],"known_low_pc_unambiguous":len(low_examples)==2 and len({x["already_observed_pc"] for x in low_examples})==2}
+
     return result
 
 def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False,gpio_i2c=False,p8_14_high=False,poll_status_live=False,secsi_alias=False,p7_10_low=False,p7_12_high=False,p7_13_high=False,c55_bus_break=False,c55_sram_cs2=False,narrow_cc7_trace=False,c55_peripheral_trace=False,c55_pcl_gate=False,vcpu_timers=False,live_frame_summary=False,capcom2_live_mode=False,virtual_key_hold=False,capcom2_itc_trace=False,capcom2_start_reload=False,hardware_aggregate=False,mmio_diff=False,b102_path=False,builtin_b102_path=False,ssc_half_duplex_tx=False,inspect_frame=False,capture_dir=None,tcg_cache_mib=0,host_timeout=30,native_i2c=False,native_flash=False,j3a_timing_reference=False,display_origin=False,lcd_calls=False):
