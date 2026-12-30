@@ -67,7 +67,7 @@ static void control(void) {
     assert(cpu.pc==9&&cpu.cycles==14&&!(cpu.st0&2));
 }
 static void alu(void) {
-    const uint16_t prog[]={0x25ff,0x21ff,0xc601,0x8cc0,0x0100,0xce01,0x0020};
+    const uint16_t prog[]={0x25ff,0x21ff,0xc601,0x8cc0,0x0100,0xce01,0x86b4};
     Fixture f;OakCPU cpu;init(&cpu,&f,prog,7);
     assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==UINT64_C(0xfffff0000));
     assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==0xff);
@@ -133,8 +133,33 @@ static void delayed_return(void) {
     assert(oak_accept_irq(&cpu,1,&accepted)==OAK_OK&&!accepted);
     assert(oak_step(&cpu)==OAK_OK&&oak_step(&cpu)==OAK_OK&&cpu.pc==2&&cpu.irq_depth==0);
 }
+static void measured_return_and_pop(void) {
+    Fixture f;OakCPU cpu;
+    /* egold-dev physical golden record 658: RETI after ordinary CALL
+     * sets IE, unlike return from a TRAP frame. */
+    const uint16_t p[]={0x41c0,4,0,0,0x45c0};
+    init(&cpu,&f,p,5);cpu.reg[OAK_REG_SP]=0x100;
+    assert(oak_step(&cpu)==OAK_OK&&oak_step(&cpu)==OAK_OK&&cpu.pc==2&&(cpu.st0&2));
+    const uint16_t trap[]={0x0020,0,0x45c0};
+    init(&cpu,&f,trap,3);cpu.reg[OAK_REG_SP]=0x100;
+    assert(oak_step(&cpu)==OAK_OK&&cpu.pc==2&&cpu.trap_active&&cpu.dvm==1);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.pc==1&&!cpu.trap_active&&!(cpu.st0&2));
+    const uint16_t pop[]={0x5e7a,0x5e7c,0x5e78,0x5e6b,0x5e7e};
+    init(&cpu,&f,pop,5);cpu.reg[OAK_REG_SP]=0xf0;
+    for(unsigned i=0;i<5;i++)f.stack[i]=0x8421;
+    cpu.acc[0]=0x17fffffff;
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==0x8421);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==UINT64_C(0xf84210000));
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==UINT64_C(0xfffff8421));
+    assert(oak_step(&cpu)==OAK_OK&&cpu.product==0x84210000);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.lc_latch==0x8421);
+    const uint16_t copy[]={0x67f0,0x4986};
+    init(&cpu,&f,copy,2);cpu.acc[0]=1;cpu.acc[1]=2;cpu.acc[2]=3;
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==2);
+    assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==2&&cpu.acc[2]==2&&cpu.acc[1]==3);
+}
 int main(void) {
-    decode_test();roundtrip();control();alu();additional_isa();irq_context();delayed_return();
+    decode_test();roundtrip();control();alu();additional_isa();irq_context();delayed_return();measured_return_and_pop();
     puts("Native Oak: 65536 first-word classification, shared RAM execution, stack/control, arithmetic and fault atomicity passed");
     return 0;
 }
