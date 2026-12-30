@@ -55,7 +55,7 @@ static bool reg_read(const OakCPU *s,unsigned r,uint16_t *out) {
 }
 static bool reg_write(OakCPU *s,unsigned r,uint16_t v) {
     if(r==OAK_REG_ST0){s->st0=v;s->acc[0]=(s->acc[0]&UINT64_C(0xffffffff))|((uint64_t)(v>>12)<<32);}
-    else if(r==OAK_REG_ST1){s->st1=v&0xfcff;s->acc[1]=(s->acc[1]&UINT64_C(0xffffffff))|((uint64_t)(v>>12)<<32);}
+    else if(r==OAK_REG_ST1){s->st1=(v&0xfcff)|s->st1_fixed;s->acc[1]=(s->acc[1]&UINT64_C(0xffffffff))|((uint64_t)(v>>12)<<32);}
     else if(r==OAK_REG_ST2)s->st2=(s->st2&0xec00)|(v&0x03ff)|s->st2_fixed;
     else if(r==OAK_REG_ICR){s->icr=v&15;if(v&0x10)s->block_depth=0;}
     else if(r==OAK_REG_DVM)s->dvm=v;
@@ -501,7 +501,7 @@ OakResult oak_step(OakCPU *cpu) {
         if(s.delay_return) {
             /* AT75C RETD/RETID: execute two ordinary cycles before jump;
              * pipeline-breaking operations cannot occupy these slots. */
-            if(loop_control(i.op)||i.cycles>old_delay)return OAK_UNSUPPORTED;
+            if(loop_control(i.op)||i.cycles>2)return OAK_UNSUPPORTED;
             for(unsigned n=0;n<i.nargs;n++)if(i.args[n].reg==OAK_REG_PC)return OAK_UNSUPPORTED;
         }
     }
@@ -727,7 +727,8 @@ OakResult oak_step(OakCPU *cpu) {
     }
     if(e!=OAK_OK)return e;
     if(old_delay){
-        s.delay_slots=(uint8_t)(old_delay-ticks);
+        /* Measured test 659 completes a two-cycle MOV beginning in the last delay cycle. */
+        s.delay_slots=(uint8_t)(old_delay>ticks?old_delay-ticks:0);
         if(!s.delay_slots){
             next=s.delay_pc;
             if(s.delay_irq_return)s.irq_depth--;
