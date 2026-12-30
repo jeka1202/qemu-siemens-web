@@ -42,6 +42,10 @@ s=once(s,"        VMSTATE_STRUCT_ARRAY(windows, C166Ebu, EBU_WINDOW_COUNT, 1, vm
 s=once(s,"static void ebu_class_init(ObjectClass *oc, const void *_data) {",
        "static const Property ebu_candidate_props[] = {\n    DEFINE_PROP_BOOL(\"egold-bus-extension-candidate\", C166Ebu, extension_candidate, false),\n};\n\nstatic void ebu_class_init(ObjectClass *oc, const void *_data) {\n    device_class_set_props(DEVICE_CLASS(oc), ebu_candidate_props);")
 p.write_text(s)
+p=root/"hw/ifx16/ebu/regs.c";s=p.read_text()
+a="static const DebugReg ebu_regs[] = {"
+s=once(s,a,a+"\n    {\"CANDIDATE_EXT0\", 0x01C0, NULL, 0},\n    {\"CANDIDATE_EXT1\", 0x01C2, NULL, 0},")
+p.write_text(s)
 p=root/"hw/ifx16/soc/chips.c";s=p.read_text()
 a="static const C166ChipMmio pmb7850_ebu_mmio[] = {"
 s=once(s,a,a+"\n    { 0x01C0,   0xFFD8 },\n    { 0x01C2,   0xFFDA },")
