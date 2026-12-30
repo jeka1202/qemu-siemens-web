@@ -18,6 +18,83 @@ static bool program_write(void *opaque,uint16_t a,uint16_t v) {
     if(a>1)s->pram[a]=v; /* immutable vector ignores writes, as measured */
     return true;
 }
+static bool peripheral_read(PMB7850DSP *s,uint16_t a,uint16_t *v) {
+    if(a>=0xe200&&a<0xe400)*v=s->mod_ram[a-0xe200];
+    else if(a>=0xe400&&a<0xe440)*v=s->cipher_ram[a-0xe400];
+    else if(a>=0xe520&&a<0xe528)*v=s->ciph_regs[a-0xe520];
+    else if(a==0xe530)*v=s->tmr1_ctrl;
+    else if(a==0xe531)*v=s->tmr1_cnt;
+    else if(a>=0xe532&&a<=0xe533)*v=s->tmr1_int[a-0xe532];
+    else if(a==0xe538)*v=s->tmr2_ctrl;
+    else if(a==0xe539)*v=s->tmr2_cnt;
+    else if(a==0xe53a)*v=s->tmr2_max;
+    else if(a>=0xe550&&a<0xe558)*v=s->mod_regs[a-0xe550];
+    else if(a>=0xe560&&a<=0xe561) {
+        unsigned n=a-0xe560;*v=s->i2s_wr[n]|((uint16_t)s->i2s_rd[n]<<5);
+    } else if(a==0xe562)*v=s->i2s_ctrl;
+    else if(a>=0xe570&&a<0xe573)*v=s->afe_regs[a-0xe570];
+    else if(a>=0xe581&&a<0xe58d)*v=s->bb_regs[a-0xe581];
+    else if(a==0xe590)*v=s->xbiu_ctrl;
+    else if(a==0xe591)*v=s->xbiu_low;
+    else if(a==0xe592)*v=s->xbiu_high;
+    else if(a==0xe593)*v=s->xbiu_data;
+    else return false;
+    return true;
+}
+static bool peripheral_write(PMB7850DSP *s,uint16_t a,uint16_t v) {
+    if(a>=0xe200&&a<0xe400)s->mod_ram[a-0xe200]=v;
+    else if(a>=0xe400&&a<0xe440)s->cipher_ram[a-0xe400]=v;
+    else if(a>=0xe520&&a<0xe528) {
+        /* Configured cipher registers are real latches; no invented active
+         * cipher operation/result until the actual unit is implemented. */
+        if(a==0xe520){if(v&1)return false;s->ciph_regs[0]=v&2;}
+        else s->ciph_regs[a-0xe520]=v;
+    } else if(a==0xe530) {
+        bool enabled=s->tmr1_ctrl&1;
+        if(!(v&1)){s->tmr1_ctrl=0;}
+        else {
+            s->tmr1_ctrl=(s->tmr1_ctrl&4)|1;
+            if(enabled&&(v&2)){s->tmr1_cnt=0;s->timer1_phase=0;s->tmr1_ctrl=5;}
+        }
+    } else if(a>=0xe532&&a<=0xe533)s->tmr1_int[a-0xe532]=v&0xfff;
+    else if(a==0xe538){s->tmr2_ctrl=v&1;}
+    else if(a==0xe539)s->tmr2_cnt=v;
+    else if(a==0xe53a)s->tmr2_max=v;
+    else if(a>=0xe550&&a<0xe558) {
+        static const uint16_t masks[]={0x101,0,0x1ff,0x7ff,0x7ff,0x7f,0x7f,0xfff};
+        unsigned n=a-0xe550;
+        if(n==1)return true; /* measured read-only status */
+        s->mod_regs[n]=v&masks[n];
+        if(!n)s->mod_regs[1]=(v&0x100)?1:0;
+    } else if(a>=0xe560&&a<=0xe561) {
+        unsigned n=a-0xe560;s->i2s_samples[n][s->i2s_wr[n]]=v;
+        s->i2s_wr[n]=(s->i2s_wr[n]+1)&31;
+    } else if(a==0xe562)s->i2s_ctrl=v&0xfff;
+    else if(a==0xe570)s->afe_regs[0]=v;
+    else if(a==0xe572)s->afe_regs[2]=v&15;
+    else if(a>=0xe581&&a<0xe58d) {
+        unsigned n=a-0xe581;
+        if(n==0)s->bb_regs[0]=(s->bb_regs[0]&0x1e)|(v&1);
+        else if(n>=2)s->bb_regs[n]=v&0x3fff;
+        /* No RF or TPU window input is invented. */
+    } else if(a==0xe591)s->xbiu_low=v;
+    else if(a==0xe592)s->xbiu_high=v&255;
+    else if(a==0xe593)s->xbiu_data=v;
+    else if(a==0xe590) {
+        uint16_t ctrl=v&7;
+        if(ctrl&1){
+            uint32_t address=((uint32_t)s->xbiu_high<<16)|s->xbiu_low;
+            unsigned instruction=(ctrl>>1)&3;
+            uint16_t data=s->xbiu_data;
+            if(!instruction||!s->mcu_transfer||
+               !s->mcu_transfer(s->mcu_opaque,address,instruction,&data))return false;
+            s->xbiu_data=data;
+            ctrl&=~1; /* actual callback succeeded, no fabricated acknowledgement */
+        }
+        s->xbiu_ctrl=ctrl;
+    } else return false;
+    return true;
+}
 static bool data_read(void *opaque,uint16_t a,uint16_t *v) {
     PMB7850DSP *s=opaque;
     if(a<PMB7850_XRAM_WORDS)*v=s->xram[a];
@@ -33,7 +110,7 @@ static bool data_read(void *opaque,uint16_t a,uint16_t *v) {
     else if(a==0xe59c)*v=pmb7850_dsp_sem_status(s,1);
     else if(a==0xe59f)*v=s->debug;
     else if(a==0xe5a1)*v=s->hardware_id;
-    else return false;
+    else return peripheral_read(s,a,v);
     return true;
 }
 static bool data_write(void *opaque,uint16_t a,uint16_t v) {
@@ -59,7 +136,7 @@ static bool data_write(void *opaque,uint16_t a,uint16_t v) {
     else if(a==0xe59e)pmb7850_dsp_sem_release(s,1,v);
     else if(a==0xe59f)s->debug=v&1;
     else if(a==0xe5a0)s->stopped=!!(v&1);
-    else return false;
+    else return peripheral_write(s,a,v);
     return true;
 }
 void pmb7850_dsp_reset(PMB7850DSP *s) {
@@ -70,12 +147,20 @@ void pmb7850_dsp_reset(PMB7850DSP *s) {
     memset(s->sem_wait,0,sizeof(s->sem_wait));
     memset(s->irq_flags,0,sizeof(s->irq_flags));
     memset(s->irq_enable,0,sizeof(s->irq_enable));
+    s->tmr1_ctrl=s->tmr1_cnt=0;s->tmr1_int[0]=s->tmr1_int[1]=0xfff;
+    s->tmr2_ctrl=s->tmr2_cnt=0;s->tmr2_max=0xffff;
+    s->timer1_phase=s->timer2_phase=0;
+    s->xbiu_ctrl=s->xbiu_low=s->xbiu_high=s->xbiu_data=0;
+    memset(s->mod_regs,0,sizeof(s->mod_regs));s->mod_regs[5]=s->mod_regs[6]=0x7f;
+    memset(s->bb_regs,0,sizeof(s->bb_regs));memset(s->ciph_regs,0,sizeof(s->ciph_regs));
+    s->mod_phase=s->mod_position=0;
     /* Cold memory initialized on creation; reset does not clear RAM. */
 }
 void pmb7850_dsp_init(PMB7850DSP *s,const uint16_t *p,const uint16_t *d,uint16_t hw,
                      OakRead read,OakWrite write,void *opaque) {
     memset(s,0,sizeof(*s));s->prom=p;s->drom=d;s->hardware_id=hw;
     s->shared_read=read;s->shared_write=write;s->shared_opaque=opaque;
+    s->i2s_ctrl=0x0800; /* physical cold reset; DSP reset retains FIFO/control */
     pmb7850_dsp_reset(s);
 }
 void pmb7850_dsp_mcu_set_flags(PMB7850DSP *s,uint16_t v){s->flags|=v;}
@@ -111,4 +196,55 @@ void pmb7850_dsp_sem_release(PMB7850DSP *s,unsigned side,uint16_t mask) {
 }
 uint16_t pmb7850_dsp_sem_status(const PMB7850DSP *s,unsigned side) {
     return side<2?(uint16_t)~s->sem_owner[side]:0xffff;
+}
+
+/* Clocked state derived from measured module dividers. No RF or speech
+ * input is generated here; caller provides elapsed module clocks. */
+void pmb7850_dsp_advance_modules(PMB7850DSP *s,uint64_t clocks) {
+    if(s->tmr1_ctrl&4) {
+        uint64_t ticks=(clocks+s->timer1_phase)/384;
+        s->timer1_phase=(uint32_t)((clocks+s->timer1_phase)%384);
+        while(ticks--&&(s->tmr1_ctrl&4)){
+            if(s->tmr1_cnt<0xfff)s->tmr1_cnt++;
+            for(unsigned n=0;n<2;n++)if(s->tmr1_cnt==s->tmr1_int[n])s->irq_flags[1]|=1u<<(5+n);
+            if(s->tmr1_cnt==0xfff)s->tmr1_ctrl&=~4;
+        }
+    }
+    if(s->tmr2_ctrl&1) {
+        uint64_t ticks=(clocks+s->timer2_phase)/96;
+        s->timer2_phase=(uint32_t)((clocks+s->timer2_phase)%96);
+        while(ticks--){
+            if(s->tmr2_cnt>=s->tmr2_max){s->tmr2_cnt=0;s->irq_flags[1]|=0x80;}
+            else s->tmr2_cnt++;
+        }
+    }
+    if(s->mod_regs[1]&1) {
+        uint64_t ticks=(clocks+s->mod_phase)/384;
+        s->mod_phase=(uint32_t)((clocks+s->mod_phase)%384);
+        while(ticks--){
+            s->mod_position=(s->mod_position+1)&511;
+            if(s->mod_position==s->mod_regs[2])s->irq_flags[1]|=8;
+        }
+    }
+    if((s->i2s_ctrl&3)==3) {
+        unsigned rate=(s->i2s_ctrl>>4)&3;
+        if(rate<3) {
+            uint32_t period=3264u<<rate;
+            uint64_t ticks=(clocks+s->i2s_phase)/period;
+            s->i2s_phase=(uint32_t)((clocks+s->i2s_phase)%period);
+            unsigned level=((s->i2s_ctrl>>8)&15)*2;
+            while(ticks--){
+                for(unsigned n=0;n<2;n++)s->i2s_rd[n]=(s->i2s_rd[n]+1)&31;
+                if(((s->i2s_wr[0]-s->i2s_rd[0])&31)==level&&
+                   ((s->i2s_wr[1]-s->i2s_rd[1])&31)==level)s->irq_flags[0]|=0x4000;
+            }
+        }
+    }
+    if((s->clock_requests&1)&&!(s->afe_regs[2]&1)) {
+        uint64_t total=clocks+s->afe_phase;
+        s->afe_phase=(uint32_t)(total%13056);
+        if(total>=13056)s->irq_flags[1]|=2;
+        /* Input register remains explicit silence unless a future analog
+         * source supplies samples; no actual GSM stream is fabricated. */
+    }
 }
