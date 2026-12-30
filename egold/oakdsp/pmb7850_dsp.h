@@ -26,6 +26,7 @@ typedef struct PMB7850DSP {
     uint16_t tmr1_ctrl,tmr1_cnt,tmr1_int[2],tmr2_ctrl,tmr2_cnt,tmr2_max;
     uint16_t mod_regs[8],bb_regs[12],ciph_regs[8],afe_regs[3],i2s_ctrl;
     uint16_t i2s_samples[2][32];uint8_t i2s_wr[2],i2s_rd[2];
+    uint16_t acs_ctrl,acs_in[4],acs_out[2],acs_metric_b,acs_path[2];
     uint16_t xbiu_ctrl,xbiu_low,xbiu_high,xbiu_data;
     uint32_t timer1_phase,timer2_phase,mod_phase,i2s_phase,afe_phase;
     uint16_t mod_position;
