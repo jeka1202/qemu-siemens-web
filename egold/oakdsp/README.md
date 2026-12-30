@@ -32,15 +32,23 @@ interrupt wiring, reset state, and memory layout remain unverified.
   word-addressed program/data buses. No invented ROM contents or guessed DSP
   response; unmapped memory and unsupported operations raise a fault rather
   than silently succeeding. The test initialization is not physical reset.
-  Interrupt servicing, remaining arithmetic/addressing variants, loops and
-  pipeline semantics are not complete. No device/ROM integration.
+  Linear and circular address modification (`daau.py`), deferred pointer
+  changes, bank exchange, program/data transfers into explicit RAM, and basic
+  maskable interrupt entry/RETI at caller-specified interruptible boundaries
+  are implemented. Context switching, non-interruptible pipeline states,
+  interrupt wiring, remaining arithmetic/addressing forms and loops are not
+  complete. No device/ROM integration.
 - `test_oak.py`: verifies machine encodings against Atmel's reference, all
   65,536 possible first words for safe decoding or rejection, and executes
   a small independent word program through real data/stack/control flow.
 
 Run `python -m unittest discover -v -s egold/oakdsp -p 'test_*.py'` (Python 3.10+).
 
-The flag formula is independently documented in [LSI CWDSP1660, Registers p.96](https://www.icbase.com/pdf/LSI/LSI00490106.pdf#page=96). Arithmetic uses the full 36-bit signed limit and the documented carry/borrow and sticky limit flag; the 32-bit product is consumed before the next multiply result replaces it. The first implementation deliberately excludes speculative peripheral data and unverified special register, indirect post-modification or pipeline behavior.
+The flag formula is independently documented in [LSI CWDSP1660, Registers p.96](https://www.icbase.com/pdf/LSI/LSI00490106.pdf#page=96). Arithmetic uses the full 36-bit signed limit and the documented carry/borrow and sticky limit flag; the 32-bit product is consumed before the next multiply result replaces it. The first implementation deliberately excludes speculative peripheral data and unverified special register or pipeline behavior. Address modifier formulas
+are from [LSI CWDSP1660 p.50](https://www.icbase.com/pdf/LSI/LSI00490106.pdf#page=50),
+verified against the four documented examples. The interrupt vector reference
+is Atmel Table 8; it does not establish which physical PMB7850 signal is wired
+to each input.
 
 ## PMB7850 next requirements
 
