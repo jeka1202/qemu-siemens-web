@@ -6,7 +6,7 @@ import tempfile
 import time
 
 from test_itc_physical import QMP, connect_tcp, port, qtest, rsp
-from lcd_call_trace import GAP, TRACE, set_observation, trace_pc
+from lcd_call_trace import GAP, TRACE, edge, set_observation, trace_pc
 
 # Consecutive NOPs, nested CALLA/CALLR/CALLS, matching RETS/RET/RET,
 # two NOPs and a self-loop. No debugger breakpoint that could split a TB.
@@ -59,7 +59,11 @@ def check(binary, board):
                 print("Single instruction mode acknowledged:", "one-insn-per-tb: on" in q.hmp("info jit"))
                 rsp(gs, "D")
                 q.call("cont")
-                time.sleep(.03)
+                # A fixed sleep can stop the Windows runner in the middle of
+                # the sequence. Wait for the loop to fill one log buffer.
+                deadline = time.monotonic() + 4
+                while time.monotonic() < deadline and log.stat().st_size < 8192:
+                    time.sleep(.01)
                 q.call("stop")
                 set_observation(q, False)
                 try:
@@ -88,6 +92,24 @@ def check(binary, board):
               parsed, single, correct, observed.count(GAP))
         if tuple(observed) != EXPECTED:
             raise RuntimeError("one-insn trace or nested synthetic program mismatch")
+        ram = bytearray(0x80)
+        for address, words in PROGRAM.items():
+            for i, word in enumerate(words):
+                offset = address - EXPECTED[0] + i * 2
+                ram[offset:offset+2] = word.to_bytes(2, "little")
+        calls = []
+        events = []
+        for pc, dest in zip(observed, observed[1:]):
+            kind, cont = edge(ram, EXPECTED[0], pc, dest)
+            if kind == "step":
+                continue
+            events.append(kind)
+            if cont:
+                calls.append(cont)
+            elif not calls or calls.pop() != dest:
+                raise RuntimeError("synthetic continuation mismatch")
+        if calls or events != ["CALLA", "CALLR", "CALLS", "RETS", "RET", "RET"]:
+            raise RuntimeError("synthetic event mismatch")
         print("Synthetic C166: 12 consecutive dispatches, three nested calls and returns verified")
 
 

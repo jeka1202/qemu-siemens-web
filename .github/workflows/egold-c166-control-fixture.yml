@@ -24,7 +24,7 @@ jobs:
           name: Siemens-EGold-0.121-new-upstream-win-x64
           run-id: 52675526181
           github-token: ${{ github.token }}
-      - name: Check one-instruction logging and nested calls before debugger detach on the native CPU without flash
+      - name: Validate nested call destinations and returns on the native CPU without flash
         shell: pwsh
         run: |
           $zip = "Siemens-EGold-0.121-new-upstream-win-x64.zip"
