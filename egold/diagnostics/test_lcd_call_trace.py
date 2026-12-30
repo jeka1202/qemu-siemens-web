@@ -5,7 +5,7 @@ import unittest
 from collections import Counter
 from lcd_call_trace import (
     BASE, GAP, Interrupt, Page, collect, compare, compare_services, covering_interrupts, dispatches,
-    edge, entrance, entry_boundary, public_result, scopes, trace_pc, verify_image,
+    edge, entrance, entry_boundary, public_result, scopes, trace_pc, verify_image, summarize_control_windows,
 )
 
 
@@ -36,6 +36,19 @@ def synthetic():
 
 
 class TestLCD(unittest.TestCase):
+    def test_low_control_category_association(self):
+        _, lines=synthetic()
+        seq=[tr(0x1234),"egold-display-control kind=0","egold-display-control kind=5",
+             tr(BASE),"egold-display-control kind=2","egold-display-control truncated"]+lines
+        controls={};stats=Counter()
+        pcs,_,pages=collect(dispatches(seq,Counter()),controls,stats)
+        r=summarize_control_windows(pcs,pages,controls,stats)
+        self.assertEqual(r["associated"],1)
+        self.assertEqual(r["unassociated"],2)
+        self.assertTrue(r["truncated"])
+        self.assertEqual(r["windows"][0]["category_counts"],{"CALLA":1})
+        self.assertNotIn("1234",json.dumps(r))
+
     def test_different_outer_same_inner(self):
         image, lines = synthetic()
         pcs, irqs, pages = collect(lines)
