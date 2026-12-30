@@ -43,7 +43,7 @@ typedef struct OakBlock {
     uint32_t remaining;
 } OakBlock;
 typedef struct OakCPU {
-    uint16_t pc, st0, st1, st2,st2_fixed;
+    uint16_t pc, st0, st1, st2,st1_fixed,st2_fixed;
     uint16_t reg[OAK_REG_PAGE+1];
     uint64_t acc[4]; /* A0,A1,B0,B1; 36 bits. */
     uint32_t product;
