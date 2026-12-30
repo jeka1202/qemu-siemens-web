@@ -208,20 +208,34 @@ static void report_halt(Pmb7850OakBridge *s,OakResult result)
     else
         qemu_log_mask(LOG_GUEST_ERROR,"Mask ROM DSP halted pc=%04x result=%u op=unknown form=unknown a0=none/none a1=none/none a2=none/none\n",cpu->pc,(unsigned)result);
 }
+/* A parked ROM poll must not swallow a pending enabled non-mailbox IRQ.
+ * The measured C60 interrupt test establishes that enabling a pending
+ * request delivers it; a core mask remains handled by oak_accept_irq. */
+static unsigned pending_groups(const PMB7850DSP *d)
+{
+    unsigned n=0;
+    for(unsigned i=0;i<3;i++)if(d->irq_flags[i]&d->irq_enable[i])n++;
+    return n;
+}
+static bool rom_wait(const PMB7850DSP *d)
+{
+    return d->cpu.pc==0x104c&&!(d->irq_flags[0]&1)&&!pending_groups(d);
+}
 static void report_snapshot(Pmb7850OakBridge *s,bool force)
 {
     if(!s->real)return;
     PMB7850DSP *d=s->real;
     unsigned state=s->failed?4:d->stopped?3:
-        (d->cpu.pc==0x104c&&!(d->irq_flags[0]&1))?2:1;
+        rom_wait(d)?2:1;
     static const char *names[]={"unknown","active","wait","idle","fault"};
     uint64_t calls=s->run_calls;
     if(force||calls<=16||(calls&&(calls&(calls-1))==0)||state!=s->last_state){
         qemu_log_mask(LOG_GUEST_ERROR,
             "mask-rom-dsp: snapshot state=%s calls=%" PRIu64 " instr=%" PRIu64
-            " pram=%" PRIu64 " pw=%" PRIu64 " sw=%" PRIu64 " pulses=%" PRIu64 " irq=%" PRIu64 "\n",
+            " pram=%" PRIu64 " pw=%" PRIu64 " sw=%" PRIu64 " pulses=%" PRIu64 " irq=%" PRIu64
+            " ns=%" PRId64 " enabled_groups=%u\n",
             names[state],calls,d->instructions,d->pram_instructions,d->program_writes,
-            d->shared_writes,d->host_pulses,d->irq_entries);
+            d->shared_writes,d->host_pulses,d->irq_entries,qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),pending_groups(d));
     }
     s->last_state=state;
 }
@@ -237,7 +251,7 @@ void pmb7850_oak_run(Pmb7850OakBridge *s)
         for(uint32_t n=0;n<s->step_limit;n++) {
             /* Exact 1203 ROM known idle-poll loop. Only park with no
              * incoming interrupt: the actual code executes every command. */
-            if(s->real->stopped||(s->real->cpu.pc==0x104c&&!(s->real->irq_flags[0]&1))) {
+            if(s->real->stopped||rom_wait(s->real)) {
                 if(!s->real->stopped&&!s->startup_reported) {
                     s->startup_reported=true;
                     qemu_log_mask(LOG_GUEST_ERROR,"mask-rom-dsp: startup complete\n");
