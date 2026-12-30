@@ -384,6 +384,43 @@ static OakResult multiply(OakCPU *s,const OakInstruction *i) {
     s->reg[OAK_REG_Y]=y;s->reg[OAK_REG_X]=x;s->product=(uint32_t)(ys*xs);
     return OAK_OK;
 }
+static OakResult minmax(OakCPU *s,const OakInstruction *i) {
+    const OakOperand *o=i->args;
+    int a=acc_index(o[0].reg);
+    if(a<0||a>1||o[1].kind!=OAK_KIND_INDIRECT||o[1].reg!=OAK_REG_R0)return OAK_UNSUPPORTED;
+    uint16_t old=s->reg[OAK_REG_R0],updated;
+    if(!pointer_next(s,OAK_REG_R0,o[1].mode,false,&updated))return OAK_UNSUPPORTED;
+    uint64_t candidate;
+    if(i->op==OAK_MAXD){
+        uint16_t word;
+        if(!s->bus.data_read||!s->bus.data_read(s->bus.opaque,old,&word))return OAK_MEMORY_FAULT;
+        candidate=(uint64_t)sign16(word)&MASK36;
+    }else candidate=s->acc[a^1];
+    int64_t x=sign36(candidate),y=sign36(s->acc[a]);
+    bool take;
+    if(i->op==OAK_MIN)take=i->cond==6?x<=y:x<y;
+    else take=i->cond==4?x>=y:x>y;
+    s->st0=(s->st0&~M)|(take?M:0);
+    if(take){put_acc(s,a,candidate);s->reg[OAK_REG_MIXP]=old;}
+    s->reg[OAK_REG_R0]=updated;return OAK_OK;
+}
+static OakResult division_step(OakCPU *s,const OakInstruction *i) {
+    uint16_t divisor;OakResult r=read_op(s,&i->args[0],&divisor);
+    int a=acc_index(i->args[1].reg);
+    if(r!=OAK_OK)return r;
+    if(a<0||a>1)return OAK_UNSUPPORTED;
+    int64_t difference=sign36(s->acc[a])-(int64_t)divisor*32768;
+    uint64_t v=difference<0?s->acc[a]*2:(uint64_t)difference*2+1;
+    v&=MASK36;update_flags(s,v,Z|M|N|E);put_acc(s,a,v);return OAK_OK;
+}
+static OakResult move_round(OakCPU *s,const OakInstruction *i) {
+    const OakOperand *o=i->args;int a=acc_index(o[0].reg),d=acc_index(o[1].reg);
+    if(d<0||d>1||a>1)return OAK_UNSUPPORTED;
+    uint64_t v;
+    if(a>=0)v=s->acc[a];
+    else {uint16_t w;OakResult r=read_op(s,o,&w);if(r!=OAK_OK)return r;v=(uint64_t)sign16(w)&MASK36;}
+    put_acc(s,d,addsub(s,v,0x8000,false));return OAK_OK;
+}
 static OakResult push(OakCPU *s,uint16_t v) {
     uint16_t a=s->reg[OAK_REG_SP]-1;
     if(!s->bus.data_write||!s->bus.data_write(s->bus.opaque,a,v))return OAK_MEMORY_FAULT;
@@ -554,6 +591,9 @@ OakResult oak_step(OakCPU *cpu) {
     case OAK_SHFC:case OAK_SHFI:case OAK_MOVS:case OAK_MOVSI:
         e=shift_instruction(&s,&i);break;
     case OAK_EXP:e=exponent_instruction(&s,&i);break;
+    case OAK_MAX:case OAK_MIN:case OAK_MAXD:e=minmax(&s,&i);break;
+    case OAK_DIVS:e=division_step(&s,&i);break;
+    case OAK_MOVR:e=move_round(&s,&i);break;
     case OAK_NORM:e=normalize(&s,&i);break;
     case OAK_SET:case OAK_RST:case OAK_CHNG:case OAK_ADDV:case OAK_SUBV:case OAK_CMPV:
         e=word_alu(&s,&i);break;
