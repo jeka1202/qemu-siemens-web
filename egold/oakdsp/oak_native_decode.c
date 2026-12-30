@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "oak_native.h"
 #include <string.h>
+#include <stddef.h>
+#include "oak_native_names.inc"
 
 static const OakEncoded encodings[65536]={
 #include "oak_native_decode.inc"
@@ -29,3 +31,7 @@ OakResult oak_decode(uint16_t pc,uint16_t first,bool have_second,
     }
     return OAK_OK;
 }
+
+const char *oak_form_name(unsigned n){return n<sizeof(oak_form_names)/sizeof(*oak_form_names)&&oak_form_names[n]?oak_form_names[n]:"unknown";}
+const char *oak_reg_name(unsigned n){return n<sizeof(oak_reg_names)/sizeof(*oak_reg_names)&&oak_reg_names[n]?oak_reg_names[n]:"unknown";}
+const char *oak_kind_name(unsigned n){return n<sizeof(oak_kind_names)/sizeof(*oak_kind_names)&&oak_kind_names[n]?oak_kind_names[n]:"unknown";}
