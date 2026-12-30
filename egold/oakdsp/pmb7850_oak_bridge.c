@@ -135,6 +135,28 @@ bool pmb7850_oak_realize(Pmb7850OakBridge *s,Error **errp)
     }
     s->enabled=true;pmb7850_oak_reset(s);return true;
 }
+static void report_halt(Pmb7850OakBridge *s,OakResult result)
+{
+    const OakCPU *cpu=&s->real->cpu;
+    OakInstruction i={0};
+    uint16_t a,b;
+    OakResult decoded=OAK_MEMORY_FAULT;
+    if(cpu->bus.program_read(cpu->bus.opaque,cpu->pc,&a)) {
+        decoded=oak_decode(cpu->pc,a,false,0,&i);
+        if(decoded==OAK_TRUNCATED&&cpu->bus.program_read(cpu->bus.opaque,(uint16_t)(cpu->pc+1),&b))
+            decoded=oak_decode(cpu->pc,a,true,b,&i);
+    }
+    /* Only opcode category and generic register/operand class, not opcode
+     * words, guest literals, addresses or data. PRAM may be guest-loaded. */
+    if(decoded==OAK_OK)
+        qemu_log_mask(LOG_GUEST_ERROR,"Mask ROM DSP halted pc=%04x result=%u op=%s form=%s a0=%s/%s a1=%s/%s a2=%s/%s\n",
+            cpu->pc,(unsigned)result,oak_form_name(i.op),oak_form_name(i.form),
+            oak_kind_name(i.args[0].kind),oak_reg_name(i.args[0].reg),
+            oak_kind_name(i.args[1].kind),oak_reg_name(i.args[1].reg),
+            oak_kind_name(i.args[2].kind),oak_reg_name(i.args[2].reg));
+    else
+        qemu_log_mask(LOG_GUEST_ERROR,"Mask ROM DSP halted pc=%04x result=%u op=unknown form=unknown a0=none/none a1=none/none a2=none/none\n",cpu->pc,(unsigned)result);
+}
 void pmb7850_oak_run(Pmb7850OakBridge *s)
 {
     if(!s->enabled||s->failed)return;
@@ -155,7 +177,7 @@ void pmb7850_oak_run(Pmb7850OakBridge *s)
             OakResult r=pmb7850_dsp_step(s->real);
             if(r!=OAK_OK) {
                 s->failed=true;
-                qemu_log_mask(LOG_GUEST_ERROR,"Mask ROM DSP halted pc=%04x result=%u\n",s->real->cpu.pc,(unsigned)r);
+                report_halt(s,r);
                 return;
             }
         }
