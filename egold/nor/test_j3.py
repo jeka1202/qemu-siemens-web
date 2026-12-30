@@ -4,7 +4,7 @@
 No proprietary flash image and no boot of phone firmware. Tests actual
 QEMU flash queries through the first 4 MiB of an E-Gold 16-bit bus.
 """
-import argparse, json, pathlib, socket, subprocess, tempfile, sys
+import argparse, json, pathlib, socket, subprocess, tempfile, sys, os, time, re
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "windows"))
 from win_smoke import QMP, connect_tcp, port
 
@@ -19,7 +19,7 @@ def qtest(sock):
         return reply
     return call
 
-def verify(binary, board, mib, pid, wide_commands=False,pcl_gate=False,protection_fixture=False):
+def verify(binary, board, mib, pid, wide_commands=False,pcl_gate=False,protection_fixture=False,ordinary_buffer_fixture=False):
     report = {"mib": mib, "pid": hex(pid), "synthetic": True,
               "upper_address_line_strapped_low": True,"wide_commands":wide_commands,"pcl_gate":pcl_gate,"protection_fixture":protection_fixture}
     with tempfile.TemporaryDirectory() as tmp:
@@ -64,8 +64,14 @@ pins = {{
                "-display", "none", "-monitor", "none", "-serial", "none", "-S",
                "-qmp", f"tcp:127.0.0.1:{qp},server=on,wait=off",
                "-qtest", f"tcp:127.0.0.1:{tp},server=on,wait=off"]
+        category_log=root/"category.log"
+        env=os.environ.copy();env.pop("EGOLD_DISPLAY_NOR_CATEGORIES",None)
+        if ordinary_buffer_fixture:
+            if protection_fixture or pcl_gate:raise ValueError("ordinary synthetic fixture only")
+            env["EGOLD_DISPLAY_NOR_CATEGORIES"]="1"
+            cmd+=["-d","guest_errors","-D",str(category_log)]
         with (root / "qemu.log").open("w+b") as log:
-            proc = subprocess.Popen(cmd, stdout=log, stderr=log, cwd=binary.resolve().parent)
+            proc = subprocess.Popen(cmd, stdout=log, stderr=log, cwd=binary.resolve().parent,env=env)
             try:
                 with connect_tcp(qp, proc) as qs, connect_tcp(tp, proc) as ts:
                     q = QMP(qs)
@@ -162,6 +168,21 @@ pins = {{
                             "array_restored":after==before,
                             "array_file_unchanged":flash.read_bytes()==image}
                         assert all(report["synthetic_region_separation"].values())
+                    if ordinary_buffer_fixture:
+                        # Intel documented ordinary buffered programming on
+                        # independently generated erased dummy array only.
+                        addr=base+0x200
+                        writew(addr,0xe8)
+                        writew(addr,0)
+                        writew(addr,0x1357)
+                        writew(addr,0xd0)
+                        q.call("cont")
+                        time.sleep(.04)
+                        q.call("stop")
+                        ready=bool(readw(addr)&0x80)
+                        writew(addr,0xff)
+                        assert ready and readw(addr)==0x1357 and flash.read_bytes()==image
+                        report["ordinary_buffer_fixture_verified"]=True
                     report["pass"] = True
                     q.call("quit")
             except Exception as e:
@@ -173,6 +194,17 @@ pins = {{
                     except subprocess.TimeoutExpired: proc.kill(); proc.wait()
                 log.seek(0)
                 report["log_tail"] = log.read()[-2000:].decode(errors="replace")
+                if ordinary_buffer_fixture:
+                    events=[]
+                    if category_log.exists():
+                        for line in category_log.read_text(errors="replace").splitlines():
+                            m=re.fullmatch(r"egold-display-nor ns=(-?\d+) event=(setup|submit|complete) failed=([01])",line)
+                            if m:events.append((int(m[1]),m[2],int(m[3])))
+                    valid=([x[1] for x in events]==["setup","submit","complete"] and
+                           all(x[2]==0 for x in events) and
+                           all(x[0]<=y[0] for x,y in zip(events,events[1:])))
+                    report["fixed_ordinary_nor_categories_verified"]=valid
+                    report["pass"]=report.get("pass") is True and valid
     return report
 
 if __name__ == "__main__":
@@ -183,8 +215,9 @@ if __name__ == "__main__":
     parser.add_argument("--wide-commands",action="store_true")
     parser.add_argument("--pcl-gate",action="store_true")
     parser.add_argument("--protection-fixture",action="store_true")
+    parser.add_argument("--ordinary-buffer-fixture",action="store_true")
     a = parser.parse_args()
-    results = [verify(a.qemu, a.board, m, pid,a.wide_commands,a.pcl_gate,a.protection_fixture) for m,pid in ((8,0x0017),)]
+    results = [verify(a.qemu, a.board, m, pid,a.wide_commands,a.pcl_gate,a.protection_fixture,a.ordinary_buffer_fixture) for m,pid in ((8,0x0017),)]
     s=json.dumps(results,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8")
     print(s)
