@@ -18,7 +18,7 @@ jobs:
           d=$(mktemp -d)
           trap 'rm -rf "$d"' EXIT
           curl -fLsS --retry 2 --max-time 90 -o "$d/diagram.pdf" 'https://firmware.center/firmware/Siemens/MC60%20%28Maguro%29/Service%20Docs/Diagram_Set_MC60.pdf'
-          command -v pdftotext
+          if ! command -v pdftotext >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils; fi
           pdftotext -layout "$d/diagram.pdf" "$d/diagram.txt"
           python3 - "$d/diagram.txt" <<'PY'
           import re,sys,json
