@@ -35,6 +35,18 @@ def apply(root):
     DEBUG_LOG(&s->dbg, "egold-pmic-access virtual_ns=%" PRId64 " rw=W reg=%02x category=%s\\n",
         qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), (unsigned)s->reg, kind);
 """)
+    # Distinguish guest-selected register pointer from inferred auto-increment.
+    a="        s->reg = data;\n        s->is_reg_selected = true;"
+    s=once(s,a,a+"""
+        DEBUG_LOG(&s->dbg, "egold-pmic-pointer virtual_ns=%" PRId64 " reg=%02x\\n",
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), (unsigned)s->reg);
+""")
+    a="    D0950(OBJECT(target))->is_reg_selected = false;"
+    s=once(s,a,a+"""
+    D0950State *s = D0950(OBJECT(target));
+    DEBUG_LOG(&s->dbg, "egold-pmic-bus virtual_ns=%" PRId64 " event=%u\\n",
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), (unsigned)_event);
+""")
     p.write_text(s)
     p=root/"system/debug-channel.c";s=p.read_text()
     a='#include "qemu/osdep.h"'
