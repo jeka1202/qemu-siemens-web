@@ -61,13 +61,55 @@ def inspect_ppm_frame(w,h,pixels,root):
     result["ocr_note"]="Allowlisted OCR guesses only; not proof of a recognizable menu."
     return result
 
-def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False,gpio_i2c=False,p8_14_high=False,poll_status_live=False,secsi_alias=False,p7_10_low=False,p7_12_high=False,p7_13_high=False,c55_bus_break=False,c55_sram_cs2=False,narrow_cc7_trace=False,c55_peripheral_trace=False,c55_pcl_gate=False,vcpu_timers=False,live_frame_summary=False,capcom2_live_mode=False,virtual_key_hold=False,capcom2_itc_trace=False,capcom2_start_reload=False,hardware_aggregate=False,mmio_diff=False,b102_path=False,builtin_b102_path=False,ssc_half_duplex_tx=False,inspect_frame=False,capture_dir=None,tcg_cache_mib=0,host_timeout=30,native_i2c=False,native_flash=False,j3a_timing_reference=False):
+def error_literal_counts(image):
+    """Read-only literal candidates; packed resources are not excluded."""
+    result={}
+    for label,encoding in (("ascii","ascii"),("utf16le","utf-16le"),("utf16be","utf-16be")):
+        result[label]={word:len(list(re.finditer(re.escape(word.encode(encoding)),image,re.I)))
+                       for word in ("Wrong Software","Wrong","Software")}
+    return result
+
+def summarize_display_trace(lines):
+    """Bounded executed-block order around real LCD aggregate markers.
+    No instruction bytes, operand values, protected contents, or raw trace exported.
+    """
+    from collections import deque
+    recent=deque(maxlen=48)
+    rows=[];total=0;previous=0;matched=0;markers=0
+    for line in lines:
+        # QEMU CPU_LOG_EXEC: Trace 0: host_tb [cs_base/guest_pc/flags/cflags] ...
+        m=re.search(r"\bTrace\s+\d+:\s+\S+\s+\[[0-9a-fA-F]+/([0-9a-fA-F]+)/",line)
+        if m:
+            total+=1;recent.append(int(m[1],16))
+            continue
+        m=re.search(r"\begold-pcf8812-aggregate bytes=(\d+) virtual_ns=(-?\d+)\b",line)
+        if not m:continue
+        count,ns=map(int,m.groups())
+        if count<=previous:
+            if count<previous:previous=0
+            if count<=previous:continue
+        previous=count;markers+=1
+        if 450000000<=ns<=675000000 and total:
+            matched+=1
+            if len(rows)<32:
+                # Code PCs only, not memory data or actual call-stack claims.
+                order=list(recent)
+                rows.append({"bytes":count,"virtual_ns":ns,"executed_tb_count":total,
+                             "recent_unique_count":len(set(order)),
+                             "last_tb_pc":hex(order[-1]) if order else None,
+                             "recent_pc_order_digest":hashlib.sha256(",".join(map(str,order)).encode()).hexdigest()})
+    return {"trace_entries":total,"lcd_markers":markers,"matched_markers":matched,
+            "rows":rows,"rows_truncated":matched>len(rows),
+            "note":"Nearest executed TB before LCD marker; temporal association only, not a call stack or resource cross-reference."}
+
+def trial(binary,board,flash,chip,model,extended=False,psram_mib=2,io_trace=True,p6_pulls=0,status_break=False,gpio_i2c=False,p8_14_high=False,poll_status_live=False,secsi_alias=False,p7_10_low=False,p7_12_high=False,p7_13_high=False,c55_bus_break=False,c55_sram_cs2=False,narrow_cc7_trace=False,c55_peripheral_trace=False,c55_pcl_gate=False,vcpu_timers=False,live_frame_summary=False,capcom2_live_mode=False,virtual_key_hold=False,capcom2_itc_trace=False,capcom2_start_reload=False,hardware_aggregate=False,mmio_diff=False,b102_path=False,builtin_b102_path=False,ssc_half_duplex_tx=False,inspect_frame=False,capture_dir=None,tcg_cache_mib=0,host_timeout=30,native_i2c=False,native_flash=False,j3a_timing_reference=False,display_origin=False):
     if capture_dir and os.environ.get("GITHUB_ACTIONS")=="true":raise ValueError("raw frame capture is local only")
     if capture_dir:capture_dir.mkdir(parents=True,exist_ok=True)
     original=flash.read_bytes()
     report={"model":model,"offline_only":True,"j3a_timing_reference":j3a_timing_reference,"host_tcg_cache_mib":tcg_cache_mib,"host_timeout_s":host_timeout,"native_i2c_profile":native_i2c,"native_flash_profile":native_flash,"vcpu_timers":vcpu_timers,"capcom2_start_reload_hypothesis":capcom2_start_reload,"ssc_half_duplex_tx_hypothesis":ssc_half_duplex_tx,"unchanged_image":True,"bytes":len(original),
             "sha256":hashlib.sha256(original).hexdigest(),"chip_hypothesis":chip,
             "board_hypothesis":"C60 PMB7850 Epson profile; not verified for this model","psram_mib":psram_mib,"io_trace":io_trace,"p6_pull_mask":p6_pulls,"gpio_i2c":gpio_i2c,"p8_14_high_hypothesis":p8_14_high,"secsi_alias_hypothesis":secsi_alias,"p7_10_low_hypothesis":p7_10_low,"p7_12_high_hypothesis":p7_12_high,"p7_13_high_hypothesis":p7_13_high,"c55_bus_break":c55_bus_break,"c55_sram_cs2_hypothesis":c55_sram_cs2,"narrow_cc7_trace":narrow_cc7_trace,"c55_peripheral_trace":c55_peripheral_trace,"c55_pcl_gate_hypothesis":c55_pcl_gate,"frames":[]}
+    if display_origin:report["error_literal_candidates"]=error_literal_counts(original)
     if len(original)!=(0x800000 if chip=="intel-j3" else 0x1000000):
         report["reason"]="not_complete_for_selected_flash_geometry";return report
     report["reset_vector_far_jump"]=original[0x7fffc]==0xfa
@@ -239,6 +281,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                     q.call("cont");started=time.monotonic();next_clock_check=started
                     prior=None;released=False;rows=report.setdefault("live_cc7_sequence",[])
                     builtin_active=False;next_builtin_check=started
+                    display_active=False;display_done=False;next_display_check=started
                     modes=report.setdefault("capcom2_mode_samples",[]);previous_mode=None
                     timer_samples=report.setdefault("capcom2_reload_samples",[]);previous_reload=None
                     def sample_live_frame(status,trigger):
@@ -305,6 +348,18 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
                         elif not released and not virtual_key_hold and now-started>=.7:
                             q.call("qom-set",{"path":key,"property":"power-key","value":False})
                             released=True
+                        if display_origin and not display_done and now>=next_display_check:
+                            next_display_check=now+.005
+                            stamp=guest_clock()
+                            if not display_active and 450000000<=stamp<530000000:
+                                q.hmp("log int,guest_errors,unimp,exec,nochain")
+                                report["display_trace_start_ns"]=stamp
+                                display_active=True
+                            if display_active and (stamp>=675000000 or debug.stat().st_size>128*1024*1024):
+                                q.hmp("log int,guest_errors,unimp")
+                                report["display_trace_stop_ns"]=stamp
+                                report["display_trace_size_limit"]=debug.stat().st_size>128*1024*1024
+                                display_active=False;display_done=True
                         if builtin_b102_path and not builtin_active and now>=next_builtin_check:
                             next_builtin_check=now+.015
                             if released:
@@ -403,6 +458,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
             if debug.exists():
                 with debug.open('r',encoding='utf-8',errors='replace') as stream:
                     report['pcf8812_ddram']=summarize_pcf8812(stream)
+                if display_origin:
+                    with debug.open('r',encoding='utf-8',errors='replace') as stream:
+                        report["display_trace"]=summarize_display_trace(stream)
                 if mmio_diff:
                     with debug.open('r',encoding='utf-8',errors='replace') as stream:
                         events,lost=parse_mmio(stream)
@@ -677,9 +735,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", """+flash_pins+""", "DQ[0..15]
     return report
 if __name__=="__main__":
     a=argparse.ArgumentParser();a.add_argument("qemu",type=pathlib.Path);a.add_argument("board",type=pathlib.Path);a.add_argument("image",type=pathlib.Path)
-    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","intel-j3","both"),default="both");a.add_argument("--extended",action="store_true");a.add_argument("--psram-mib",type=float,choices=(0.5,1,2),default=2);a.add_argument("--no-io-trace",action="store_true");a.add_argument("--p6-pulls",type=int,choices=(0,1,2,3),default=0);a.add_argument("--status-break",action="store_true");a.add_argument("--gpio-i2c",action="store_true");a.add_argument("--p8-14-high",action="store_true");a.add_argument("--poll-status-live",action="store_true");a.add_argument("--secsi-alias",action="store_true");a.add_argument("--p7-10-low",action="store_true");a.add_argument("--p7-12-high",action="store_true");a.add_argument("--p7-13-high",action="store_true");a.add_argument("--c55-bus-break",action="store_true");a.add_argument("--c55-sram-cs2",action="store_true");a.add_argument("--narrow-cc7-trace",action="store_true");a.add_argument("--c55-peripheral-trace",action="store_true");a.add_argument("--c55-pcl-gate",action="store_true");a.add_argument("--vcpu-timers",action="store_true");a.add_argument("--live-frame-summary",action="store_true");a.add_argument("--capcom2-live-mode",action="store_true");a.add_argument("--virtual-key-hold",action="store_true");a.add_argument("--capcom2-itc-trace",action="store_true");a.add_argument("--capcom2-start-reload",action="store_true");a.add_argument("--hardware-aggregate",action="store_true");a.add_argument("--mmio-diff",action="store_true");a.add_argument("--b102-path",action="store_true");a.add_argument("--builtin-b102-path",action="store_true");a.add_argument("--ssc-half-duplex-tx",action="store_true");a.add_argument("--inspect-frame",action="store_true");a.add_argument("--capture-dir",type=pathlib.Path);a.add_argument("--tcg-cache-mib",type=int,choices=(0,16,32,64,128,256),default=0);a.add_argument("--host-timeout",type=int,choices=(30,60,120,180),default=30);a.add_argument("--native-i2c",action="store_true");a.add_argument("--native-flash",action="store_true");a.add_argument("--j3a-timing-reference",action="store_true");x=a.parse_args()
+    a.add_argument("--model",required=True);a.add_argument("--report",type=pathlib.Path,required=True);a.add_argument("--chip",choices=("amd","intel","intel-j3","both"),default="both");a.add_argument("--extended",action="store_true");a.add_argument("--psram-mib",type=float,choices=(0.5,1,2),default=2);a.add_argument("--no-io-trace",action="store_true");a.add_argument("--p6-pulls",type=int,choices=(0,1,2,3),default=0);a.add_argument("--status-break",action="store_true");a.add_argument("--gpio-i2c",action="store_true");a.add_argument("--p8-14-high",action="store_true");a.add_argument("--poll-status-live",action="store_true");a.add_argument("--secsi-alias",action="store_true");a.add_argument("--p7-10-low",action="store_true");a.add_argument("--p7-12-high",action="store_true");a.add_argument("--p7-13-high",action="store_true");a.add_argument("--c55-bus-break",action="store_true");a.add_argument("--c55-sram-cs2",action="store_true");a.add_argument("--narrow-cc7-trace",action="store_true");a.add_argument("--c55-peripheral-trace",action="store_true");a.add_argument("--c55-pcl-gate",action="store_true");a.add_argument("--vcpu-timers",action="store_true");a.add_argument("--live-frame-summary",action="store_true");a.add_argument("--capcom2-live-mode",action="store_true");a.add_argument("--virtual-key-hold",action="store_true");a.add_argument("--capcom2-itc-trace",action="store_true");a.add_argument("--capcom2-start-reload",action="store_true");a.add_argument("--hardware-aggregate",action="store_true");a.add_argument("--mmio-diff",action="store_true");a.add_argument("--b102-path",action="store_true");a.add_argument("--builtin-b102-path",action="store_true");a.add_argument("--ssc-half-duplex-tx",action="store_true");a.add_argument("--inspect-frame",action="store_true");a.add_argument("--capture-dir",type=pathlib.Path);a.add_argument("--tcg-cache-mib",type=int,choices=(0,16,32,64,128,256),default=0);a.add_argument("--host-timeout",type=int,choices=(30,60,120,180),default=30);a.add_argument("--native-i2c",action="store_true");a.add_argument("--native-flash",action="store_true");a.add_argument("--j3a-timing-reference",action="store_true");a.add_argument("--display-origin",action="store_true");x=a.parse_args()
+    if x.display_origin and (not x.poll_status_live or not x.virtual_key_hold or x.builtin_b102_path):a.error("--display-origin requires live virtual timing and exclusive native trace")
     if x.mmio_diff and not x.c55_peripheral_trace:a.error("--mmio-diff requires --c55-peripheral-trace")
     if (x.b102_path or x.builtin_b102_path) and not (x.mmio_diff and x.vcpu_timers):a.error("B102 path requires --mmio-diff and --vcpu-timers")
     if x.b102_path and x.builtin_b102_path:a.error("Choose only one B102 diagnostic")
-    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended,x.psram_mib,not x.no_io_trace,x.p6_pulls,x.status_break,x.gpio_i2c,x.p8_14_high,x.poll_status_live,x.secsi_alias,x.p7_10_low,x.p7_12_high,x.p7_13_high,x.c55_bus_break,x.c55_sram_cs2,x.narrow_cc7_trace,x.c55_peripheral_trace,x.c55_pcl_gate,x.vcpu_timers,x.live_frame_summary,x.capcom2_live_mode,x.virtual_key_hold,x.capcom2_itc_trace,x.capcom2_start_reload,x.hardware_aggregate,x.mmio_diff,x.b102_path,x.builtin_b102_path,x.ssc_half_duplex_tx,x.inspect_frame,x.capture_dir,x.tcg_cache_mib,x.host_timeout,x.native_i2c,x.native_flash,x.j3a_timing_reference) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
+    results=[trial(x.qemu,x.board,x.image,k,x.model,x.extended,x.psram_mib,not x.no_io_trace,x.p6_pulls,x.status_break,x.gpio_i2c,x.p8_14_high,x.poll_status_live,x.secsi_alias,x.p7_10_low,x.p7_12_high,x.p7_13_high,x.c55_bus_break,x.c55_sram_cs2,x.narrow_cc7_trace,x.c55_peripheral_trace,x.c55_pcl_gate,x.vcpu_timers,x.live_frame_summary,x.capcom2_live_mode,x.virtual_key_hold,x.capcom2_itc_trace,x.capcom2_start_reload,x.hardware_aggregate,x.mmio_diff,x.b102_path,x.builtin_b102_path,x.ssc_half_duplex_tx,x.inspect_frame,x.capture_dir,x.tcg_cache_mib,x.host_timeout,x.native_i2c,x.native_flash,x.j3a_timing_reference,x.display_origin) for k in (("amd","intel") if x.chip=="both" else (x.chip,))]
     s=json.dumps(results,indent=2);x.report.write_text(s+"\n",encoding="utf-8");print(s)
