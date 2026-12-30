@@ -35,7 +35,7 @@ jobs:
           python-version: '3.12'
       - name: Execute original immutable DSP ROM and verify its actual output
         run: python egold/oakdsp/pmb7850_boot.py upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
-      - name: Compile native C backend and execute exact same original ROMs
+      - name: Execute exact original ROM plus real DSP timer and MCU bus transfers
         shell: bash
         run: |
           set -euxo pipefail
