@@ -3,7 +3,7 @@ import json
 import unittest
 
 from collections import Counter
-from lcd_call_trace import (BASE, GAP, Page, collect, compare, dispatches, edge, entrance, public_result,
+from lcd_call_trace import (BASE, GAP, Page, collect, compare, dispatches, edge, entrance, entry_boundary, public_result,
                             scopes, trace_pc, verify_image)
 
 
@@ -89,6 +89,24 @@ class TestLCD(unittest.TestCase):
         indices = [line for line in replay if not line.startswith("Stopped execution")]
         actual = compare(*collect(dispatches(indices, Counter())), image)
         self.assertEqual(actual["rasters"][0]["cd"]["pages_with_continuous_pairs"], 0)
+
+    def test_display_entry_boundary(self):
+        def classify(op, interrupts=((), ()), origin=BASE, target=BASE+4):
+            image = bytes([op, 1]) + bytes(12)
+            paths = [[origin, BASE+2], [origin, target]]
+            pcs = [BASE, BASE+2, BASE, BASE+4, BASE, BASE+4]
+            groups = [[Page(2, 3, 3, 0)], [Page(5, 5, 5, 0)]]
+            return entry_boundary(paths, interrupts, [BASE+8, BASE+10], image, BASE, pcs, groups)
+        result = classify(0x3d)
+        self.assertEqual(result["category"], "conditional_jump")
+        self.assertEqual(result["windows"][1]["before_cd"]["other_successor"], 1)
+        self.assertEqual(classify(0x0d)["category"], "unresolved")
+        self.assertEqual(classify(0xdb)["category"], "return")
+        self.assertEqual(classify(0x9c)["category"], "indirect")
+        self.assertEqual(classify(0x3d, ((1,), ()))["category"], "unresolved_interrupt")
+        self.assertEqual(classify(0x3d, origin=32)["category"], "source_outside_image")
+        self.assertEqual(classify(0x3d, target=32)["category"], "leaves_image")
+        self.assertEqual(classify(0x3d, target=GAP)["category"], "incomplete")
 
     def test_prior_return_is_not_active(self):
         code = bytearray(64)

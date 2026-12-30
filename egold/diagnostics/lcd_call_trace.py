@@ -448,6 +448,63 @@ def entrance(pcs, irqs, image, base, start, group):
     return row, path
 
 
+def entry_boundary(paths, interrupts, continuations, image, base, pcs, pair):
+    """Can the first difference explain the display path divergence?
+
+    Count the recurrence of the two successors, with no branch addresses,
+    directions, conditions, operands, or data. A lower PC is only a label.
+    """
+    common = 0
+    for a, b in zip(*paths):
+        if a != b or GAP in (a, b):
+            break
+        common += 1
+    result = {"common_dispatch_prefix": common, "category": "incomplete"}
+    if not common or any(common >= len(p) for p in paths):
+        return result
+    source = paths[0][common-1]
+    successors = [p[common] for p in paths]
+    if GAP in successors:
+        return result
+    result["before_both_continuations"] = all(
+        resume not in path[:common+1] for resume, path in zip(continuations, paths))
+    if any(any(i <= common for i in entries) for entries in interrupts):
+        result["category"] = "unresolved_interrupt"
+    elif source < base or source >= base+len(image):
+        result["category"] = "source_outside_image"
+    elif min(successors) < base:
+        result["category"] = "leaves_image"
+    else:
+        op = image[source-base]
+        kinds = [edge(image, base, source, dest)[0] for dest in successors]
+        if op in RETURNS and all(k == RETURNS[op] for k in kinds):
+            category = "return"
+        elif op in (0xab, 0x9c):
+            category = "indirect"
+        elif (op == 0xea or op & 15 == 13 or op in (0x8a, 0x9a, 0xaa, 0xba)) and (
+                kinds == ["step", "step"]):
+            category = "conditional_jump"
+        elif op == 0xca and set(kinds) == {"step", "CALLA"}:
+            category = "conditional_call"
+        else:
+            category = "unresolved"
+        result["category"] = category
+    # A single difference repeated on both paths would not separate them.
+    # Count immediate observed transitions only, without bridging any gap.
+    result["windows"] = []
+    for idx, group in enumerate(pair):
+        cd = group[0].cd
+        row = {}
+        for label, start, end in (("before_cd", max(0, cd-8192), cd),
+                                  ("raster", cd, group[-1].last)):
+            events = Counter(pcs[k+1] for k in range(start, end) if pcs[k] == source)
+            row[label] = {"same_successor": events[successors[idx]],
+                          "other_successor": events[successors[1-idx]],
+                          "all_observations": events.total()}
+        result["windows"].append(row)
+    return result
+
+
 def compare_entrances(pcs, irqs, image, base, pair, histories, windows):
     """Predeclared selection: one direct target, different sites, both LCD
     anchors inside a second-raster candidate. Do not presume the first call
@@ -470,6 +527,8 @@ def compare_entrances(pcs, irqs, image, base, pair, histories, windows):
     rows = []
     paths = []
     to_cd = []
+    interrupts = []
+    continuations = []
     for idx, start in enumerate((a, b)):
         row, sequence = entrance(pcs, irqs, image, base, start, pair[idx])
         paths.append(sequence)
@@ -478,14 +537,19 @@ def compare_entrances(pcs, irqs, image, base, pair, histories, windows):
         cd = pair[idx][0].cd
         skips = irq_spans(pcs, irqs, image, base, start, cd+1, {cd})
         path = []
+        unpaired = []
         i = start + 1
         while i <= cd:
             if i in skips:
                 i = skips[i]
             else:
+                if i in irqs:
+                    unpaired.append(len(path))
                 path.append(pcs[i])
                 i += 1
         to_cd.append(path)
+        interrupts.append(unpaired)
+        continuations.append(edge(image, base, pcs[start], pcs[start+1])[1])
         row["to_cd_dispatches_excluding_joined_irq"] = len(path)
         row["to_cd_below_image"] = sum(pc < base for pc in path)
         row["to_cd_excluded_mode_or_gap"] = path.count(GAP)
@@ -494,6 +558,8 @@ def compare_entrances(pcs, irqs, image, base, pair, histories, windows):
             row[name + "_inside_pair"] = any(c.start == start for c, _ in histories[idx][anchor])
         rows.append(row)
     result["incoming"] = rows
+    result["first_difference"] = entry_boundary(
+        to_cd, interrupts, continuations, image, base, pcs, pair)
     common = 0
     for u, v in zip(*(reversed(path) for path in to_cd)):
         if u != v or GAP in (u, v):
