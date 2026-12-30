@@ -85,7 +85,13 @@ void pmb7850_dsp_mcu_pulse(PMB7850DSP *s,unsigned line) {
     else if(line==3)s->irq_flags[1]|=1;
     if(line<4)s->stopped=false;
 }
-OakResult pmb7850_dsp_step(PMB7850DSP *s){return oak_step(&s->cpu);}
+OakResult pmb7850_dsp_step(PMB7850DSP *s){
+    unsigned inputs=0;bool accepted;
+    for(unsigned n=0;n<3;n++)if(s->irq_flags[n]&s->irq_enable[n])inputs|=1u<<n;
+    OakResult r=oak_accept_irq(&s->cpu,inputs,&accepted);
+    if(r!=OAK_OK||accepted)return r;
+    return oak_step(&s->cpu);
+}
 
 /* Measured ownership and waiting transfer in egold-dev unit/dsp/mcs.c.
  * Free-state readback is provisional; no device secrets or command responses. */
