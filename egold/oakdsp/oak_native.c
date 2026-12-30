@@ -32,6 +32,7 @@ static int half_index(unsigned r,bool *high) {
     default:return -1;
     }
 }
+static bool ext_reg(unsigned r) {return r>=OAK_REG_EXT0&&r<=OAK_REG_EXT3;}
 static bool plain_reg(unsigned r) {
     return (r>=OAK_REG_R0&&r<=OAK_REG_Y)||r==OAK_REG_SP||r==OAK_REG_CFGI||
            r==OAK_REG_CFGJ||r==OAK_REG_SV||r==OAK_REG_X||r==OAK_REG_MIXP;
@@ -49,6 +50,7 @@ static bool reg_read(const OakCPU *s,unsigned r,uint16_t *out) {
     else if(r==OAK_REG_LC)*out=s->block_depth?(uint16_t)(s->blocks[s->block_depth-1].remaining-1):s->lc_latch;
     else if(r==OAK_REG_DVM)*out=s->dvm;
     else if(r==OAK_REG_REPC)*out=s->repeat_remaining?(uint16_t)(s->repeat_remaining-1):0;
+    else if(ext_reg(r))return s->bus.ext_read&&s->bus.ext_read(s->bus.opaque,r-OAK_REG_EXT0,out);
     else if(plain_reg(r))*out=s->reg[r];
     else return false;
     return true;
@@ -61,6 +63,7 @@ static bool reg_write(OakCPU *s,unsigned r,uint16_t v) {
     else if(r==OAK_REG_DVM)s->dvm=v;
     else if(r==OAK_REG_P)s->product=(s->product&0xffff)|((uint32_t)v<<16);
     else if(r==OAK_REG_LC){s->lc_latch=v;if(s->block_depth)s->blocks[s->block_depth-1].remaining=(uint32_t)v+1;}
+    else if(ext_reg(r))return s->bus.ext_write&&s->bus.ext_write(s->bus.opaque,r-OAK_REG_EXT0,v);
     else if(plain_reg(r))s->reg[r]=v;
     else return false;
     return true;
@@ -185,7 +188,7 @@ static OakResult move(OakCPU *s,const OakInstruction *i) {
     bool high=false;int half=dst->kind==OAK_KIND_REG?half_index(dst->reg,&high):-1;
     if(src->kind==OAK_KIND_IMM&&i->words==1) {
         if(dst->kind==OAK_KIND_REG&&dst->reg==OAK_REG_ICR)v&=31;
-        else if(dst->kind==OAK_KIND_REG&&(plain_reg(dst->reg)||(half>=0&&high)))v=(uint16_t)sign8(v);
+        else if(dst->kind==OAK_KIND_REG&&(plain_reg(dst->reg)||ext_reg(dst->reg)||(half>=0&&high)))v=(uint16_t)sign8(v);
         else if(half<0)return OAK_UNSUPPORTED;
     }
     if(d>=0) {
