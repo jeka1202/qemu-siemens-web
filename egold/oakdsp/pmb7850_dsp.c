@@ -142,6 +142,8 @@ static bool data_write(void *opaque,uint16_t a,uint16_t v) {
 void pmb7850_dsp_reset(PMB7850DSP *s) {
     OakBus bus={s,program_read,data_read,program_write,data_write};
     oak_init(&s->cpu,&bus);
+    /* All 915 physical C60 captured records show ST2 bit12 read as 1. */
+    s->cpu.st2_fixed=0x1000;s->cpu.st2=0x1000;
     s->flags=0;s->debug=0;s->tomcu=0;s->stopped=false;
     memset(s->sem_owner,0,sizeof(s->sem_owner));
     memset(s->sem_wait,0,sizeof(s->sem_wait));
