@@ -151,7 +151,8 @@ static void measured_return_and_pop(void) {
     assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==0x8421);
     assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==UINT64_C(0xf84210000));
     assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==UINT64_C(0xfffff8421));
-    assert(oak_step(&cpu)==OAK_OK&&cpu.product==0x84210000);
+    cpu.product=0x12345678;
+    assert(oak_step(&cpu)==OAK_OK&&cpu.product==0x84215678);
     assert(oak_step(&cpu)==OAK_OK&&cpu.lc_latch==0x8421);
     const uint16_t copy[]={0x67f0,0x4986};
     init(&cpu,&f,copy,2);cpu.acc[0]=1;cpu.acc[1]=2;cpu.acc[2]=3;
