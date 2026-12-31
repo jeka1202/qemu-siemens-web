@@ -372,10 +372,14 @@ assert s.count(a)==1
 s=s.replace(a,a+'\n        if screen_acceptance and os.environ.get("EGOLD_ST_NOR_LIFECYCLE")=="1":env["EGOLD_DISPLAY_NOR_CATEGORIES"]="1"',1)
 a='                snapshots=[];tpu_samples=[];'
 assert s.count(a)==1
-s=s.replace(a,'                lifecycle={};snapshots=[];tpu_samples=[];',1)
+s=s.replace(a,'                lifecycle={};st_ordinary={};snapshots=[];tpu_samples=[];',1)
 a='                            if line.strip()=="egold-public-literal-ready":literal_ready=True'
 assert s.count(a)==1
 s=s.replace(a,a+'''
+                            st_evt=re.fullmatch(r"egold-st-ordinary category=([012])\\s*",line)
+                            if st_evt:
+                                key=("busy_ff_ignored","cross_page_rejected","oversize_rejected")[int(st_evt.group(1))]
+                                st_ordinary[key]=st_ordinary.get(key,0)+1
                             nor_evt=re.fullmatch(r"egold-display-nor ns=(-?\\d+) event=(setup|submit|complete) failed=([01])\\s*",line)
                             if nor_evt:
                                 key=nor_evt.group(2)+("_failed" if nor_evt.group(3)=="1" else "_ok")
@@ -384,7 +388,7 @@ a='                report["native_dsp_model"]={"startups":0,"halted":False}'
 # Store only fixed totals after the scan.
 a='                report["native_ebu_cs2_reads"]={"candidate_enabled"'
 assert s.count(a)==1
-s=s.replace(a,'                report["native_st_nor_lifecycle"]={"enabled":os.environ.get("EGOLD_ST_NOR_LIFECYCLE")=="1","counts":lifecycle}\n'+a,1)
+s=s.replace(a,'                report["native_st_nor_lifecycle"]={"enabled":os.environ.get("EGOLD_ST_NOR_LIFECYCLE")=="1","counts":lifecycle,"ordinary_candidate_enabled":os.environ.get("EGOLD_ST_LW064D_ORDINARY")=="1","ordinary_corrections":st_ordinary}\n'+a,1)
 a='        "native_ebu_cs2_reads":report.get("native_ebu_cs2_reads",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_st_nor_lifecycle":report.get("native_st_nor_lifecycle",{}),',1)
