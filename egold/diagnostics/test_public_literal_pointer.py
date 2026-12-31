@@ -54,14 +54,17 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     # Ordinary reads ensure mapped flash is in normal array mode.
                     for _ in range(64):t("readw 0x800100")
                     reg(0x19,0xfc00);reg(0x1a,0xfb00);reg(0x12,0x200)
-                    t("writew 0xf300 0xf7e6") # MOV R7,#offset
-                    t(f"writew 0xf302 0x{offset:x}")
-                    t("writew 0xf304 0x57f0") # MOV R5,R7
-                    t("writew 0xf306 0x65f0") # MOV R6,R5
+                    t("writew 0xf300 0xf5e6") # MOV R5,#1
+                    t("writew 0xf302 0x0001")
+                    t("writew 0xf304 0xf7e6") # MOV R7,#offset-1
+                    t(f"writew 0xf306 0x{offset-1:x}")
+                    t("writew 0xf308 0x7500") # ADD R7,R5
+                    t("writew 0xf30a 0x57f0") # MOV R5,R7
+                    t("writew 0xf30c 0x65f0") # MOV R6,R5
                     for n in range(7):
-                        t(f"writew 0x{0xf308+2*n:x} 0x4698") # MOV R4,[R6+]
+                        t(f"writew 0x{0xf30e+2*n:x} 0x4698") # MOV R4,[R6+]
                     reg(0x10,0xf300,4)
-                    for _ in range(3):rsp(gs,"s")
+                    for _ in range(5):rsp(gs,"s")
                     got=[]
                     for _ in range(7):
                         rsp(gs,"s")
@@ -100,8 +103,13 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
             m=re.fullmatch(r"egold-public-literal-lineage ns=(-?\d+) root=([01]) kind=(\d+) gap=(\d+) copies=(\d+) increments=(\d+) same_nesting=([01])",line)
             if m:lineage.append(tuple(map(int,m.groups())))
         out["full_word_copy_lineage_survives_increments"]=len(lineage)==7 and all(
-            row[1]==1 and row[2]==1 and row[3]==i+3 and row[4]==2 and row[5]==i and row[6]==1
+            row[1]==1 and row[2]==8 and row[3]==i+3 and row[4]==2 and row[5]==i and row[6]==1
             for i,row in enumerate(lineage))
+        alu=[]
+        for line in logpath.read_text(errors="replace").splitlines():
+            m=re.fullmatch(r"egold-public-literal-alu ns=(-?\d+) op=(\d+) form=(\d+) left=(\d+) right=(\d+)",line)
+            if m:alu.append(tuple(map(int,m.groups())))
+        out["arithmetic_pointer_formation"]=len(alu)==7 and all(row[1:]==(1,2,1,1) for row in alu)
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
     print(json.dumps(out,indent=2))
     assert out and all(v is True for v in out.values()),"Literal observer fixture failed"
