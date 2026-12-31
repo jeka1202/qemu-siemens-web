@@ -584,5 +584,26 @@ s=s.replace(a,'''                def ram_forms_summary(rows):
 a='"native_literal_branch_ram":report.get("native_literal_branch_ram",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_literal_ram_forms":report.get("native_literal_ram_forms",{}),',1)
+# Wider same-parent conditional ancestry: bounded fixed class counts.
+a="literal_branch_ram=[];literal_ram_forms=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";literal_ram_scan=[]",1)
+a="                            if lrf:literal_ram_forms.append(tuple(map(int,lrf.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            lrs=re.fullmatch(r"egold-public-literal-ram-scan ns=(-?\d+) rank=(\d+) all=(\d+) mem=(\d+) nor=(\d+) ram=(\d+) io=(\d+) idchip=(\d+) mixed=(\d+) immediate_ram=(\d+) nearest=(\d+)\s*",line)
+                            if lrs:literal_ram_scan.append(tuple(map(int,lrs.groups())))
+''',1)
+a='                report["native_literal_ram_forms"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def scan_summary(rows):
+                    categories=("nor","ram","io_or_unassigned","mixed_or_unknown","possible_idchip")
+                    return {"observations":len(rows),"ranks":[{"frame_rank":rank,"conditionals_seen":all_count,"mapped_memory_conditionals":mem,"nor_ancestry":nor,"ram_ancestry":ram,"io_ancestry":io,"idchip_ancestry":idchip,"mixed_ancestry":mix,"local_immediate_ram_candidates":local,"nearest_nonlocal_categories":[name for i,name in enumerate(categories,1) if nearest&(1<<i)]} for _,rank,all_count,mem,nor,ram,io,idchip,mix,local,nearest in rows]}
+                scan_before=[row for row in literal_ram_scan if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_literal_ram_scan"]={"before_first_error_sample":scan_summary(scan_before),"all":scan_summary(literal_ram_scan)}
+'''+a,1)
+a='"native_literal_ram_forms":report.get("native_literal_ram_forms",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_literal_ram_scan":report.get("native_literal_ram_scan",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
