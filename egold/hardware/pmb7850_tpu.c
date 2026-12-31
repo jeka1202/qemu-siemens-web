@@ -29,7 +29,7 @@ enum {
     TPU_CORRECTION=0x20, TPU_OVERFLOW=0x22, TPU_INT0=0x24,
     TPU_INT1=0x26, TPU_SKIP=0x30, TPU_COUNTER=0x34,
     TPU_TEAPB=0x40, TPU_TEAPT=0x42,
-    TPU_TGERT=0x46, TPU_TPARA=0x48, TPU_CTRL=0x60, TPU_RAM=0x400
+    TPU_TGERT=0x46, TPU_TPARA=0x48, TPU_CTRL=0x60, TPU_RFRAM=0x80, TPU_RAM=0x400
 };
 struct Pmb7850Tpu {
     Ifx16Module parent_obj;
@@ -41,6 +41,11 @@ struct Pmb7850Tpu {
     bool correction_pending,measured;
     uint16_t event_base,event_top,ram[512];
     uint64_t counts[6],events;
+    /* Public PMB7850 RFRAM window E080..E3ff, 448 words. */
+    bool rf_ram_enabled;
+    uint16_t rf_ram[0x380/2];
+    bool rf_written[0x380/2];
+    uint64_t rf_counts[3],event_outcome[3];
     Object *mailbox;
     uint16_t event_cursor,event_time,event_trigger;
     bool event_valid,advancing;
@@ -50,11 +55,12 @@ static const DebugReg reg[] = {
     {"INT0",TPU_INT0,NULL,0},{"INT1",TPU_INT1,NULL,0},{"SKIP",TPU_SKIP,NULL,0},
     {"COUNTER",TPU_COUNTER,NULL,0},{"TEAPB",TPU_TEAPB,NULL,0},{"TEAPT",TPU_TEAPT,NULL,0},
     {"TGERT",TPU_TGERT,NULL,0},
-    {"TPARA",TPU_TPARA,NULL,0},{"CONTROL",TPU_CTRL,NULL,0},{"RAM",TPU_RAM,NULL,0}
+    {"TPARA",TPU_TPARA,NULL,0},{"CONTROL",TPU_CTRL,NULL,0},{"RFRAM",TPU_RFRAM,NULL,0},{"RAM",TPU_RAM,NULL,0}
 };
 static const DebugRegs regs={.regs=reg,.count=ARRAY_SIZE(reg),.reg_size=2,.addr_digits=4};
 
 static Ifx16Window tpu_window(uint32_t o){
+    if(o==TPU_RFRAM)return (Ifx16Window){g_strdup("pmb7850-tpu.rfram"),0x380};
     if(o==TPU_RAM)return (Ifx16Window){g_strdup("pmb7850-tpu.ram"),0x400};
     return (Ifx16Window){g_strdup_printf("pmb7850-tpu.%04x",o),2};
 }
@@ -71,6 +77,20 @@ static void tpu_observe(Pmb7850Tpu *s,uint32_t o,bool write){
 #include "../mailbox/pmb7850_oak_bridge.h"
 void pmb7850_tpu_set_mailbox(Object *obj,Object *mailbox){
     PMB7850_TPU(obj)->mailbox=mailbox;
+}
+static void tpu_rf_observe(Pmb7850Tpu *s,unsigned cat){
+    if(g_strcmp0(g_getenv("EGOLD_TPU_RF_OBSERVE"),"1")!=0)return;
+    uint64_t n=++s->rf_counts[cat];
+    if((n&(n-1))==0)qemu_log_mask(LOG_GUEST_ERROR,
+        "egold-tpu-rfram ns=%" PRId64 " category=%u count=%" PRIu64 "\n",
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),cat,n);
+}
+static void tpu_event_outcome(Pmb7850Tpu *s,unsigned cat){
+    if(g_strcmp0(g_getenv("EGOLD_TPU_RF_OBSERVE"),"1")!=0)return;
+    uint64_t n=++s->event_outcome[cat];
+    if((n&(n-1))==0)qemu_log_mask(LOG_GUEST_ERROR,
+        "egold-tpu-event-outcome ns=%" PRId64 " category=%u count=%" PRIu64 "\n",
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),cat,n);
 }
 static void prefetch(Pmb7850Tpu *s){
     unsigned i=s->event_cursor;
@@ -90,13 +110,14 @@ static void event_due(Pmb7850Tpu *s){
         if(time==s->count){
             unsigned code=(trigger>>6)&31;
             if((code>=1&&code<=8)||code==14||code==15){
+                tpu_event_outcome(s,0);
                 uint64_t count=++s->events;
                 if(count<=4||(count&(count-1))==0)
                     qemu_log_mask(LOG_GUEST_ERROR,"egold-tpu: ns=%" PRId64 " group=3 write=1 count=%" PRIu64 "\n",
                         qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),count);
                 if(s->mailbox)pmb7850_mailbox_tpu_event(s->mailbox,code,!!(trigger&0x800));
-            }
-        }
+            }else tpu_event_outcome(s,1);
+        }else tpu_event_outcome(s,2);
     }
 }
 static bool running(Pmb7850Tpu *s) {
@@ -162,6 +183,11 @@ static void callback(void *opaque) {
 }
 static uint32_t tpu_read(Ifx16Module *m,uint32_t offset) {
     Pmb7850Tpu *s=PMB7850_TPU(m);advance(s);schedule(s);
+    if(offset>=TPU_RFRAM&&offset<TPU_RAM){
+        unsigned i=(offset-TPU_RFRAM)/2;
+        tpu_rf_observe(s,s->rf_written[i]?2:1);
+        return s->measured&&s->rf_ram_enabled?s->rf_ram[i]:0;
+    }
     tpu_observe(s,offset,false);
     if(offset>=TPU_RAM&&offset<TPU_RAM+0x400)return s->measured?s->ram[(offset-TPU_RAM)/2]:0;
     switch(offset) {
@@ -181,6 +207,12 @@ static uint32_t tpu_read(Ifx16Module *m,uint32_t offset) {
 }
 static void tpu_write(Ifx16Module *m,uint32_t offset,uint32_t value) {
     Pmb7850Tpu *s=PMB7850_TPU(m);advance(s);
+    if(offset>=TPU_RFRAM&&offset<TPU_RAM){
+        unsigned i=(offset-TPU_RFRAM)/2;
+        tpu_rf_observe(s,0);s->rf_written[i]=true;
+        if(s->measured&&s->rf_ram_enabled)s->rf_ram[i]=(uint16_t)value;
+        schedule(s);return;
+    }
     tpu_observe(s,offset,true);
     if(offset>=TPU_RAM&&offset<TPU_RAM+0x400){if(s->measured)s->ram[(offset-TPU_RAM)/2]=value;schedule(s);return;}
     switch(offset) {
@@ -235,8 +267,11 @@ static void tpu_reset(Object *obj,ResetType type) {
     s->correction_pending=false;s->event_base=s->event_top=0;
     memset(s->ram,0,sizeof(s->ram));memset(s->counts,0,sizeof(s->counts));
     s->event_valid=s->advancing=false;s->event_cursor=0;s->events=0;
+    memset(s->rf_ram,0,sizeof(s->rf_ram));memset(s->rf_written,0,sizeof(s->rf_written));
+    memset(s->rf_counts,0,sizeof(s->rf_counts));memset(s->event_outcome,0,sizeof(s->event_outcome));
 }
-static const Property tpu_props[]={DEFINE_PROP_BOOL("egold-measured",Pmb7850Tpu,measured,false)};
+static const Property tpu_props[]={DEFINE_PROP_BOOL("egold-measured",Pmb7850Tpu,measured,false),
+    DEFINE_PROP_BOOL("egold-rfram",Pmb7850Tpu,rf_ram_enabled,false)};
 static void tpu_class_init(ObjectClass *oc,const void *unused) {
     Ifx16ModuleClass *mc=IFX16_MODULE_CLASS(oc);
     mc->regs=&regs;mc->get_window=tpu_window;mc->read=tpu_read;mc->write=tpu_write;
