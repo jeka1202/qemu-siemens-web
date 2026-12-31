@@ -94,7 +94,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
             if m:
                 cat,n=map(int,m.groups());cats[cat]=max(cats.get(cat,0),n)
         print("Synthetic startup classes:",json.dumps(cats))
-        out["exact_startup_mark_reads_and_overwrite"]=all(cats.get(k)==v for k,v in ((0,2),(1,2),(2,1),(3,1),(4,1)))
+        # Board realization starts the ROM once; explicit control reset starts it again.
+        # Both genuine startup writes are observed, but the MCU reads only the second pair.
+        out["exact_startup_mark_reads_and_overwrite"]=all(cats.get(k)==v for k,v in ((0,2),(1,2),(2,2),(3,2),(4,1)))
         out["both_public_startup_sources_reach_compare"]=cats.get(8,0)>=2 and cats.get(10,0)>=1 and cats.get(11,0)>=1
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
     print(json.dumps(out,indent=2))
