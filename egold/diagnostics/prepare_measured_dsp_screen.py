@@ -29,7 +29,7 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                             if stats:
                                 report["native_dsp_model"]["latest_snapshot"]={"state":stats[1],**dict(zip(("calls","executed","pram","pram_writes","shared_writes","host_pulses","irq_entries","absolute_ns","enabled_groups"),map(int,stats.groups()[1:])))}
                                 snapshots.append(report["native_dsp_model"]["latest_snapshot"])
-                            tpu=re.search(r"egold-tpu: ns=(-?\\d+) group=([012]) write=([01]) count=(\\d+)",line)
+                            tpu=re.search(r"egold-tpu: ns=(-?\\d+) group=([0123]) write=([01]) count=(\\d+)",line)
                             if tpu:tpu_samples.append(tuple(map(int,tpu.groups())))
                             m=re.search(r"Mask ROM DSP halted pc=([0-9a-fA-F]{4}) result=([0-9]+)(?: op=([a-z0-9_]+) form=([a-z0-9_]+) a0=([a-zA-Z0-9_/-]+) a1=([a-zA-Z0-9_/-]+) a2=([a-zA-Z0-9_/-]+))?",line)
                             if m:report["native_dsp_model"].update({"halted":True,"dsp_pc":m[1],"program_space":"PRAM" if int(m[1],16)<0x1000 else "PROM","result":int(m[2]),"mnemonic":m[3],"form":m[4],"operand_classes":[m[5],m[6],m[7]]})
@@ -40,7 +40,7 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                     if frame.get("frame_inspection",{}).get("sha256_rgb")==ERROR_RGB and isinstance(frame.get("before_capture_ns"),int):
                         first_error=frame["before_capture_ns"];break
                 totals={};pre_error={}
-                keys=("counter","config","ram")
+                keys=("counter","config","ram","event")
                 for ns,group,write,count in tpu_samples:
                     key=keys[group]+("_write" if write else "_read")
                     totals[key]=count
