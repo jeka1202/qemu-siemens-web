@@ -1,0 +1,38 @@
+name: E-Gold physical CPU adjacent branch audit
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-adjacent-audit.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  adjacent:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.125-measured-oak-win-x64
+          run-id: 52876243154
+          github-token: ${{ github.token }}
+      - name: Compare adjacent PSW and branch outcomes against physically captured C60 results
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = "Siemens-EGold-0.125-measured-oak-win-x64.zip"
+          $expected = (Get-Content "$zip.sha256").Split(' ')[0]
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Artifact checksum mismatch" }
+          Expand-Archive $zip dist
+          $root = "dist/Siemens-EGold-0.125-measured-oak-win-x64"
+          curl.exe -fLsS --retry 2 --max-time 40 -o adjacent-golden.inc 'https://raw.githubusercontent.com/siemens-mobile-hacks/egold-dev/bcfd81f9e99da2027df1a86a108bf50e02803791/unit/isa/golden/adjacent.inc'
+          if ($LASTEXITCODE -ne 0) { throw "Reference unavailable" }
+          python egold/diagnostics/test_isa_golden_adjacent.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" adjacent-golden.inc
+          if ($LASTEXITCODE -ne 0) { throw "Physical adjacent branch audit failed" }
