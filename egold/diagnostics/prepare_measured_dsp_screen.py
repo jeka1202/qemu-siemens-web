@@ -1118,5 +1118,32 @@ a='"native_dsp_tx_fields":report.get("native_dsp_tx_fields",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_dsp_public_service":report.get("native_dsp_public_service",{}),',1)
 
+
+# Physically bounded stopped CAPCOM software timer comparison events.
+a="dsp_tx_fields=[];dsp_public_service=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";capcom_stopped=[]",1)
+a="                            if psc:dsp_public_service.append(tuple(map(int,psc.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            cps=re.fullmatch(r"egold-capcom-stopped-compare ns=(-?\d+) category=([0-2]) count=(\d+)\s*",line)
+                            if cps:capcom_stopped.append(tuple(map(int,cps.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def capcom_stopped_summary(rows):
+                    out={}
+                    names=("stopped_timer_writes","otherwise_matching_writes","delayed_matches")
+                    for _,cat,n in rows:
+                        key=names[cat]
+                        out[key]=max(out.get(key,0),n)
+                    return out
+                cps_before=[row for row in capcom_stopped if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_capcom_stopped"]={"candidate_enabled":os.environ.get("EGOLD_CAPCOM_STOPPED_DELAY")=="1","before_first_error_sample_lower_bounds":capcom_stopped_summary(cps_before),"all_lower_bounds":capcom_stopped_summary(capcom_stopped)}
+'''+a,1)
+a='"native_dsp_public_service":report.get("native_dsp_public_service",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_capcom_stopped":report.get("native_capcom_stopped",{}),',1)
+
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
