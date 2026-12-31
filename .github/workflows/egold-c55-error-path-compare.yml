@@ -1,4 +1,4 @@
-name: Reuse compiled DSP startup-origin binary with corrected synthetic reset count
+name: Verify public resident DSP configuration service using existing Windows binary
 on:
   push:
     branches: [egold-experimental]
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Siemens-EGold-0.125-measured-oak-win-x64
-          run-id: 53010966082
+          run-id: 53021036330
           github-token: ${{ github.token }}
       - uses: actions/checkout@v4
         with:
@@ -34,7 +34,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify archive and corrected synthetic reset count
+      - name: Verify archive and original ROM resident service
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -42,98 +42,5 @@ jobs:
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
           Expand-Archive $zip dist
           $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
-          python egold/diagnostics/test_dsp_startup_path.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
-          if ($LASTEXITCODE -ne 0) { throw "Corrected synthetic startup provenance fixture failed" }
-      - name: Trace genuine public DSP startup word use on original C55
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
-          $img='c55-test.bin'
-          $expected='e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f'
-          try {
-            curl.exe -fLsS --retry 2 --max-time 90 -o $img 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
-            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Reference mismatch" }
-            $env:EGOLD_REAL_DSP_PROGRAM=(Resolve-Path upstream-dsp/rom/dsp/1203-program-rom.bin).Path
-            $env:EGOLD_REAL_DSP_DATA=(Resolve-Path upstream-dsp/rom/dsp/1203-data-rom.bin).Path
-            python egold/diagnostics/prepare_measured_dsp_screen.py
-            if ($LASTEXITCODE -ne 0) { throw "Screen observer preparation failed" }
-            $env:EGOLD_CGU_PLL52='0'
-            $env:EGOLD_NO_CARD_SIM='0'
-            $env:EGOLD_LITERAL_TRACE='1'
-            $env:EGOLD_LITERAL_CONTEXT='1'
-            $env:EGOLD_LITERAL_POINTER='1'
-            $env:EGOLD_LITERAL_DESTINATION='1'
-            $env:EGOLD_LITERAL_BRANCH='1'
-            $env:EGOLD_IDCHIP_PATH='0'
-            $env:EGOLD_PEC_BUS_OBSERVE='0'
-            $env:EGOLD_DIVISION_OBSERVE='0'
-            $env:EGOLD_C55_SCU_IDENT_OBSERVE='0'
-            $env:EGOLD_OAK_PACED='1'
-            $env:EGOLD_EBU_CS2_READ_OBSERVE='0'
-            $env:EGOLD_EBU_CS2_READ_CYCLES='0'
-            $env:EGOLD_ST_NOR_LIFECYCLE='1'
-            $env:EGOLD_ST_SHUTDOWN_OBSERVE='1'
-            $env:EGOLD_NOR_SIGNATURE_TRACE='1'
-            $env:EGOLD_ST_LW064D_T192='0'
-            $env:EGOLD_C55_BOARD_OBSERVE='0'
-            $env:EGOLD_C55_RX_IDLE_PEER='0'
-            $env:EGOLD_TPU_RF_OBSERVE='0'
-            $env:EGOLD_ST_ALL_PROGRAM_VERIFY='0'
-            $env:EGOLD_TPU_RFRAM='0'
-            $env:EGOLD_TPU_TGERB_NO_RESET='1'
-            $env:EGOLD_TPU_CODE11_GP2='0'
-            $env:EGOLD_TPU_COMPARE1_FDIS='0'
-            $env:EGOLD_C166_FETCH_RAM_OBSERVE='0'
-            $env:EGOLD_C166_FETCH_RAM_CYCLES='0'
-            $env:EGOLD_DSP_PLL_OBSERVE='1'
-            $env:EGOLD_DSP_PLL_DOCUMENTED='1'
-            $env:EGOLD_CGU_CPUH_OBSERVE='0'
-            $env:EGOLD_CGU_DOCUMENTED_CPUH='0'
-            $env:EGOLD_TPU_GROUP_OBSERVE='1'
-            $env:EGOLD_TPU_GROUP_FILTER='1'
-            $env:EGOLD_TPU_GROUP_FRAME_LATCH='0'
-            $env:EGOLD_TPU_FRAME_OBSERVE='0'
-            $env:EGOLD_TPU_NORMAL_FRAME='0'
-            $env:EGOLD_CGURST_OBSERVE='0'
-            $env:EGOLD_CGURST_RTC_RESET='0'
-            $env:EGOLD_TPU_CONTROL_GAP='0'
-            $env:EGOLD_DSP_ANALOG_OBSERVE='0'
-            $env:EGOLD_AFC_OBSERVE='0'
-            $env:EGOLD_AFC_LATCH='0'
-            $env:EGOLD_LPSA_SCCU_OBSERVE='0'
-            $env:EGOLD_LPSA_AFC_ENABLE_OBSERVE='0'
-            $env:EGOLD_LITERAL_INVOCATION_DIFF='0'
-            $env:EGOLD_DSP_STARTUP_PATH='1'
-            $env:EGOLD_LPSA_STORAGE='0'
-            $env:EGOLD_SCCU_REFIN_STORAGE='0'
-            $mode='st-x16'
-            $env:EGOLD_ST_X16_SIGNATURE='1'
-            $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
-            $env:EGOLD_ST_LW064D_ORDINARY='0'
-            $env:EGOLD_ST_LW064D_LOCK='0'
-            Write-Output "Signature decoder=$mode"
-            python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
-            if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
-            $s=(Get-Content "measured-dsp-screen-$mode.json" -Raw|ConvertFrom-Json)[0]
-            if (!$s.unchanged_image -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Original changed" }
-            if ($s.observation_host_error) { throw "Host error" }
-            Write-Output "KnownWrongSoftware=$($s.known_error_frame_seen) AcceptedBytes=$($s.native_display_accepted_bytes)"
-            $nor=$s.native_st_nor_lifecycle
-            $expectedProfile=if ($mode -eq 'intel') {'intel-j3a-control'} else {'st-m58lw064d-candidate'}
-            if ($s.native_flash_profile -ne $expectedProfile -or !$nor.enabled -or
-                !$nor.shutdown_observer_enabled -or $nor.ordinary_candidate_enabled -or $nor.lock_candidate_enabled -or
-                $nor.t192_candidate_enabled -or !$s.signature_trace.windows.Count) { throw 'Incomplete diagnostic setup' }
-            Write-Output "NaturalExit=$($s.process_exited) CleanExit=$($s.exit_code -eq 0)"
-            $pll=$s.native_dsp_pll_rates
-            Write-Output ("DSP-PLL="+($pll|ConvertTo-Json -Depth 5 -Compress))
-            Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed) DSPExecutedTotal=$($s.native_dsp_model.latest_snapshot.executed)"
-            $groups=$s.native_tpu_group
-            Write-Output ("TPU-Groups="+($groups|ConvertTo-Json -Depth 5 -Compress))
-            $startup=$s.native_dsp_startup_path
-            if (!$startup.enabled) { throw "DSP startup word observer disabled" }
-            Write-Output ("DSP-Startup-Path="+($startup|ConvertTo-Json -Depth 5 -Compress))
-          } finally {
-            Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
-            Remove-Item 'measured-dsp-screen-*.json' -Force -ErrorAction SilentlyContinue
-          }
+          python egold/diagnostics/test_oak_resident_service.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          if ($LASTEXITCODE -ne 0) { throw "Resident DSP configuration fixture failed" }
