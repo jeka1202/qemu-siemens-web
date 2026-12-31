@@ -60,6 +60,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
         b=re.search(r"egold-first-buffer-complete polls=(\d+) duration_ns=(\d+) last_busy_gap_ns=(-?\d+)",logged)
         out["exact_buffer_observation"]=bool(a and b and tuple(map(int,a.groups()))==(16,duration) and tuple(map(int,b.groups()))==(2,duration,1))
         out["exact_after_buffer_observation"]=[int(x) for x in re.findall(r"egold-after-first-buffer category=([0-9])",logged)]==[0,3]
+        inv=re.search(r"egold-first-buffer-invariant targets=(\d+) committed=(\d+) exact=(\d+) impossible=(\d+) bad_and=(\d+)",logged)
+        out["exact_program_invariant"]=bool(inv and tuple(map(int,inv.groups()))==(16,16,16,0,0))
+        reads=re.findall(r"egold-first-buffer-array-read category=([01]) coverage=(\d+)",logged)
+        out["all_synthetic_words_read_back"]=bool(reads and max(int(c) for _,c in reads)==16)
     print(json.dumps({"candidate":candidate,**out},indent=2))
     assert all(v is True for v in out.values()),"ST synthetic timing mismatch"
 
