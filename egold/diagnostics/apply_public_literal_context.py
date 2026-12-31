@@ -12,7 +12,7 @@ p=root/"target/c166/helper.h";s=p.read_text()
 p.write_text(s+"\nDEF_HELPER_2(egold_literal_step, void, env, i32)\nDEF_HELPER_5(egold_literal_control, void, env, i32, i32, i32, i32)\n")
 p=root/"target/c166/op_helper.c";s=p.read_text()
 if '#include "qemu/bswap.h"' not in s:
-    s=s.replace('#include "qemu/osdep.h"','#include "qemu/osdep.h"\\n#include "qemu/bswap.h"',1)
+    s=s.replace('#include "qemu/osdep.h"','#include "qemu/osdep.h"\n#include "qemu/bswap.h"',1)
 a="void HELPER(egold_public_literal_read)(uint32_t address,uint32_t width,uint32_t data)"
 assert s.count(a)==1
 context=r'''
