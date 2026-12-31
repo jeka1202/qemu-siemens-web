@@ -25,6 +25,13 @@ def apply(root):
     s=s.replace(a,'''/* Exact first ordinary buffered operation only; no guest target/data. */
 static CFIFlashPart *egold_first_buffer_part;
 static bool egold_first_buffer_seen;
+static CFIFlashPart *egold_after_buffer_part;
+static unsigned egold_after_buffer_count;
+static void egold_after_buffer_event(CFIFlashPart *p,unsigned category){
+    if(egold_after_buffer_part!=p || egold_after_buffer_count>=32)return;
+    qemu_log_mask(LOG_GUEST_ERROR,"egold-after-first-buffer category=%u\\n",category);
+    egold_after_buffer_count++;
+}
 static int64_t egold_first_buffer_start,egold_first_buffer_last_busy;
 static uint64_t egold_first_buffer_polls;
 static bool egold_first_buffer_eligible(CFIFlashPart *p){
@@ -40,6 +47,7 @@ static bool egold_first_buffer_eligible(CFIFlashPart *p){
             egold_first_buffer_polls,now-egold_first_buffer_start,
             egold_first_buffer_last_busy<0?-1:now-egold_first_buffer_last_busy);
         egold_first_buffer_part=NULL;
+        egold_after_buffer_part=p;egold_after_buffer_count=0;
     }
 ''',1)
     a="    cfi_intel_start_operation(ip, &p->program, cfi_flash_program_ns(p->flash, words));"
@@ -56,10 +64,32 @@ static bool egold_first_buffer_eligible(CFIFlashPart *p){
     a="            value = cfi_intel_status(ip);"
     assert s.count(a)==1
     s=s.replace(a,a+'''
+            egold_after_buffer_event(p,(value&CFI_INTEL_STATUS_ERRORS)?2:(value&CFI_INTEL_STATUS_READY)?0:1);
             if(egold_first_buffer_part==p && !(value&CFI_INTEL_STATUS_READY)){
                 egold_first_buffer_polls++;
                 egold_first_buffer_last_busy=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
             }''',1)
+    a="    bool valid_command = false;"
+    assert s.count(a)==1
+    s=s.replace(a,a+'''
+    if(egold_after_buffer_part==p){
+        unsigned category=9; /* other command phase; never emit argument */
+        if(ip->wcycle==0 && !cfi_flash_find_busy_part(p->flash)){
+            switch(value){
+            case CFI_INTEL_CMD_READ_ARRAY:category=3;break;
+            case CFI_INTEL_CMD_READ_STATUS_REGISTER:category=4;break;
+            case CFI_INTEL_CMD_CLEAR_STATUS_REGISTER:category=5;break;
+            case CFI_INTEL_CMD_READ_DEVICE_IDENTIFIER:
+            case CFI_INTEL_CMD_CFI_QUERY:category=6;break;
+            case CFI_INTEL_CMD_BUFFERED_PROGRAM:
+            case CFI_INTEL_CMD_WORD_PROGRAM_SETUP:
+            case CFI_INTEL_CMD_WORD_PROGRAM_SETUP_ALTERNATE:category=7;break;
+            default:category=8;break;
+            }
+        }
+        egold_after_buffer_event(p,category);
+    }
+''',1)
     p.write_text(s)
 if __name__=="__main__":
     apply(Path(sys.argv[1]))
