@@ -11,7 +11,7 @@ p=root/"hw/ifx16/soc/chips.c"
 s=p.read_text()
 a="    { 0x46, 0xE046 }, { 0x48, 0xE048 }, { 0x60, 0xE060 },"
 assert s.count(a)==1
-s=s.replace(a,a+"\n    { 0x40, 0xE040 }, { 0x42, 0xE042 }, { 0x400, 0xE400 },",1)
+s=s.replace(a,a+"\n    { 0x40, 0xE040 }, { 0x42, 0xE042 }, { 0x80, 0xE080 }, { 0x400, 0xE400 },",1)
 p.write_text(s)
 
 # Mailbox bridge is installed by apply_measured_oak.py first.
