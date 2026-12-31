@@ -509,6 +509,10 @@ s=s.replace(a,'''        if os.environ.get("EGOLD_TPU_RFRAM")=="1":
             if not c55_sram_cs2 or os.environ.get("EGOLD_C55_ST_LW064D")!="1":
                 raise ValueError("GP2 candidate restricted to corrected ST C55 profile")
             cmd+=["-global","pmb7850-tpu.egold-code11-gp2=on"]
+        if os.environ.get("EGOLD_TPU_COMPARE1_FDIS")=="1":
+            if not c55_sram_cs2 or os.environ.get("EGOLD_C55_ST_LW064D")!="1":
+                raise ValueError("Compare1 candidate restricted to corrected ST C55 profile")
+            cmd+=["-global","pmb7850-tpu.egold-compare1-fdis-independent=on"]
 '''+a,1)
 a="board_events=[];snapshots=[];"
 assert s.count(a)==1
@@ -524,14 +528,14 @@ assert s.count(a)==1
 s=s.replace(a,'''                rf_total={};rf_before={};rf_before_nor={}
                 for group,ns,cat,count in rf_events:
                     names=("rfram_write","rfram_read_before_write","rfram_read_after_write") if group=="rfram" else ("event_forwarded","event_unknown_nonzero","event_past","event_none_no_receiver","event_none_receiver","tgerb_live_bit0_write","tgerb_stopped_bit0_write")
-                    if group=="event-detail":names=tuple(f"decoder_class_{i}" for i in range(32))+("event_first_word_nonzero","event_low_control_field_nonzero","event_time_top_bit_set","event_high_control_field_nonzero","code11_exi6_disabled_or_a","code11_exi6_direct_b_enabled","code11_exi6_combined_enabled","code11_gp2_candidate_pulses")
+                    if group=="event-detail":names=tuple(f"decoder_class_{i}" for i in range(32))+("event_first_word_nonzero","event_low_control_field_nonzero","event_time_top_bit_set","event_high_control_field_nonzero","code11_exi6_disabled_or_a","code11_exi6_direct_b_enabled","code11_exi6_combined_enabled","code11_gp2_candidate_pulses","compare1_fdis_set","compare1_fdis_clear_ic65_enabled","compare1_fdis_clear_ic65_disabled","compare1_candidate_pulses","fdis_set_transition","fdis_clear_transition","frame_skip_nonzero")
                     if cat>=len(names):continue
                     k=names[cat];rf_total[k]=max(rf_total.get(k,0),count)
                     if first_error is not None and origin is not None and ns<=origin+first_error:
                         rf_before[k]=max(rf_before.get(k,0),count)
                     if "setup" in nor_first and ns<=nor_first["setup"]:
                         rf_before_nor[k]=max(rf_before_nor.get(k,0),count)
-                report["native_tpu_rf"]={"enabled":os.environ.get("EGOLD_TPU_RF_OBSERVE")=="1","rfram_candidate_enabled":os.environ.get("EGOLD_TPU_RFRAM")=="1","tgerb_candidate_enabled":os.environ.get("EGOLD_TPU_TGERB_NO_RESET")=="1","gp2_candidate_enabled":os.environ.get("EGOLD_TPU_CODE11_GP2")=="1","observed_counts_lower_bounds":rf_total,"before_first_error_sample_lower_bounds":rf_before,"before_first_nor_setup_lower_bounds":rf_before_nor}
+                report["native_tpu_rf"]={"enabled":os.environ.get("EGOLD_TPU_RF_OBSERVE")=="1","rfram_candidate_enabled":os.environ.get("EGOLD_TPU_RFRAM")=="1","tgerb_candidate_enabled":os.environ.get("EGOLD_TPU_TGERB_NO_RESET")=="1","gp2_candidate_enabled":os.environ.get("EGOLD_TPU_CODE11_GP2")=="1","compare1_candidate_enabled":os.environ.get("EGOLD_TPU_COMPARE1_FDIS")=="1","observed_counts_lower_bounds":rf_total,"before_first_error_sample_lower_bounds":rf_before,"before_first_nor_setup_lower_bounds":rf_before_nor}
 '''+a,1)
 a='        "native_c55_board_access":report.get("native_c55_board_access",{}),'
 assert s.count(a)==1
