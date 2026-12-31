@@ -465,7 +465,7 @@ assert s.count(a)==1
 s=s.replace(a,a.removesuffix(";print(s)"),1)
 a='                report["native_st_nor_lifecycle"]='
 assert s.count(a)==1
-s=s.replace(a,'''                board_total={};board_before={}
+s=s.replace(a,'''                board_total={};board_before={};board_before_nor={};board_after_nor={}
                 for group,ns,cat,count in board_events:
                     names=("P3_read","P4_read","P6_read","P7_read","P8_read","DP7_read","DP8_read","P7_write","DP7_write") if group=="port" else ("keypad_input_power_held","keypad_input_released","keypad_output_read","keypad_output_all_low","keypad_output_all_high","keypad_output_mixed")
                     if group=="p7bit":names=tuple(f"P7_bit_test_{bit}" for bit in range(16))
@@ -473,9 +473,12 @@ s=s.replace(a,'''                board_total={};board_before={}
                     if cat>=len(names):continue
                     k=names[cat]
                     board_total[k]=max(board_total.get(k,0),count)
+                    if "setup" in nor_first:
+                        if ns<=nor_first["setup"]:board_before_nor[k]=max(board_before_nor.get(k,0),count)
+                        else:board_after_nor[k]=board_after_nor.get(k,0)+1
                     if first_error is not None and origin is not None and ns<=origin+first_error:
                         board_before[k]=max(board_before.get(k,0),count)
-                report["native_c55_board_access"]={"enabled":os.environ.get("EGOLD_C55_BOARD_OBSERVE")=="1","rx_idle_peer_enabled":os.environ.get("EGOLD_C55_RX_IDLE_PEER")=="1","observed_counts_lower_bounds":board_total,"before_first_error_sample_lower_bounds":board_before}
+                report["native_c55_board_access"]={"enabled":os.environ.get("EGOLD_C55_BOARD_OBSERVE")=="1","rx_idle_peer_enabled":os.environ.get("EGOLD_C55_RX_IDLE_PEER")=="1","observed_counts_lower_bounds":board_total,"before_first_error_sample_lower_bounds":board_before,"before_first_nor_setup_lower_bounds":board_before_nor,"after_first_nor_setup_counter_events":board_after_nor}
 '''+a,1)
 a='        "native_st_nor_lifecycle":report.get("native_st_nor_lifecycle",{}),'
 assert s.count(a)==1
