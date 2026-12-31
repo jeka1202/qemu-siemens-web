@@ -1,4 +1,4 @@
-name: C55 FW24 archived update catalog (read only)
+name: C55 public schematic catalog (read only)
 on:
   push:
     branches: [egold-experimental]
@@ -11,40 +11,48 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Identify ordinary FW24 update files in public archive
+      - name: Check public schematic listing links only
         shell: bash
         run: |
           python3 - <<'PY'
           from html.parser import HTMLParser
-          from urllib.parse import urljoin,urlsplit,unquote
+          from urllib.parse import urljoin,urlsplit
           from urllib.request import urlopen,Request
-          root='https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/'
-          prefix=unquote(urlsplit(root).path)
+          import re
+          urls=[
+              'https://www.eserviceinfo.com/downloadsm/16444/Siemens_C55.html',
+              'https://www.eserviceinfo.com/downloadsm/239763/siemens_C55%203.html',
+              'https://www.eserviceinfo.com/downloadsm/234259/siemens_C55%202.html',
+              'https://en.ddrservice.info/GSM/Siemens/C55.rar.html',
+              'https://www.mobilephone-manualsonline.com/siemens/'
+          ]
           class Links(HTMLParser):
-              def __init__(self): super().__init__(); self.links=[]
+              def __init__(self):
+                  super().__init__(); self.links=[];self.href=None;self.txt=[]
               def handle_starttag(self,tag,attrs):
                   if tag=='a':
-                      href=dict(attrs).get('href')
-                      if href:self.links.append(href)
-          queue=[root];seen=set()
-          while queue and len(seen)<16:
-              url=queue.pop(0)
-              if url in seen:continue
-              seen.add(url)
+                      self.href=dict(attrs).get('href');self.txt=[]
+              def handle_data(self,data):
+                  if self.href:self.txt.append(data)
+              def handle_endtag(self,tag):
+                  if tag=='a' and self.href:
+                      self.links.append((self.href,' '.join(self.txt)));self.href=None
+          for url in urls:
               try:
-                  with urlopen(Request(url,headers={'User-Agent':'C55 archive catalog audit'}),timeout=35) as resp:
-                      parser=Links();parser.feed(resp.read(1000000).decode('utf-8','replace'))
+                  with urlopen(Request(url,headers={'User-Agent':'C55 schematic catalog audit'}),timeout=20) as resp:
+                      data=resp.read(1000000)
+                      print('catalog',urlsplit(url).hostname,urlsplit(url).path,'status',resp.status,'type',resp.headers.get_content_type())
+                      parser=Links();parser.feed(data.decode('utf-8','replace'))
               except Exception as e:
-                  print('directory unavailable',unquote(urlsplit(url).path),type(e).__name__);continue
-              for href in parser.links:
-                  target=urljoin(url,href);parsed=urlsplit(target);path=unquote(parsed.path)
-                  if parsed.hostname!='firmware.center' or not path.startswith(prefix) or parsed.query or parsed.fragment or '/../' in path:continue
-                  rel=path[len(prefix):]
-                  if not rel:continue
-                  if path.endswith('/'):
-                      if rel.count('/')<=2 and target not in seen and target not in queue and not any(x in rel.lower().split('/') for x in ('map','ff','service docs','flash files')):
-                          queue.append(target)
-                      print('directory',rel)
-                  elif path.lower().endswith(('.exe','.xbz','.xbi','.zip','.rar','.7z')):
-                      print('candidate',rel)
+                  print('catalog unavailable',urlsplit(url).hostname,urlsplit(url).path,type(e).__name__);continue
+              # Only follow up on explicitly advertised public schematic links.
+              # Do not seek hidden access paths, credentials, or challenge workarounds.
+              if re.search(rb'captcha|access denied|not authorized',data,re.I):
+                  print('possible access challenge; no follow-up');continue
+              for href,label in parser.links:
+                  dest=urljoin(url,href);p=urlsplit(dest)
+                  if p.scheme not in ('http','https') or p.username or p.password:continue
+                  if re.search(r'\bC55\b|download document|SPL_C55|\.pdf$',label+' '+p.path,re.I):
+                      if len(dest)<300 and not p.query and not p.fragment:
+                          print('public link candidate',p.scheme+'://'+p.netloc+p.path)
           PY
