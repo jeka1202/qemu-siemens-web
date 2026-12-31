@@ -33,15 +33,18 @@ static void egold_stopped_compare_count(unsigned kind) {
 }
 static void capcom_advance(IfxCapcomKernel *p, int64_t now_ns) {''')
 edit("capcom-kernel.c","    uint32_t changed = (previous ^ p->out) & p->edge_pairs;",
-     """    for(unsigned i=0;i<CAPCOM_TIMER_COUNT;i++){
+     """    bool delayed_compare=false;
+    for(unsigned i=0;i<CAPCOM_TIMER_COUNT;i++){
         if(p->egold_stopped_compare_ns[i]&&p->egold_stopped_compare_ns[i]<=now_ns){
             p->egold_stopped_compare_ns[i]=0;
             if(!p->timers[i].is_running&&p->clock_hz){
                 if(capcom_matching_channels(p,i))egold_stopped_compare_count(2);
                 capcom_timer_event(p,i,false);
+                delayed_compare=true;
             }
         }
     }
+    if(delayed_compare)capcom_pwm_outputs_update(p,now_ns);
     uint32_t changed = (previous ^ p->out) & p->edge_pairs;""")
 edit("capcom-kernel.c","    int64_t deadline_ns = -1;\n\n    for (unsigned timer_index = 0; timer_index < CAPCOM_TIMER_COUNT; timer_index++) {",
      """    int64_t deadline_ns = -1;
