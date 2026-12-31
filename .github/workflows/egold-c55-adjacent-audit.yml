@@ -23,7 +23,7 @@ jobs:
           name: Siemens-EGold-0.125-measured-oak-win-x64
           run-id: 52876243154
           github-token: ${{ github.token }}
-      - name: Compare continuous branch execution on upstream C166S PMB7850 test machine
+      - name: Compare continuous branch execution at the physical corpus code segment
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
