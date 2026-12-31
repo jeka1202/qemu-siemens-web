@@ -43,11 +43,11 @@ typedef struct {
     uint32_t nesting,lo,hi;
     unsigned kind,tag;
 } LaneRegion;
-static LaneRegion lane_regions[64];
+static LaneRegion lane_regions[1024];
 static unsigned lane_region_count,lane_region_resync;
 static uint64_t lane_condition_seq,lane_pending_call_seq;
 static unsigned lane_condition_tag,lane_pending_call_tag;
-static unsigned lane_control_reports,lane_control_overflow;
+static unsigned lane_control_reports,lane_control_overflow,lane_region_high_water;
 static bool lane_control_enabled(void)
 {
     return egold_lane_native_enabled()&&
@@ -106,11 +106,11 @@ static void lane_region_add(LaneRegion r)
         }
     }
     if(lane_region_count==ARRAY_SIZE(lane_regions)){
-        lane_region_count=0;
         lane_control_overflow++;
         return;
     }
     lane_regions[lane_region_count++]=r;
+    lane_region_high_water=MAX(lane_region_high_water,lane_region_count);
 }
 void HELPER(egold_lane_control_jump)(uint32_t next,uint32_t target,uint32_t taken)
 {
@@ -133,21 +133,43 @@ static void lane_control_enter(uint64_t frame)
     lane_pending_call_seq=0;
     lane_region_add((LaneRegion){frame,literal_nesting,0,0,2,lane_pending_call_tag});
 }
+static unsigned lane_frame_relation(uint64_t frame)
+{
+    unsigned rank=0;
+    for(int i=(int)literal_depth-1;i>=0;i--){
+        if(literal_calls[i].nesting!=literal_nesting)continue;
+        if(literal_calls[i].seq==frame)return MIN(rank,2);
+        rank++;
+    }
+    return frame?2:MIN(rank,2);
+}
 static void lane_control_report(void)
 {
     if(lane_control_reports>=16)return;
     lane_control_reports++;
     unsigned counts[2]={0},tags[2]={0};
+    unsigned groups[3][2][128]={0};
     for(unsigned i=0;i<lane_region_count;i++){
         LaneRegion *r=&lane_regions[i];
         if(r->kind<1||r->kind>2)continue;
         counts[r->kind-1]++;
         tags[r->kind-1]|=r->tag;
+        groups[lane_frame_relation(r->frame)][r->kind-1][r->tag&127]++;
     }
     qemu_log_mask(LOG_GUEST_ERROR,
        "egold-lane-control ns=%" PRId64 " event=%u forward=%u forward_classes=%u calls=%u call_classes=%u overflow=%u\n",
        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),lane_control_reports,
        counts[0],tags[0],counts[1],tags[1],lane_control_overflow);
+    qemu_log_mask(LOG_GUEST_ERROR,
+       "egold-lane-control-capacity ns=%" PRId64 " event=%u high_water=%u dropped=%u\n",
+       qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),lane_control_reports,
+       lane_region_high_water,lane_control_overflow);
+    for(unsigned rel=0;rel<3;rel++)for(unsigned kind=0;kind<2;kind++)
+        for(unsigned tag=0;tag<128;tag++)if(groups[rel][kind][tag])
+            qemu_log_mask(LOG_GUEST_ERROR,
+                "egold-lane-control-detail ns=%" PRId64 " event=%u relation=%u kind=%u classes=%u count=%u\n",
+                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),lane_control_reports,
+                rel,kind,tag,groups[rel][kind][tag]);
 }
 ''')
 p="target/c166/translate.c"
