@@ -29,11 +29,21 @@ jobs:
                   with zipfile.ZipFile(io.BytesIO(raw)) as z:
                       entries=z.infolist()
                       print('archive',v,'entries',len(entries))
-                      for item in entries[:40]:
+                      for item in entries:
                           if item.is_dir():continue
                           # Public filename/size only; no executable is launched.
                           name=item.filename.rsplit('/',1)[-1]
-                          print('member',name,'bytes',item.file_size)
+                          if item.file_size>=500000 or re.search(r'\.(xbi|xbz|bin|hex|srec|mot|dat|s19|rar|zip)$|c55|tuna',name,re.I):
+                              print('payload candidate',name,'bytes',item.file_size)
+                          if item.file_size<250000 and re.search(r'\.(c|h|html|txt|ini)
+              except (ValueError,zipfile.BadZipFile):
+                  print('archive unreadable',v)
+          PY
+,name,re.I):
+                              text=z.read(item).decode('latin1','replace')
+                              for ln in text.splitlines():
+                                  if re.search(r'wrong[ _-]+software|software[ _-]+wrong',ln,re.I):
+                                      print('exact error phrase reference',name,'enum identifiers',re.findall(r'\b[A-Z][A-Z0-9_]{4,60}\b',ln)[:5])
               except (ValueError,zipfile.BadZipFile):
                   print('archive unreadable',v)
           PY
