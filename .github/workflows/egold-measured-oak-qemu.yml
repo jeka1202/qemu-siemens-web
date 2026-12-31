@@ -59,6 +59,7 @@ jobs:
           python3 egold/nor/apply_j3_legacy_lock.py qemu-src
           python3 egold/nor/apply_st_lw064d_lock.py qemu-src
           python3 egold/diagnostics/apply_st_shutdown_observation.py qemu-src
+          python3 egold/nor/apply_st_lw064d_timing.py qemu-src
           # Native EBU A22/A23 are now present in the pinned source.
           python3 egold/capcom/apply_upstream_capcom.py qemu-src upstream-capcom
           # Native CPU now handles measured SCXT SP after push.
@@ -261,8 +262,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ST ordinary busy and buffer fixture failed" }
           python egold/nor/test_st_lw064d.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --observe-upper
           if ($LASTEXITCODE -ne 0) { throw "ST fixed upper command observation fixture failed" }
+          python egold/nor/test_st_lw064d_timing.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Exact ST timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Compare public NOR ID/CFI and status read classes, corrected observer
+      - name: Compare documented ST buffer typical time against existing interpolation
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -292,7 +295,8 @@ jobs:
             $env:EGOLD_EBU_CS2_READ_CYCLES='0'
             $env:EGOLD_ST_NOR_LIFECYCLE='1'
             $env:EGOLD_ST_SHUTDOWN_OBSERVE='1'
-            foreach ($mode in @('0','1')) {
+            foreach ($mode in @('0','1','2')) {
+            $env:EGOLD_ST_LW064D_T192=if ($mode -eq '2') {'1'} else {'0'}
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq '0') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
             $env:EGOLD_ST_LW064D_LOCK='0'
@@ -323,7 +327,7 @@ jobs:
             Write-Output ($s.native_ebu_cs2_reads|ConvertTo-Json -Depth 6 -Compress)
             if (($mode -ne "0" -and $s.native_flash_profile -ne "st-m58lw064d-candidate") -or ($mode -eq "0" -and $s.native_flash_profile -ne "intel-j3a-control")) { throw "Native profile label mismatch" }
             Write-Output "Native flash profile=$($s.native_flash_profile), Mode=$mode Exit=$($s.process_exited) Code=$($s.exit_code)"
-            if (!$s.native_st_nor_lifecycle.enabled -or $s.native_st_nor_lifecycle.lock_candidate_enabled -or !$s.native_st_nor_lifecycle.shutdown_observer_enabled) { throw "ST lifecycle summary missing" }
+            if (!$s.native_st_nor_lifecycle.enabled -or $s.native_st_nor_lifecycle.lock_candidate_enabled -or !$s.native_st_nor_lifecycle.shutdown_observer_enabled -or ($s.native_st_nor_lifecycle.t192_candidate_enabled -ne ($mode -eq "2"))) { throw "ST lifecycle summary missing" }
             Write-Output ($s.native_st_nor_lifecycle|ConvertTo-Json -Depth 5 -Compress)
             Write-Output ("QMP shutdown causes=" + ($s.qmp_shutdown_causes -join ","))
             if (!$s.native_literal.probe_ready) { throw "Fixed literal probe not active" }
