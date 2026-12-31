@@ -30,6 +30,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
         env["EGOLD_ST_SHUTDOWN_OBSERVE"]="1";env["EGOLD_ST_LW064D_LOCK"]="0"
         # A word ending in the signature opcode must remain ordinary data.
         env["EGOLD_ST_X16_SIGNATURE"]="1"
+        env["EGOLD_ST_ALL_PROGRAM_VERIFY"]="1"
         duration=192000 if candidate else 256000
         with (root/"qemu.log").open("w+b") as log:
             proc=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log,env=env)
@@ -68,6 +69,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
         out["exact_program_invariant"]=bool(inv and tuple(map(int,inv.groups()))==(16,16,16,0,0))
         reads=re.findall(r"egold-first-buffer-array-read category=([01]) coverage=(\d+)",logged)
         out["all_synthetic_words_read_back"]=bool(reads and max(int(c) for _,c in reads)==16)
+        all_words=re.findall(r"egold-ordinary-program ns=-?\d+ size=(\d+) exact=(\d+) impossible=(\d+) bad_and=(\d+)",logged)
+        out["all_program_observer_exact_16"]=all_words==[("2","1","0","0")]*16
     print(json.dumps({"candidate":candidate,**out},indent=2))
     assert all(v is True for v in out.values()),"ST synthetic timing mismatch"
 
