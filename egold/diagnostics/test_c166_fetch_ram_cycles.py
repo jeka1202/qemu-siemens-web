@@ -83,6 +83,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         for line in logpath.read_text(errors="replace").splitlines():
             m=re.fullmatch(r"egold-c166-fetch-ram ns=(-?\d+) region=(\d+) kind=(\d+) extra=(\d+) charged=([01]) count=(\d+)",line)
             if m:events.append(tuple(map(int,m.groups()[1:])))
+        print("Synthetic fixed cost classes:", json.dumps(sorted(events)))
         out["exact_cost_classes"]=sorted(events)==sorted([
             (1,1,2,int(enable),1),(1,1,2,int(enable),2),
             (1,0,1,int(enable),1),
