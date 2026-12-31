@@ -65,32 +65,33 @@ jobs:
                       size=re.search(r'^Page size:\s+(.+)',meta,re.M)
                       n=int(count.group(1)) if count else 0
                       print('raster document',pathlib.PurePath(name).name,'physical pages',n,'page size',size.group(1) if size else 'unknown')
-                      if not any(p.strip() for p in pages):
-                          needles={
-                              'I2C_CLK':r'I2C[ _.-]*CL[KX]',
-                              'I2C_DAT':r'I2C[ _.-]*DAT',
-                              'I2C_IRQ':r'I2C[ _.-]*IRQ',
-                              'TWI_CLK':r'TWI[ _.-]*CLK',
-                              'WA_DOG':r'WA[ _.-]*DOG|WDOG',
-                              'HW_CODING':r'HW[ _.-]*COD',
-                              'CS_SRAM':r'CS[ _.-]*SRAM',
-                              'CS_FLASH':r'CS[ _.-]*FLASH',
-                              'EGOLD':r'EGOLD|E[ -]*GOLD|PMB[ _-]*7850',
-                              'D0950':r'D0[ _-]*950',
-                              'LCD_CLK':r'LCD[ _.-]*CLK',
-                              'P6_12':r'P6[ _.-]*12',
-                              'P6_13':r'P6[ _.-]*13',
-                              'P4_1':r'P4[ _.-]+1\b',
-                          }
-                          for pg in range(1,min(n,12)+1):
-                              image=pathlib.Path(temp)/'scan'
-                              try:
-                                  conv=subprocess.run(['pdftoppm','-f',str(pg),'-l',str(pg),'-singlefile','-r','250','-gray','-png',str(pdf),str(image)],capture_output=True,timeout=25)
-                                  if conv.returncode:continue
-                                  ocr=subprocess.run(['tesseract',str(image)+'.png','stdout','--psm','11'],capture_output=True,text=True,timeout=40)
-                                  t=ocr.stdout.upper()
-                                  print('OCR signal index',pathlib.PurePath(name).name,'page',pg,'characters',len(t),'terms',[key for key,pat in needles.items() if re.search(pat,t)])
-                              except subprocess.TimeoutExpired:
-                                  print('OCR time limit',pathlib.PurePath(name).name,pg)
-
+                      selected={'SIEMENS C55 2.pdf':(4,5,6,7,13,14,15),'SIEMENS C55 3.pdf':(4,5,6,7)}
+                      # Report only technical labels and geometry on selected public
+                      # schematic pages, not the underlying image or source text.
+                      for pg in selected.get(pathlib.PurePath(name).name,()):
+                          if pg>n:continue
+                          image=pathlib.Path(temp)/'scan'
+                          try:
+                              conv=subprocess.run(['pdftoppm','-f',str(pg),'-l',str(pg),'-singlefile','-r','400','-gray','-png',str(pdf),str(image)],capture_output=True,timeout=30)
+                              if conv.returncode:continue
+                              ocr=subprocess.run(['tesseract',str(image)+'.png','stdout','--psm','11','tsv'],capture_output=True,text=True,timeout=45)
+                              import csv,io
+                              words=[]
+                              for row in csv.DictReader(io.StringIO(ocr.stdout),delimiter='\t'):
+                                  t=(row.get('text') or '').strip().upper()
+                                  if not t:continue
+                                  try:w=(t,int(row['left']),int(row['top']),int(row['width']),int(row['height']),float(row['conf']))
+                                  except (ValueError,KeyError):continue
+                                  words.append(w)
+                              # Known schematic nets and port/chip-select identifiers.
+                              net=re.compile(r'(?:I[2Z]C|TWI|LCD|WA.?DOG|WDOG|HW.?COD|CS.?SRAM|CS.?FLASH|CS.?[0-4]$|SRAM|FLASH|EGOLD|PMB7850|D0950)',re.I)
+                              pin=re.compile(r'^(?:P[0-9][._/:-][0-9]{1,2}|[A-W][0-9]{1,2}|CS[0-4]|D[0-9]{3})$',re.I)
+                              matches=[w for w in words if net.search(w[0])]
+                              print('diagram label index',pathlib.PurePath(name).name,'page',pg,'found',len(matches))
+                              for w in matches[:25]:
+                                  t,x,y,width,h,conf=w
+                                  adjacent=sorted((z for z in words if z!=w and pin.fullmatch(z[0]) and abs((z[2]+z[4]/2)-(y+h/2))<=max(18,h*1.5) and abs(z[1]-x)<=1200),key=lambda z:abs(z[1]-x))[:4]
+                                  print('net token',t,'xy',x,y,'confidence',round(conf),'nearby pin tokens',[(z[0],z[1]-x,z[2]-y,round(z[5])) for z in adjacent])
+                          except subprocess.TimeoutExpired:
+                              print('target OCR time limit',pathlib.PurePath(name).name,pg)
           PY
