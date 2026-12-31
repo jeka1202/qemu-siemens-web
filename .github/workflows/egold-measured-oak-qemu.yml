@@ -119,6 +119,7 @@ jobs:
           python3 egold/hardware/apply_afc_latch.py qemu-src
           python3 egold/hardware/apply_lpsa_sccu_storage.py qemu-src
           python3 egold/diagnostics/apply_lpsa_afc_enable_observation.py qemu-src
+          python3 egold/diagnostics/apply_literal_invocation_diff.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
@@ -265,6 +266,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "LPSA/SCCU storage synthetic fixture failed" }
           python egold/diagnostics/test_lpsa_afc_enable.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report lpsa-afc-enable-synthetic.json
           if ($LASTEXITCODE -ne 0) { throw "LPSA/AFC enable classification fixture failed" }
+          python egold/diagnostics/test_literal_invocation_diff.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Differential routine invocation fixture failed" }
           python egold/diagnostics/test_public_literal_observer.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --signatures
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal observer failed" }
           python egold/diagnostics/test_public_literal_context.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
@@ -314,7 +317,7 @@ jobs:
           python egold/hardware/test_tpu_normal_frame.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic normal TPU frame timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Observe documented LPSA and AFC output enable classes
+      - name: Compare completed routine invocations to actual fixed error literal path
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -330,11 +333,11 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Screen observer preparation failed" }
             $env:EGOLD_CGU_PLL52='0'
             $env:EGOLD_NO_CARD_SIM='0'
-            $env:EGOLD_LITERAL_TRACE='0'
-            $env:EGOLD_LITERAL_CONTEXT='0'
-            $env:EGOLD_LITERAL_POINTER='0'
-            $env:EGOLD_LITERAL_DESTINATION='0'
-            $env:EGOLD_LITERAL_BRANCH='0'
+            $env:EGOLD_LITERAL_TRACE='1'
+            $env:EGOLD_LITERAL_CONTEXT='1'
+            $env:EGOLD_LITERAL_POINTER='1'
+            $env:EGOLD_LITERAL_DESTINATION='1'
+            $env:EGOLD_LITERAL_BRANCH='1'
             $env:EGOLD_IDCHIP_PATH='0'
             $env:EGOLD_PEC_BUS_OBSERVE='0'
             $env:EGOLD_DIVISION_OBSERVE='0'
@@ -372,7 +375,8 @@ jobs:
             $env:EGOLD_AFC_OBSERVE='0'
             $env:EGOLD_AFC_LATCH='0'
             $env:EGOLD_LPSA_SCCU_OBSERVE='0'
-            $env:EGOLD_LPSA_AFC_ENABLE_OBSERVE='1'
+            $env:EGOLD_LPSA_AFC_ENABLE_OBSERVE='0'
+            $env:EGOLD_LITERAL_INVOCATION_DIFF='1'
             $env:EGOLD_LPSA_STORAGE='0'
             $env:EGOLD_SCCU_REFIN_STORAGE='0'
             $mode='st-x16'
@@ -398,9 +402,9 @@ jobs:
             Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed) DSPExecutedTotal=$($s.native_dsp_model.latest_snapshot.executed)"
             $groups=$s.native_tpu_group
             Write-Output ("TPU-Groups="+($groups|ConvertTo-Json -Depth 5 -Compress))
-            $enable=$s.native_lpsa_afc_enable
-            if (!$enable.enabled) { throw "LPSA/AFC public output observer disabled" }
-            Write-Output ("LPSA-AFC-Enable="+($enable|ConvertTo-Json -Depth 5 -Compress))
+            $diff=$s.native_literal_invocation_diff
+            if (!$diff.enabled) { throw "Differential invocation observer disabled" }
+            Write-Output ("Literal-Invocation-Diff="+($diff|ConvertTo-Json -Depth 7 -Compress))
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
             Remove-Item 'measured-dsp-screen-*.json' -Force -ErrorAction SilentlyContinue
