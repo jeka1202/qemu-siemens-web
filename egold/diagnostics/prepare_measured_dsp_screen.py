@@ -80,7 +80,7 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                             if ish:idchip_shapes.append(tuple(map(int,ish.groups())))
                             ifs=re.fullmatch(r"egold-idchip-follow-store ns=(-?\\d+) group=([0123]) count=(\\d+)\\s*",line)
                             if ifs:idchip_follow_stores.append(tuple(map(int,ifs.groups())))
-                            inr=re.fullmatch(r"egold-idchip-near-ram ns=(-?\\d+) group=([0123]) count=(\\d+)\\s*",line)
+                            inr=re.fullmatch(r"egold-idchip-near-ram ns=(-?\\d+) group=([0-9]|1[01]) count=(\\d+)\\s*",line)
                             if inr:idchip_near_ram.append(tuple(map(int,inr.groups())))
                             sim=re.search(r"egold-sim: ns=(-?\\d+) group=([0123]) write=([01]) count=(\\d+)",line)
                             if sim:sim_samples.append(tuple(map(int,sim.groups())))
@@ -299,7 +299,7 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
 
 
 
-                near_names=("marked_byte_stores","first_observed_read","repeat_observed_read","overwritten_before_observed_read")
+                near_names=("marked_byte_stores","first_observed_read","repeat_observed_read","overwritten_before_observed_read","register_store_bytes","explicit_push_bytes","memory_to_memory_store_bytes","other_store_bytes","register_store_first_read","explicit_push_first_read","memory_to_memory_first_read","other_store_first_read")
                 near_totals={};near_before={}
                 for ns,group,count in idchip_near_ram:
                     key=near_names[group];near_totals[key]=max(count,near_totals.get(key,0))
