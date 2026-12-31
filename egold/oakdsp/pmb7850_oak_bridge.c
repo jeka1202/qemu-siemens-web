@@ -124,7 +124,7 @@ static bool modules_running(Pmb7850OakBridge *s)
 {
     PMB7850DSP *r=s->real;
     return (r->tmr1_ctrl&4)||(r->tmr2_ctrl&1)||(r->mod_regs[1]&1)||
-           (r->i2s_ctrl&3)==3||((s->clock_req&1)&&!(r->afe_regs[2]&1));
+           (r->i2s_ctrl&3)==3||r->bb_active||((s->clock_req&1)&&!(r->afe_regs[2]&1));
 }
 static void run_timer(void *opaque){pmb7850_oak_run(opaque);}
 void pmb7850_oak_reset(Pmb7850OakBridge *s)
@@ -290,6 +290,13 @@ void pmb7850_oak_run(Pmb7850OakBridge *s)
     }
 }
 
+void pmb7850_oak_tpu_event(Pmb7850OakBridge *s,unsigned code,bool receiver)
+{
+    if(!s->real||s->failed||(s->control&1))return;
+    advance_clock(s);
+    pmb7850_dsp_tpu_event(s->real,code,receiver);
+    pmb7850_oak_run(s);
+}
 void pmb7850_oak_pulse(Pmb7850OakBridge *s,uint16_t rising)
 {
     if(!s->real)return;
