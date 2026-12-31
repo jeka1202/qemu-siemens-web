@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Ordinary block-lock behavior on independently erased synthetic J3A only."""
+import argparse,pathlib,sys,subprocess,tempfile,os,json
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent.parent/"windows"))
+from win_smoke import QMP,connect_tcp,port
+from test_j3 import qtest
+
+def run(binary,board):
+    out={}
+    with tempfile.TemporaryDirectory() as tmp:
+        root=pathlib.Path(tmp);cfg=root/"board.toml"
+        cfg.write_text(board.read_text(encoding="utf-8")+"""
+[peripheral.FLASH0]
+type = "cfi-flash"
+props = { vid = 0x0089, pid = 0x0017 }
+pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 = "GND", "DQ[0..15]" = "D[0..15]" }
+""",encoding="utf-8")
+        flash=root/"synthetic.bin";image=b"\xff"*(8*1024*1024);flash.write_bytes(image)
+        qp,tp=port(),port()
+        while qp==tp:tp=port()
+        logpath=root/"category.log"
+        cmd=[str(binary.resolve()),"-M","generic-board,board="+str(cfg)+",fullflash=nor-disk",
+             "-blockdev","driver=raw,node-name=nor-disk,read-only=on,file.driver=file,file.filename="+str(flash),
+             "-accel","qtest","-display","none","-monitor","none","-serial","none",
+             "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
+             "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off",
+             "-qtest-log","NUL" if os.name=="nt" else "/dev/null",
+             "-d","guest_errors","-D",str(logpath)]
+        with (root/"qemu.log").open("w+b") as log:
+            proc=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log)
+            try:
+                with connect_tcp(qp,proc) as qs,connect_tcp(tp,proc) as ts:
+                    q=QMP(qs);t=qtest(ts)
+                    def write(a,v):t(f"writew 0x{a:x} 0x{v:x}")
+                    def read(a):return int(t(f"readw 0x{a:x}").split()[1],16)
+                    def step(ns):t(f"clock_step {ns}")
+                    base=0x400000;write(0xff0c,0xc480)
+                    a,b=base+0x20000,base+0x40000
+                    def locked(addr):
+                        write(base,0x90);yes=bool(read(addr+4)&1);write(base,0xff);return yes
+                    def setlock(addr):
+                        write(addr,0xab60);write(addr,0xcd01)
+                        before=not bool(read(addr)&0x80)
+                        step(63999);early=not bool(read(addr)&0x80)
+                        step(1);ready=bool(read(addr)&0x80)
+                        write(addr,0xff)
+                        return before and early and ready
+                    out["set_lock_wsm_timing"]=setlock(a) and setlock(b)
+                    out["distinct_blocks_locked"]=locked(a) and locked(b) and not locked(base)
+                    write(a+0x100,0x40);write(a+0x100,0x1234)
+                    out["ordinary_locked_write_rejected"]=(read(a+0x100)&0x92)==0x92
+                    write(base,0x50);write(base,0xff)
+                    out["ordinary_locked_array_unchanged"]=read(a+0x100)==0xffff
+                    # Global legacy clear is invoked only by the synthetic guest.
+                    write(a,0x60);write(a,0xd0)
+                    before=not bool(read(a)&0x80)
+                    step(499999999);early=not bool(read(a)&0x80)
+                    step(1);ready=bool(read(a)&0x80)
+                    write(base,0xff)
+                    out["clear_lock_wsm_timing"]=before and early and ready
+                    out["global_clear_two_blocks"]=not locked(a) and not locked(b)
+                    out["unchanged_synthetic_backing"]=flash.read_bytes()==image
+                    q.call("quit")
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:proc.wait(3)
+                    except subprocess.TimeoutExpired:proc.kill();proc.wait()
+        import re
+        observed=[]
+        for line in logpath.read_text(errors="replace").splitlines():
+            m=re.fullmatch(r"egold-j3-lock ns=(-?\d+) category=(\d+)",line)
+            if m:observed.append(tuple(map(int,m.groups())))
+        out["exact_lock_lifecycle"]=[x[1] for x in observed]==[1,3,1,3,2,4]
+    print(json.dumps(out,indent=2));assert out and all(v is True for v in out.values()),"J3A ordinary block lock test failed"
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path)
+    a=p.parse_args();run(a.qemu,a.board)
