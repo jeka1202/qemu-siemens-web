@@ -120,20 +120,20 @@ void egold_lane_native_reset(void)
 void egold_lane_native_pec_check(uint32_t addr,uint32_t width,uint32_t tag)
 {
     if(g_strcmp0(g_getenv("EGOLD_LANE_PEC_VERIFY"),"1")!=0)return;
-    uint32_t expected=width==1?((tag&127)|LANE_BYTE):(tag&0x7f7f);
-    uint32_t got=egold_lane_native_read_tag(addr,width)&0x7f7f;
+    uint32_t expected=width==1?((tag&255)|LANE_BYTE):(tag&0xffff);
+    uint32_t got=egold_lane_native_read_tag(addr,width)&0xffff;
     qemu_log_mask(LOG_GUEST_ERROR,
         "egold-lane-pec-check width=%u source=%u target=%u same=%u\n",
         width,lane_union(expected),lane_union(got),(unsigned)(expected==got));
 }
 uint32_t HELPER(egold_lane_bit_extract)(uint32_t x,uint32_t bit)
 {
-    return bit<16?(x>>(8*(bit/8)))&127:LANE_UNKNOWN;
+    return bit<16?(x>>(8*(bit/8)))&255:LANE_UNKNOWN;
 }
 uint32_t HELPER(egold_lane_bit_deposit)(uint32_t x,uint32_t y,uint32_t bit)
 {
     /* Partial-byte writes retain other bits of that same byte's tag. */
-    return bit<16?x|((y&127)<<(8*(bit/8))):LANE_UNKNOWN*257;
+    return bit<16?x|((y&255)<<(8*(bit/8))):LANE_UNKNOWN*257;
 }
 uint32_t HELPER(egold_lane_bit_union)(uint32_t a,uint32_t b)
 {
@@ -141,14 +141,14 @@ uint32_t HELPER(egold_lane_bit_union)(uint32_t a,uint32_t b)
 }
 void HELPER(egold_lane_bit_cond)(uint32_t tag)
 {
-    static uint32_t counts[128];
+    static uint32_t counts[256];
     unsigned sources=lane_union(tag);
-    uint32_t *n=&counts[sources&127];
+    uint32_t *n=&counts[sources&255];
     if(*n<UINT32_MAX)++*n;
     if((*n&(*n-1))==0)
         qemu_log_mask(LOG_GUEST_ERROR,
             "egold-lane-bit-cond ns=%" PRId64 " classes=%u count=%u\n",
-            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),sources&127,*n);
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),sources&255,*n);
 }
 '''
 p.write_text(s)
