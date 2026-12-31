@@ -28,7 +28,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
              "-global","pmb7850-tpu.egold-measured=on",
              "-global","pmb7850-tpu.egold-rfram="+("on" if enabled else "off"),
              "-global","pmb7850-tpu.egold-tgerb-no-counter-reset="+("on" if enabled else "off"),
-             "-global","pmb7850-tpu.egold-code11-gp2="+("on" if enabled else "off")]
+             "-global","pmb7850-tpu.egold-code11-gp2="+("on" if enabled else "off"),
+             "-global","pmb7850-tpu.egold-compare1-fdis-independent="+("on" if enabled else "off")]
         with (d/"qemu.log").open("w+b") as log:
             proc=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log)
             try:
@@ -56,6 +57,12 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                         t("writew 0xe040 0");t("writew 0xe042 3");t("writew 0xe060 1")
                         t("clock_step 60000")
                         result["gp2_selected" if selected else "gp2_disabled"]=bool(read(0xff94)&0x80)==(enabled and selected)
+                    # Comparator 1 only: E060.TINI=1, FDIS=0, IC65 guest mask.
+                    for guest_enabled in (True,False):
+                        t("writew 0xe060 0");t("writew 0xe042 0")
+                        t("writew 0xe026 100");t(f"writew 0xf18e {0x40 if guest_enabled else 0:#x}")
+                        t("writew 0xe060 1");t("clock_step 60000")
+                        result["compare1_guest_enabled" if guest_enabled else "compare1_guest_disabled"]=bool(read(0xf18e)&0x80)==(enabled and guest_enabled)
                     q.call("quit")
             finally:
                 if proc.poll() is None:
