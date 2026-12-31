@@ -512,7 +512,7 @@ s=s.replace(a,"board_events=[];rf_events=[];snapshots=[];",1)
 a="                            if bp_evt:board_events.append((bp_evt.group(1),*map(int,bp_evt.groups()[1:])))"
 assert s.count(a)==1
 s=s.replace(a,a+r'''
-                            rf_evt=re.fullmatch(r"egold-tpu-(rfram|event-outcome) ns=(-?\d+) category=(\d+) count=(\d+)\s*",line)
+                            rf_evt=re.fullmatch(r"egold-tpu-(rfram|event-outcome|event-detail) ns=(-?\d+) category=(\d+) count=(\d+)\s*",line)
                             if rf_evt:rf_events.append((rf_evt.group(1),*map(int,rf_evt.groups()[1:])))
 ''',1)
 a='                report["native_c55_board_access"]='
@@ -520,6 +520,7 @@ assert s.count(a)==1
 s=s.replace(a,'''                rf_total={};rf_before={};rf_before_nor={}
                 for group,ns,cat,count in rf_events:
                     names=("rfram_write","rfram_read_before_write","rfram_read_after_write") if group=="rfram" else ("event_forwarded","event_unknown_nonzero","event_past","event_none_no_receiver","event_none_receiver","tgerb_live_bit0_write","tgerb_stopped_bit0_write")
+                    if group=="event-detail":names=tuple(f"decoder_class_{i}" for i in range(32))+("event_first_word_nonzero","event_low_control_field_nonzero","event_time_top_bit_set","event_high_control_field_nonzero")
                     if cat>=len(names):continue
                     k=names[cat];rf_total[k]=max(rf_total.get(k,0),count)
                     if first_error is not None and origin is not None and ns<=origin+first_error:
