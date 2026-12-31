@@ -1,0 +1,51 @@
+name: Inspect historical public fullflash layout documentation metadata
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-public-layout-metadata.yml']
+permissions:
+  contents: read
+jobs:
+  metadata:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect archive documentation only
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$(mktemp)"
+          trap 'rm -f "$archive"' EXIT
+          if ! curl -fLsS --max-time 60 --retry 1 --max-filesize 2000000 -o "$archive" \
+            'https://git.siepatch.dev/siepatch/soft/media/branch/main/catalog/modding/smelter/files/smelter-9.65.zip'; then
+            echo 'Archive unavailable via public link'
+            exit 0
+          fi
+          python3 - "$archive" <<'PY'
+          import sys,zipfile,pathlib,json,re
+          p=pathlib.Path(sys.argv[1])
+          if not zipfile.is_zipfile(p):
+              print("Public link did not return a ZIP")
+              raise SystemExit(0)
+          with zipfile.ZipFile(p) as z:
+              items=[i for i in z.infolist() if not i.is_dir()]
+              allowed={".ini",".cfg",".dsc",".txt",".htm",".html",".xml",".csv"}
+              terms={"C55":("c55",),"FW24":("fw24","sw24","v24","24.00"),"ordinary_layout":("fullflash","flash layout","memory map","block layout"),
+                     "eeprom_structure":("eeprom","block header","block size"),"display":("contrast","display","lcd"),"battery":("battery","accumulator"),"filesystem":("flexmemory","flex memory","filesystem")}
+              result=[]
+              for i in items:
+                  base=pathlib.PurePosixPath(i.filename.replace("\\","/")).name
+                  if pathlib.PurePosixPath(base).suffix.lower() not in allowed or i.file_size>512000:continue
+                  # All text is read transiently; no binaries, scripts, file
+                  # contents, patch/identity fields, or payloads are published.
+                  raw=z.read(i)
+                  text=raw.decode("cp1251",errors="replace").lower()
+                  cats=[k for k,words in terms.items() if any(w in text for w in words)]
+                  c55="C55" in cats or "c55" in base.lower()
+                  if c55 and ("ordinary_layout" in cats or "eeprom_structure" in cats or "FW24" in cats):
+                      # Safe name metadata only, not any arbitrary document text.
+                      safe=bool(re.fullmatch(r"[A-Za-z0-9_. -]{1,80}",base))
+                      result.append({"member":base if safe else "<non-ascii-name>","bytes":i.file_size,"direct_metadata_categories":cats})
+              print("Public ZIP metadata:",json.dumps({"members":len(items),"text_candidates":sum(pathlib.PurePosixPath(i.filename).suffix.lower() in allowed and i.file_size<=512000 for i in items),"C55_ordinary_layout_candidates":result[:30]},ensure_ascii=True))
+          PY
