@@ -60,6 +60,7 @@ jobs:
           python3 egold/nor/apply_st_lw064d_lock.py qemu-src
           python3 egold/diagnostics/apply_st_shutdown_observation.py qemu-src
           python3 egold/nor/apply_st_lw064d_timing.py qemu-src
+          python3 egold/nor/apply_first_buffer_verify.py qemu-src
           # Native EBU A22/A23 are now present in the pinned source.
           python3 egold/capcom/apply_upstream_capcom.py qemu-src upstream-capcom
           # Native CPU now handles measured SCXT SP after push.
@@ -265,7 +266,7 @@ jobs:
           python egold/nor/test_st_lw064d_timing.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Exact ST timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Observe first status and command classes after completed first NOR operation
+      - name: Observe ordinary first-buffer invariant and target readback without guest data
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
