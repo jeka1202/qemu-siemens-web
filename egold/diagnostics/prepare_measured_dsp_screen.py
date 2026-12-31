@@ -467,7 +467,7 @@ a='                report["native_st_nor_lifecycle"]='
 assert s.count(a)==1
 s=s.replace(a,'''                board_total={};board_before={}
                 for group,ns,cat,count in board_events:
-                    names=("P3_read","P4_read","P6_read","P7_read","P8_read","DP7_read","DP8_read") if group=="port" else ("keypad_input_power_held","keypad_input_released","keypad_output_read","keypad_output_all_low","keypad_output_all_high","keypad_output_mixed")
+                    names=("P3_read","P4_read","P6_read","P7_read","P8_read","DP7_read","DP8_read","P7_write","DP7_write") if group=="port" else ("keypad_input_power_held","keypad_input_released","keypad_output_read","keypad_output_all_low","keypad_output_all_high","keypad_output_mixed")
                     if cat>=len(names):continue
                     k=names[cat]
                     board_total[k]=max(board_total.get(k,0),count)
