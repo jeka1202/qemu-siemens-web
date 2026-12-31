@@ -180,7 +180,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify measured upstream CAPCOM after precise GPT overflow attachment
+      - name: Verify measured DSP register and arithmetic corrections after CAPCOM integration
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -192,7 +192,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Legacy and synthetic bridge failed" }
           python egold/diagnostics/test_measured_oak_qemu.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "Original Mask ROM live QEMU boot failed" }
-      - name: Observe original C55 with measured upstream CAPCOM
+      - name: Observe original C55 with measured DSP arithmetic and CAPCOM
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
