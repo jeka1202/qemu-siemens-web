@@ -1,0 +1,22 @@
+name: C60 public pin-reference documentation for C55
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c60-board-pin-reference.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read public diagram labels only
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq poppler-utils tesseract-ocr python3-pil p7zip-full
+          /usr/bin/python3 egold/diagnostics/check_c60_board_pin_reference.py
