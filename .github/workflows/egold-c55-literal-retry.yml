@@ -1,4 +1,4 @@
-name: E-Gold ST lock fixture diagnosis retry
+name: E-Gold ST lock virtual clock diagnosis retry
 on:
   push:
     branches: [egold-experimental]
