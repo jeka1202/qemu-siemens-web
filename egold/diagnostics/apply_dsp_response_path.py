@@ -18,7 +18,7 @@ def edit(path,a,b):
 bridge="hw/ifx16/mailbox/"
 edit(bridge+"pmb7850_oak_bridge.h",
      "void egold_dsp_startup_overwrite(MemoryRegion *,hwaddr);",
-     "void egold_dsp_startup_overwrite(MemoryRegion *,hwaddr);\nunsigned egold_dsp_response_origin(MemoryRegion *,hwaddr);\nvoid egold_dsp_response_overwrite(MemoryRegion *,hwaddr);")
+     "void egold_dsp_startup_overwrite(MemoryRegion *,hwaddr);\nunsigned egold_dsp_response_origin(MemoryRegion *,hwaddr);\nunsigned egold_dsp_response_alias_origin(unsigned);\nvoid egold_dsp_response_overwrite(MemoryRegion *,hwaddr);")
 edit(bridge+"pmb7850_oak_bridge.c","static MemoryRegion *startup_region;",r'''
 static MemoryRegion *response_region;
 static uint8_t response_marks[SHARED_WORDS],response_seen[SHARED_WORDS];
