@@ -114,6 +114,7 @@ jobs:
           python3 egold/oakdsp/apply_oak_documented_pll.py qemu-src
           python3 egold/hardware/apply_tpu_normal_frame.py qemu-src
           python3 egold/hardware/apply_cgurstat_reset.py qemu-src
+          python3 egold/diagnostics/apply_tpu_control_gap.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
@@ -250,6 +251,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Documented CPUH clock fixture failed" }
           python egold/diagnostics/test_cgurstat_reset.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "RTCRST control reset fixture failed" }
+          python egold/diagnostics/test_tpu_control_gap.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report tpu-gap-synthetic.json
+          if ($LASTEXITCODE -ne 0) { throw "TPU control gap synthetic fixture failed" }
           python egold/diagnostics/test_public_literal_observer.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --signatures
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal observer failed" }
           python egold/diagnostics/test_public_literal_context.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
@@ -299,7 +302,7 @@ jobs:
           python egold/hardware/test_tpu_normal_frame.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic normal TPU frame timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Observe documented CGURST reset fields and conditionally compare RTC reset
+      - name: Observe fixed unmodeled TPU control ranges on unchanged C55
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -350,11 +353,10 @@ jobs:
             $env:EGOLD_TPU_GROUP_FRAME_LATCH='0'
             $env:EGOLD_TPU_FRAME_OBSERVE='0'
             $env:EGOLD_TPU_NORMAL_FRAME='0'
-            $env:EGOLD_CGURST_OBSERVE='1'
-            $relevant=$false
-            foreach ($mode in @('st-x16','st-x16-rtc-reset')) {
-            if ($mode -eq 'st-x16-rtc-reset' -and !$relevant) { Write-Output 'RTC reset candidate skipped: no actual RTCRST and subsequent RTC access before error'; continue }
-            $env:EGOLD_CGURST_RTC_RESET=if ($mode -eq 'st-x16-rtc-reset') {'1'} else {'0'}
+            $env:EGOLD_CGURST_OBSERVE='0'
+            $env:EGOLD_CGURST_RTC_RESET='0'
+            $env:EGOLD_TPU_CONTROL_GAP='1'
+            $mode='st-x16'
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -377,14 +379,9 @@ jobs:
             Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed) DSPExecutedTotal=$($s.native_dsp_model.latest_snapshot.executed)"
             $groups=$s.native_tpu_group
             Write-Output ("TPU-Groups="+($groups|ConvertTo-Json -Depth 5 -Compress))
-            $resets=$s.native_cgurstat
-            Write-Output ("CGURST="+($resets|ConvertTo-Json -Depth 5 -Compress))
-            if ($mode -eq 'st-x16') {
-              $r=$resets.before_first_error_sample
-              $relevant=$s.known_error_frame_seen -and ($r.counts_lower_bounds.rtc_assert -ge 1) -and $r.rtc_access_after_assert_seen
-              Write-Output "RTCResetRelevant=$relevant"
-            }
-            }
+            $gap=$s.native_tpu_control_gap
+            if (!$gap.enabled) { throw 'TPU control range observer disabled' }
+            Write-Output ("TPU-Control-Gap="+($gap|ConvertTo-Json -Depth 5 -Compress))
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
             Remove-Item 'measured-dsp-screen-*.json' -Force -ErrorAction SilentlyContinue
