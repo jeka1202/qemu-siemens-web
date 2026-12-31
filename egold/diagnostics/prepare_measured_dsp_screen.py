@@ -32,7 +32,7 @@ s=s.replace(a,a+'\n                    report["dsp_clock_origin_ns"]=hold_start'
 a='                report["unchanged_image"]=flash.read_bytes()==original\n            elif lcd_calls'
 assert s.count(a)==1
 s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halted":False}
-                snapshots=[];tpu_samples=[];cgu_samples=[];sim_samples=[];nor_upper=[];nor_lock=[];literal_samples=[];literal_ready=False;literal_context=[];literal_pointer=[];literal_origin=[];literal_lineage=[];literal_alu=[];literal_destination=[];literal_consumer=[];literal_second=[];literal_branches=[];literal_branch_operands=[];literal_branch_ram=[]
+                snapshots=[];tpu_samples=[];cgu_samples=[];sim_samples=[];nor_upper=[];nor_lock=[];division_samples=[];literal_samples=[];literal_ready=False;literal_context=[];literal_pointer=[];literal_origin=[];literal_lineage=[];literal_alu=[];literal_destination=[];literal_consumer=[];literal_second=[];literal_branches=[];literal_branch_operands=[];literal_branch_ram=[]
                 if debug.exists():
                     with debug.open("r",encoding="utf-8",errors="replace") as stream:
                         for line in stream:
@@ -70,6 +70,8 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                             if nup:nor_upper.append(tuple(map(int,nup.groups())))
                             nlk=re.fullmatch(r"egold-j3-lock ns=(-?\\d+) category=([12345])\\s*",line)
                             if nlk:nor_lock.append(tuple(map(int,nlk.groups())))
+                            dv=re.fullmatch(r"egold-c166-division ns=(-?\\d+) form=([1234]) category=([012]) count=(\\d+)\\s*",line)
+                            if dv:division_samples.append(tuple(map(int,dv.groups())))
                             sim=re.search(r"egold-sim: ns=(-?\\d+) group=([0123]) write=([01]) count=(\\d+)",line)
                             if sim:sim_samples.append(tuple(map(int,sim.groups())))
                             cgu=re.search(r"egold-cgu: ns=(-?\\d+) pll=([01]) dsp_pll=([01]) divider=([012]) core_hz=(\\d+)",line)
@@ -231,6 +233,15 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                     if first_error is not None and origin is not None and ns<=origin+first_error:
                         lock_before[key]=lock_before.get(key,0)+1
                 report["native_nor_legacy_lock"]={"observed_counts":lock_totals,"before_first_error_sample":lock_before}
+                division_forms=("none","div","divu","divl","divlu")
+                division_kinds=("valid","zero_divisor","overflow")
+                division_total={};division_before={}
+                for ns,form,cat,count in division_samples:
+                    key=division_forms[form]+"_"+division_kinds[cat]
+                    division_total[key]=max(count,division_total.get(key,0))
+                    if first_error is not None and origin is not None and ns<=origin+first_error:
+                        division_before[key]=max(count,division_before.get(key,0))
+                report["native_c166_divisions"]={"observed_counts_lower_bounds":division_total,"before_first_error_sample_lower_bounds":division_before}
                 sim_totals={};sim_before={}
                 sim_keys=("control","status","config","data")
                 for ns,group,write,count in sim_samples:
@@ -257,6 +268,6 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
             elif lcd_calls''',1)
 a='    return {"unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,'
 assert s.count(a)==1
-s=s.replace(a,'    return {"native_dsp_model":report.get("native_dsp_model",{}),\n        "native_tpu":report.get("native_tpu",{}),\n        "native_cgu":report.get("native_cgu",{}),\n        "native_sim":report.get("native_sim",{}),\n        "native_nor_upper":report.get("native_nor_upper",{}),\n        "native_nor_legacy_lock":report.get("native_nor_legacy_lock",{}),\n        "native_literal":report.get("native_literal",{}),\n        "native_literal_context":report.get("native_literal_context",{}),\n        "native_literal_pointer":report.get("native_literal_pointer",{}),\n        "native_literal_origin":report.get("native_literal_origin",{}),\n        "native_literal_lineage":report.get("native_literal_lineage",{}),\n        "native_literal_alu":report.get("native_literal_alu",{}),\n        "native_literal_destination":report.get("native_literal_destination",{}),\n        "native_literal_consumer":report.get("native_literal_consumer",{}),\n        "native_literal_second":report.get("native_literal_second",{}),\n        "native_literal_branches":report.get("native_literal_branches",{}),\n        "native_literal_branch_operands":report.get("native_literal_branch_operands",{}),\n        "native_literal_branch_ram":report.get("native_literal_branch_ram",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
+s=s.replace(a,'    return {"native_dsp_model":report.get("native_dsp_model",{}),\n        "native_tpu":report.get("native_tpu",{}),\n        "native_cgu":report.get("native_cgu",{}),\n        "native_sim":report.get("native_sim",{}),\n        "native_nor_upper":report.get("native_nor_upper",{}),\n        "native_nor_legacy_lock":report.get("native_nor_legacy_lock",{}),\n        "native_c166_divisions":report.get("native_c166_divisions",{}),\n        "native_literal":report.get("native_literal",{}),\n        "native_literal_context":report.get("native_literal_context",{}),\n        "native_literal_pointer":report.get("native_literal_pointer",{}),\n        "native_literal_origin":report.get("native_literal_origin",{}),\n        "native_literal_lineage":report.get("native_literal_lineage",{}),\n        "native_literal_alu":report.get("native_literal_alu",{}),\n        "native_literal_destination":report.get("native_literal_destination",{}),\n        "native_literal_consumer":report.get("native_literal_consumer",{}),\n        "native_literal_second":report.get("native_literal_second",{}),\n        "native_literal_branches":report.get("native_literal_branches",{}),\n        "native_literal_branch_operands":report.get("native_literal_branch_operands",{}),\n        "native_literal_branch_ram":report.get("native_literal_branch_ram",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
