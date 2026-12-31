@@ -1,0 +1,25 @@
+name: Inspect ordinary public C55 resource table structure
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-resource-layout.yml']
+permissions:
+  contents: read
+jobs:
+  structure:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Count structured packed and relative pointer candidates
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$(mktemp)"
+          trap 'rm -f "$image"' EXIT
+          curl -fLsS --retry 2 --max-time 90 -o "$image" 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
+          chmod a-w "$image"
+          python3 egold/diagnostics/audit_c55_resource_structure.py "$image"
