@@ -372,7 +372,7 @@ assert s.count(a)==1
 s=s.replace(a,a+'\n        if screen_acceptance and os.environ.get("EGOLD_ST_NOR_LIFECYCLE")=="1":env["EGOLD_DISPLAY_NOR_CATEGORIES"]="1"',1)
 a='                snapshots=[];tpu_samples=[];'
 assert s.count(a)==1
-s=s.replace(a,'                lifecycle={};st_ordinary={};st_lock={};st_phases={};pmic_off={};wdog_edges=[];wdog_gpio=[];nor_query={};nor_first={};nor_query_stage={};snapshots=[];tpu_samples=[];',1)
+s=s.replace(a,'                lifecycle={};st_ordinary={};st_lock={};st_phases={};pmic_off={};wdog_edges=[];wdog_gpio=[];nor_query={};nor_first={};nor_query_stage={};first_buffer={};snapshots=[];tpu_samples=[];',1)
 a='                            if line.strip()=="egold-public-literal-ready":literal_ready=True'
 assert s.count(a)==1
 s=s.replace(a,a+'''
@@ -380,6 +380,12 @@ s=s.replace(a,a+'''
                             if st_phase:
                                 key=("idle_read_command","busy_read_command","program_setup","program_confirm")[int(st_phase.group(1))-1]
                                 st_phases[key]=st_phases.get(key,0)+1
+                            fb_start=re.fullmatch(r"egold-first-buffer-start words=(\\d+) planned_ns=(\\d+)\\s*",line)
+                            if fb_start:
+                                first_buffer.update(zip(("words","planned_ns"),map(int,fb_start.groups())))
+                            fb_end=re.fullmatch(r"egold-first-buffer-complete polls=(\\d+) duration_ns=(\\d+) last_busy_gap_ns=(-?\\d+)\\s*",line)
+                            if fb_end:
+                                first_buffer.update(zip(("busy_polls","duration_ns","last_busy_gap_ns"),map(int,fb_end.groups())))
                             nq_evt=re.fullmatch(r"egold-nor-query-class category=([0-6]) count=(\\d+)\\s*",line)
                             if nq_evt:
                                 key=("manufacturer_id","device_id","common_query","extended_query","status_ready","status_busy","status_error")[int(nq_evt.group(1))]
@@ -414,7 +420,7 @@ a='                report["native_dsp_model"]={"startups":0,"halted":False}'
 # Store only fixed totals after the scan.
 a='                report["native_ebu_cs2_reads"]={"candidate_enabled"'
 assert s.count(a)==1
-s=s.replace(a,'                report["native_st_nor_lifecycle"]={"enabled":os.environ.get("EGOLD_ST_NOR_LIFECYCLE")=="1","counts":lifecycle,"ordinary_candidate_enabled":os.environ.get("EGOLD_ST_LW064D_ORDINARY")=="1","ordinary_corrections":st_ordinary,"lock_candidate_enabled":os.environ.get("EGOLD_ST_LW064D_LOCK")=="1","ordinary_lock_events":st_lock,"shutdown_observer_enabled":os.environ.get("EGOLD_ST_SHUTDOWN_OBSERVE")=="1","upper_command_phase_counts":st_phases,"pmic_power_off_counts":pmic_off,"wdog_intervals_ns":[interval for _,interval in wdog_edges if interval>=0],"wdog_edge_count_lower_bound":len(wdog_edges),"public_nor_read_counts_lower_bound":nor_query,"public_nor_read_cumulative_bounds_by_first_completion":nor_query_stage,"first_setup_to_submit_ns":nor_first["submit"]-nor_first["setup"] if "setup" in nor_first and "submit" in nor_first else None,"first_submit_to_complete_ns":nor_first["complete"]-nor_first["submit"] if "submit" in nor_first and "complete" in nor_first else None,"wdog_edge_origins":[("unmatched","port_data","port_direction","port_data_and_direction","port_reset")[next((cat for stamp,cat in reversed(wdog_gpio) if stamp==ns),0)] for ns,_ in wdog_edges]}\n'+a,1)
+s=s.replace(a,'                report["native_st_nor_lifecycle"]={"enabled":os.environ.get("EGOLD_ST_NOR_LIFECYCLE")=="1","counts":lifecycle,"ordinary_candidate_enabled":os.environ.get("EGOLD_ST_LW064D_ORDINARY")=="1","ordinary_corrections":st_ordinary,"lock_candidate_enabled":os.environ.get("EGOLD_ST_LW064D_LOCK")=="1","ordinary_lock_events":st_lock,"shutdown_observer_enabled":os.environ.get("EGOLD_ST_SHUTDOWN_OBSERVE")=="1","upper_command_phase_counts":st_phases,"pmic_power_off_counts":pmic_off,"wdog_intervals_ns":[interval for _,interval in wdog_edges if interval>=0],"wdog_edge_count_lower_bound":len(wdog_edges),"public_nor_read_counts_lower_bound":nor_query,"first_buffer":first_buffer,"t192_candidate_enabled":os.environ.get("EGOLD_ST_LW064D_T192")=="1","public_nor_read_cumulative_bounds_by_first_completion":nor_query_stage,"first_setup_to_submit_ns":nor_first["submit"]-nor_first["setup"] if "setup" in nor_first and "submit" in nor_first else None,"first_submit_to_complete_ns":nor_first["complete"]-nor_first["submit"] if "submit" in nor_first and "complete" in nor_first else None,"wdog_edge_origins":[("unmatched","port_data","port_direction","port_data_and_direction","port_reset")[next((cat for stamp,cat in reversed(wdog_gpio) if stamp==ns),0)] for ns,_ in wdog_edges]}\n'+a,1)
 a='        "native_ebu_cs2_reads":report.get("native_ebu_cs2_reads",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_st_nor_lifecycle":report.get("native_st_nor_lifecycle",{}),',1)
