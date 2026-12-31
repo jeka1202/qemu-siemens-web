@@ -218,7 +218,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal call-context observer failed" }
           python egold/diagnostics/test_public_literal_pointer.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal pointer observer failed" }
-      - name: Trace original pointer lineage through full-word register copies
+      - name: Trace arithmetic operation forming original C55 pointer
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -257,6 +257,7 @@ jobs:
             Write-Output ($s.native_literal_pointer|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_origin|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_lineage|ConvertTo-Json -Compress)
+            Write-Output ($s.native_literal_alu|ConvertTo-Json -Compress)
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
