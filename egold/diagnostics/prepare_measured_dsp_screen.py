@@ -860,5 +860,31 @@ s=s.replace(a,'''                def afc_summary(rows):
 a='"native_dsp_analog":report.get("native_dsp_analog",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_afc_access":report.get("native_afc_access",{}),',1)
+
+# Exact ordinary LPSA config/RAM and SCCU reference-input/result access classes.
+a="dsp_analog=[];afc_access=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";lpsa_sccu=[]",1)
+a="                            if afc:afc_access.append(tuple(map(int,afc.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            lsc=re.fullmatch(r"egold-lpsa-sccu ns=(-?\d+) category=([0-9]|10) count=(\d+)\s*",line)
+                            if lsc:lpsa_sccu.append(tuple(map(int,lsc.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def lpsa_sccu_summary(rows):
+                    out={}
+                    names=("lpsa_config_read","lpsa_config_write","lpsa_config_same_slot_read_after_write","lpsa_ram_read","lpsa_ram_write","lpsa_ram_same_word_read_after_write","sccu_refin_read","sccu_refin_write","sccu_refin_read_after_write","sccu_result_read","sccu_result_write")
+                    for _,cat,count in rows:
+                        key=names[cat]
+                        out[key]=max(out.get(key,0),count)
+                    return out
+                lsc_before=[row for row in lpsa_sccu if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_lpsa_sccu"]={"enabled":os.environ.get("EGOLD_LPSA_SCCU_OBSERVE")=="1","lpsa_storage":os.environ.get("EGOLD_LPSA_STORAGE")=="1","sccu_storage":os.environ.get("EGOLD_SCCU_REFIN_STORAGE")=="1","all_lower_bounds":lpsa_sccu_summary(lpsa_sccu),"before_first_error_sample_lower_bounds":lpsa_sccu_summary(lsc_before)}
+'''+a,1)
+a='"native_afc_access":report.get("native_afc_access",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_lpsa_sccu":report.get("native_lpsa_sccu",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
