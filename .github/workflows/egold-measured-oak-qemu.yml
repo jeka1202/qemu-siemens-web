@@ -92,6 +92,7 @@ jobs:
           python3 egold/diagnostics/apply_idchip_path.py qemu-src
           python3 egold/diagnostics/apply_idchip_branch_shape.py qemu-src
           python3 egold/diagnostics/apply_idchip_near_ram.py qemu-src
+          python3 egold/diagnostics/apply_literal_ram_forms.py qemu-src
           python3 egold/diagnostics/apply_nor_signature_trace.py qemu-src
           python3 egold/diagnostics/apply_pec_bus_observation.py qemu-src
           python3 egold/hardware/apply_ebu_cs2_read_timing.py qemu-src
@@ -277,7 +278,7 @@ jobs:
           python egold/hardware/test_tpu_rfram.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU RF RAM fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Check physical FDIS semantics against guest-enabled compare1 matches
+      - name: Trace RAM writer source categories preceding genuine firmware error
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -317,7 +318,7 @@ jobs:
             $env:EGOLD_TPU_TGERB_NO_RESET='0'
             $env:EGOLD_TPU_CODE11_GP2='0'
             $compare1Relevant=$false
-            foreach ($mode in @('st-x16','st-x16-fdis')) {
+            foreach ($mode in @('st-x16')) {
             if ($mode -eq 'st-x16-fdis' -and !$compare1Relevant) { Write-Output 'FDIS comparison skipped: no guest-enabled suppressed comparator1 match'; continue }
             $env:EGOLD_TPU_COMPARE1_FDIS=if ($mode -eq 'st-x16-fdis') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
@@ -345,6 +346,7 @@ jobs:
             Write-Output ("TPU-RF="+($s.native_tpu_rf|ConvertTo-Json -Depth 5 -Compress))
             if (!$s.native_st_all_programs.enabled) { throw "Ordinary array program observer missing" }
             Write-Output ("All-ordinary-programs="+($s.native_st_all_programs|ConvertTo-Json -Depth 5 -Compress))
+            Write-Output ("RAM-forms="+($s.native_literal_ram_forms.before_first_error_sample|ConvertTo-Json -Depth 5 -Compress))
             if ($mode -eq 'st-x16') {
               $bounds=$s.native_tpu_rf.before_first_error_sample_lower_bounds
               $compare1Relevant=($s.known_error_frame_seen -and $bounds.compare1_fdis_clear_ic65_enabled -ge 1)
