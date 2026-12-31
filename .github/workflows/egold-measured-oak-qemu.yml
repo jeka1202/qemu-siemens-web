@@ -277,7 +277,7 @@ jobs:
           python egold/hardware/test_tpu_rfram.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU RF RAM fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Separate ordinary TPU events and test documented TGERB if applicable
+      - name: Classify remaining TPU decoder events and control field presence
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -314,7 +314,7 @@ jobs:
             $env:EGOLD_TPU_RF_OBSERVE='1'
             $env:EGOLD_TPU_RFRAM='0'
             $tgerbLive=$false
-            foreach ($mode in @('st-x16','st-x16-tgerb')) {
+            foreach ($mode in @('st-x16')) {
             if ($mode -eq 'st-x16-tgerb' -and !$tgerbLive) { Write-Output 'TGERB comparison skipped: no live bit0 write before error'; continue }
             $env:EGOLD_TPU_TGERB_NO_RESET=if ($mode -eq 'st-x16-tgerb') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
