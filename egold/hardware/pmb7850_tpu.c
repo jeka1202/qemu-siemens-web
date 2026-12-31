@@ -42,10 +42,10 @@ struct Pmb7850Tpu {
     uint16_t event_base,event_top,ram[512];
     uint64_t counts[6],events;
     /* Public PMB7850 RFRAM window E080..E3ff, 448 words. */
-    bool rf_ram_enabled;
+    bool rf_ram_enabled,tgerb_no_counter_reset;
     uint16_t rf_ram[0x380/2];
     bool rf_written[0x380/2];
-    uint64_t rf_counts[3],event_outcome[3];
+    uint64_t rf_counts[3],event_outcome[7];
     Object *mailbox;
     uint16_t event_cursor,event_time,event_trigger;
     bool event_valid,advancing;
@@ -116,7 +116,8 @@ static void event_due(Pmb7850Tpu *s){
                     qemu_log_mask(LOG_GUEST_ERROR,"egold-tpu: ns=%" PRId64 " group=3 write=1 count=%" PRIu64 "\n",
                         qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),count);
                 if(s->mailbox)pmb7850_mailbox_tpu_event(s->mailbox,code,!!(trigger&0x800));
-            }else tpu_event_outcome(s,1);
+            }else if(code==0)tpu_event_outcome(s,(trigger&0x800)?4:3);
+            else tpu_event_outcome(s,1);
         }else tpu_event_outcome(s,2);
     }
 }
@@ -236,7 +237,15 @@ static void tpu_write(Ifx16Module *m,uint32_t offset,uint32_t value) {
     case TPU_TGERT:s->tgert=value;break;
     case TPU_TPARA:
         s->tpara=value;
-        if(value&1){s->count=0;s->fraction=0;}
+        if(value&1){
+            bool active=running(s);
+            if(s->measured)tpu_event_outcome(s,active?5:6);
+            /* Physical E-Gold reference labels E048 TGERB and E060 TINI.
+             * Test the narrow absence of a live timer reset on TGERB. */
+            if(!(s->measured&&s->tgerb_no_counter_reset&&active)){
+                s->count=0;s->fraction=0;
+            }
+        }
         break;
     case TPU_CTRL:{
         bool was=running(s);
@@ -271,7 +280,8 @@ static void tpu_reset(Object *obj,ResetType type) {
     memset(s->rf_counts,0,sizeof(s->rf_counts));memset(s->event_outcome,0,sizeof(s->event_outcome));
 }
 static const Property tpu_props[]={DEFINE_PROP_BOOL("egold-measured",Pmb7850Tpu,measured,false),
-    DEFINE_PROP_BOOL("egold-rfram",Pmb7850Tpu,rf_ram_enabled,false)};
+    DEFINE_PROP_BOOL("egold-rfram",Pmb7850Tpu,rf_ram_enabled,false),
+    DEFINE_PROP_BOOL("egold-tgerb-no-counter-reset",Pmb7850Tpu,tgerb_no_counter_reset,false)};
 static void tpu_class_init(ObjectClass *oc,const void *unused) {
     Ifx16ModuleClass *mc=IFX16_MODULE_CLASS(oc);
     mc->regs=&regs;mc->get_window=tpu_window;mc->read=tpu_read;mc->write=tpu_write;
