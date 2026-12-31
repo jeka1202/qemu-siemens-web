@@ -32,7 +32,7 @@ s=s.replace(a,a+'\n                    report["dsp_clock_origin_ns"]=hold_start'
 a='                report["unchanged_image"]=flash.read_bytes()==original\n            elif lcd_calls'
 assert s.count(a)==1
 s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halted":False}
-                snapshots=[];tpu_samples=[];cgu_samples=[];sim_samples=[];nor_upper=[];nor_lock=[];division_samples=[];literal_samples=[];literal_ready=False;literal_context=[];literal_pointer=[];literal_origin=[];literal_lineage=[];literal_alu=[];literal_destination=[];literal_consumer=[];literal_second=[];literal_branches=[];literal_branch_operands=[];literal_branch_ram=[]
+                snapshots=[];tpu_samples=[];cgu_samples=[];sim_samples=[];nor_upper=[];nor_lock=[];division_samples=[];scu_ident_samples=[];literal_samples=[];literal_ready=False;literal_context=[];literal_pointer=[];literal_origin=[];literal_lineage=[];literal_alu=[];literal_destination=[];literal_consumer=[];literal_second=[];literal_branches=[];literal_branch_operands=[];literal_branch_ram=[]
                 if debug.exists():
                     with debug.open("r",encoding="utf-8",errors="replace") as stream:
                         for line in stream:
@@ -72,6 +72,8 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                             if nlk:nor_lock.append(tuple(map(int,nlk.groups())))
                             dv=re.fullmatch(r"egold-c166-division ns=(-?\\d+) form=([1234]) category=([012]) count=(\\d+)\\s*",line)
                             if dv:division_samples.append(tuple(map(int,dv.groups())))
+                            si=re.fullmatch(r"egold-scu-ident ns=(-?\\d+) kind=([012345]) count=(\\d+)\\s*",line)
+                            if si:scu_ident_samples.append(tuple(map(int,si.groups())))
                             sim=re.search(r"egold-sim: ns=(-?\\d+) group=([0123]) write=([01]) count=(\\d+)",line)
                             if sim:sim_samples.append(tuple(map(int,sim.groups())))
                             cgu=re.search(r"egold-cgu: ns=(-?\\d+) pll=([01]) dsp_pll=([01]) divider=([012]) core_hz=(\\d+)",line)
@@ -242,6 +244,15 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                     if first_error is not None and origin is not None and ns<=origin+first_error:
                         division_before[key]=max(count,division_before.get(key,0))
                 report["native_c166_divisions"]={"observed_counts_lower_bounds":division_total,"before_first_error_sample_lower_bounds":division_before}
+                scu_id_names=("scu_id","idmem2","idmem","idchip","idmanuf","emulator_id")
+                scu_id_total={};scu_id_before={}
+                for ns,kind,count in scu_ident_samples:
+                    key=scu_id_names[kind]
+                    scu_id_total[key]=max(count,scu_id_total.get(key,0))
+                    if first_error is not None and origin is not None and ns<=origin+first_error:
+                        scu_id_before[key]=max(count,scu_id_before.get(key,0))
+                report["native_scu_identification"]={"observed_counts_lower_bounds":scu_id_total,"before_first_error_sample_lower_bounds":scu_id_before}
+
                 sim_totals={};sim_before={}
                 sim_keys=("control","status","config","data")
                 for ns,group,write,count in sim_samples:
