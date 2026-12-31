@@ -17,7 +17,7 @@ typedef struct {
     uint32_t pc,kind,nesting;
     uint64_t seq;
     bool valid;
-    uint32_t root_kind,root_nesting,copy_depth,root_memory;
+    uint32_t root_kind,root_nesting,copy_depth,root_memory,root_ram_writer,root_ram_source;
     uint32_t root_alu_op,root_alu_form,root_left_kind,root_right_kind;
     uint64_t root_seq,root_steps;
     bool root_valid;
@@ -32,6 +32,7 @@ static GHashTable *literal_writers;
 static unsigned literal_form_kind,literal_form_ext,literal_form_class,literal_source_reg=16;
 static uint8_t *literal_source_bank;
 static unsigned literal_alu_op,literal_alu_form,literal_alu_reg=16,literal_operand_memclass;
+static unsigned literal_ram_writer,literal_ram_source;
 static uint32_t literal_writer_sites[64];
 static unsigned literal_writer_count;
 void HELPER(egold_literal_form)(uint32_t kind,void *bank,uint32_t reg,uint32_t mode,uint32_t opclass){
@@ -60,18 +61,25 @@ static void literal_writer_store(void *bank,uint32_t reg,uint32_t kind){
     uint64_t previous_increments=w->increments;
     LiteralOrigin lineage={.pc=literal_current_pc,.kind=kind,.nesting=literal_nesting,.seq=literal_seq,.valid=true,
         .root_kind=kind,.root_nesting=literal_nesting,.root_seq=literal_seq,.root_valid=kind!=0};
-    if(kind>=3&&kind<=6)lineage.root_memory=literal_operand_memclass;
+    if(kind>=3&&kind<=6){
+        lineage.root_memory=literal_operand_memclass;
+        if(literal_operand_memclass==2){lineage.root_ram_writer=literal_ram_writer;lineage.root_ram_source=literal_ram_source;}
+    }
     if(kind==8&&literal_alu_form){
         lineage.root_alu_op=literal_alu_op;
         lineage.root_alu_form=literal_alu_form;
         lineage.root_left_kind=previous.root_valid?previous.root_kind:0;
         lineage.root_memory=previous.root_valid?previous.root_memory:0;
+        lineage.root_ram_writer=previous.root_valid?previous.root_ram_writer:0;
+        lineage.root_ram_source=previous.root_valid?previous.root_ram_source:0;
         if(literal_alu_form==1)lineage.root_right_kind=1;
         else if(literal_alu_form==2&&literal_source_bank&&literal_alu_reg<16){
             LiteralWriter *src=g_hash_table_lookup(literal_writers,literal_source_bank+literal_alu_reg*2);
             if(src&&src->origin.root_valid){
                 lineage.root_right_kind=src->origin.root_kind;
                 lineage.root_memory=literal_merge_memory(lineage.root_memory,src->origin.root_memory);
+                lineage.root_ram_writer=literal_merge_memory(lineage.root_ram_writer,src->origin.root_ram_writer);
+                lineage.root_ram_source=literal_merge_memory(lineage.root_ram_source,src->origin.root_ram_source);
             }
         }
     }
@@ -84,6 +92,7 @@ static void literal_writer_store(void *bank,uint32_t reg,uint32_t kind){
         if(src&&src->origin.valid){
             lineage.root_kind=src->origin.root_kind;
             lineage.root_memory=src->origin.root_memory;
+            lineage.root_ram_writer=src->origin.root_ram_writer;lineage.root_ram_source=src->origin.root_ram_source;
             lineage.root_nesting=src->origin.root_nesting;
             lineage.root_seq=src->origin.root_seq;
             lineage.copy_depth=src->origin.copy_depth+1;
@@ -149,7 +158,7 @@ static void literal_pointer_observe(void){
 ''',1)
 a="    literal_current_pc=pc;literal_seq++;"
 assert s.count(a)==1
-s=s.replace(a,a+"\n    literal_form_kind=literal_form_ext=literal_form_class=0;literal_source_reg=16;literal_source_bank=NULL;literal_alu_op=literal_alu_form=literal_operand_memclass=0;literal_alu_reg=16;",1)
+s=s.replace(a,a+"\n    literal_form_kind=literal_form_ext=literal_form_class=0;literal_source_reg=16;literal_source_bank=NULL;literal_alu_op=literal_alu_form=literal_operand_memclass=literal_ram_writer=literal_ram_source=0;literal_alu_reg=16;",1)
 a="    if(bits&&g_strcmp0(g_getenv(\"EGOLD_LITERAL_CONTEXT\"),\"1\")==0)literal_context_observe();"
 assert s.count(a)==1
 s=s.replace(a,a+'\n    if(bits&&g_strcmp0(g_getenv("EGOLD_LITERAL_POINTER"),"1")==0)literal_pointer_observe();',1)
