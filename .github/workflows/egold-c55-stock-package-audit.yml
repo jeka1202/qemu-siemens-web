@@ -1,4 +1,4 @@
-name: C55 historical Joker hardware metadata parser audit (read only)
+name: C55 exact public fullflash hardware type audit (read only)
 on:
   push:
     branches: [egold-experimental]
@@ -11,26 +11,38 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Verify metadata buffer origin and mapping for C55 offline identifier
+      - name: Check documented hardware metadata only in authorized public reference
         shell: bash
         run: |
           python3 - <<'PY'
-          import io,re,zipfile
+          import io,re,zipfile,hashlib,struct
           from urllib.request import Request,urlopen
-          url='https://git.siepatch.dev/siepatch/soft/media/branch/main/catalog/service/joker/files/JokerSorceV0341.zip'
-          with urlopen(Request(url,headers={'User-Agent':'C55 source format audit'}),timeout=45) as response:raw=response.read(2000000)
+          source='https://git.siepatch.dev/siepatch/soft/media/branch/main/catalog/service/joker/files/JokerSorceV0341.zip'
+          with urlopen(Request(source,headers={'User-Agent':'C55 source format audit'}),timeout=45) as response:raw=response.read(2000000)
           with zipfile.ZipFile(io.BytesIO(raw)) as z:
-              for name in ('JMain.pas',):
-                  item=next(i for i in z.infolist() if i.filename.rsplit('/',1)[-1]==name)
-                  lines=z.read(item).decode('cp1251','replace').splitlines()
-                  proc=''
-                  for n,line in enumerate(lines,1):
-                      m=re.match(r'\s*(?:procedure|function)\s+([\w.]+)',line,re.I)
-                      if m:proc=m.group(1)
-                      if not (2180<=n<=2273 and re.search(r'87FD|87FE|file(?:read|seek|size)|seek|read|offset|buf|ffflashid|model|address',line,re.I)):continue
-                      # Strictly metadata expressions only; no provisioning or security-related expressions.
-                      if re.search(r'IMEI|HASH|SKEY|BOOTKEY|password|unlock|secret|crypt|OTP|FSN',line,re.I):continue
-                      identifiers=re.findall(r'\b[A-Za-z_][A-Za-z_0-9.]{1,55}\b',line)
-                      numeric=re.findall(r'\$[0-9A-Fa-f]+|\b[0-9]+\b',line)
-                      print('hardware metadata path',name,n,'routine',proc,'identifiers',identifiers[:18],'numeric literals',numeric[:12])
+              found=[]
+              for item in z.infolist():
+                  if item.is_dir() or item.file_size>2000000 or not item.filename.lower().endswith('.pas'):continue
+                  name=item.filename.rsplit('/',1)[-1]
+                  data=z.read(item).decode('cp1251','replace')
+                  if name=='JMain.pas':
+                      print('historical parser recognized',all(t.lower() in data.lower() for t in ('$87FDC0','$87FE26','$534C0100','tFFBase','ffflashid')))
+                  for n,line in enumerate(data.splitlines(),1):
+                      if re.search(r'\bC55\b',line,re.I) and re.search(r'\$800000|tFFBase|tFFSize',line,re.I):
+                          if not re.search(r'IMEI|HASH|SKEY|BOOTKEY|password|unlock|secret|crypt|OTP|FSN',line,re.I):
+                              found.append((name,n,re.findall(r'\$[0-9A-Fa-f]+',line)[:12]))
+              print('hardware model table candidates',found)
+          url='https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
+          with urlopen(Request(url,headers={'User-Agent':'C55 reference hardware metadata audit'}),timeout=45) as response:image=response.read(8388609)
+          assert len(image)==0x800000 and hashlib.sha256(image).hexdigest()=='e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f'
+          # Public historical read-only parser metadata addresses relative to C55 fullflash base.
+          signature=struct.unpack_from('<I',image,0x87fdc0-0x800000)[0]
+          valid=signature==0x534c0100
+          print('expected hardware metadata signature',valid)
+          if valid:
+              manufacturer,device=struct.unpack_from('<HH',image,0x87fe26-0x800000)
+              known={(0x0089,0x0017):'Intel 64Mbit J3', (0x0020,0x0017):'ST 64Mbit', (0x002c,0x0017):'Micron 64Mbit'}
+              print('recorded public hardware type',known.get((manufacturer,device),'unrecognized or missing'))
+              print('exact Intel profile match',(manufacturer,device)==(0x0089,0x0017))
+          else:print('hardware type not established')
           PY
