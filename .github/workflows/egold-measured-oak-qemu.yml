@@ -73,6 +73,7 @@ jobs:
           python3 egold/diagnostics/apply_c55_observation.py qemu-src
           python3 egold/diagnostics/apply_mmio_provenance.py qemu-src
           python3 egold/diagnostics/apply_public_literal_read.py qemu-src
+          python3 egold/diagnostics/apply_public_literal_context.py qemu-src
           python3 egold/hardware/apply_pcl.py qemu-src
           python3 egold/diagnostics/apply_display_control_category.py qemu-src
           python3 egold/diagnostics/apply_display_nor_category.py qemu-src
@@ -212,7 +213,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "CGU source clock edge timing fixture failed" }
           python egold/diagnostics/test_public_literal_observer.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal observer failed" }
-      - name: Observe read coverage of the exact public C55 error literal
+          python egold/diagnostics/test_public_literal_context.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal call-context observer failed" }
+      - name: Observe bounded call context of confirmed C55 error literal
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -229,6 +232,7 @@ jobs:
             $env:EGOLD_CGU_PLL52='0'
             $env:EGOLD_NO_CARD_SIM='0'
             $env:EGOLD_LITERAL_TRACE='1'
+            $env:EGOLD_LITERAL_CONTEXT='1'
             foreach ($mode in @('1')) {
             $env:EGOLD_OAK_PACED=$mode
             Write-Output "Paced native DSP candidate=$mode"
@@ -245,6 +249,7 @@ jobs:
             Write-Output ($s.native_nor_upper|ConvertTo-Json -Compress)
             if (!$s.native_literal.probe_ready) { throw "Fixed literal probe not active" }
             Write-Output ($s.native_literal|ConvertTo-Json -Compress)
+            Write-Output ($s.native_literal_context|ConvertTo-Json -Compress)
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
