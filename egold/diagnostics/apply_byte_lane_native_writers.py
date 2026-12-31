@@ -40,14 +40,14 @@ s=s.replace(old,old+r'''
 typedef struct { unsigned flags[5]; } LaneSavedPsw;
 static GHashTable *lane_psw;
 ''',1)
-old="    if (!p) return;\n    if (!lane_cells) lane_cells=g_hash_table_new(g_direct_hash,g_direct_equal);"
+old="    if (!p) return;\n    if (!lane_cells) lane_cells=g_hash_table_new_full(g_direct_hash,g_direct_equal,NULL,g_free);"
 assert s.count(old)==1
 s=s.replace(old,r'''    if (!p) return;
     if(lane_psw) {
         g_hash_table_remove(lane_psw,p);
         g_hash_table_remove(lane_psw,(void *)((uintptr_t)p-1));
     }
-    if (!lane_cells) lane_cells=g_hash_table_new(g_direct_hash,g_direct_equal);''',1)
+    if (!lane_cells) lane_cells=g_hash_table_new_full(g_direct_hash,g_direct_equal,NULL,g_free);''',1)
 s+=r'''
 bool egold_lane_native_enabled(void)
 {
@@ -113,6 +113,7 @@ void egold_lane_native_reset(void)
 {
     if(!egold_lane_native_enabled())return;
     if(lane_cells)g_hash_table_remove_all(lane_cells);
+    lane_cell_count=0;
     if(lane_psw)g_hash_table_remove_all(lane_psw);
     memset(lane_flags,0,sizeof(lane_flags));
 }
