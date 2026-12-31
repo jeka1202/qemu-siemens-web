@@ -35,6 +35,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
                     q=QMP(qs);t=qtest(ts)
                     for a in (0xffc4,0xffc8,0xffcc,0xffd0,0xffd4,0xffd2,0xffd6):
                         t(f"readw 0x{a:x}")
+                    t("writew 0xffd0 0")
+                    t("writew 0xffd2 0")
                     # The PMB7850 XBUS window resets disabled. Map public 256-byte
                     # window zero at EF00 before testing its keypad MMIO.
                     t("writew 0xf014 0x0ef0")
@@ -58,7 +60,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
         for line in logpath.read_text(errors="replace").splitlines():
             m=re.fullmatch(r"egold-board-(port|keypad) ns=(-?\d+) category=(\d+) count=(\d+)",line)
             if m:observed[m[1]].append((int(m[3]),int(m[4])))
-        result={"exact_port_categories":observed["port"]==[(i,1) for i in range(7)],
+        result={"exact_port_categories":observed["port"]==[(i,1) for i in range(9)],
                 "exact_keypad_categories":observed["keypad"]==[(i,1) for i in range(6)]}
         print(json.dumps(result));assert all(result.values()),"Board access observer fixture failed"
 
