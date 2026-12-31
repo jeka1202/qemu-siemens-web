@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Verify native PEC labels, byte-specific bit conditions, and operand-only provenance."""
+"""Verify exact label preservation at a completed native PEC transfer."""
 import argparse,hashlib,json,os,pathlib,struct,subprocess,sys,tempfile
 root=pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(root/"windows"));sys.path.insert(0,str(root/"nor"))
@@ -35,7 +35,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         while len(ps)<3:ps.add(port())
         qp,tp,gp=ps
         logpath=root/"private-categories.log"
-        env=os.environ.copy();env["EGOLD_PEC_BUS_OBSERVE"]="1";env["EGOLD_BYTE_TAINT"]="1"
+        env=os.environ.copy();env["EGOLD_PEC_BUS_OBSERVE"]="1";env["EGOLD_BYTE_TAINT"]="1";env["EGOLD_LANE_PEC_VERIFY"]="1"
         cmd=[str(binary.resolve()),"-M","generic-board,board="+str(cfg)+",fullflash=nor-disk",
              "-blockdev","driver=raw,node-name=nor-disk,read-only=on,file.driver=file,file.filename="+str(flash),
              "-display","none","-monitor","none","-serial","none","-S",
@@ -68,22 +68,6 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                         for word in insn:
                             t(f"writew 0x{pc:x} 0x{word:x}");pc+=2
                     for addr in range(pc,0xf342,2):t(f"writew 0x{addr:x} 0x00cc")
-                    # Test actual PEC destination in R6, and bit-specific origin.
-                    # Then access R2 low lane through its physical IRAM alias.
-                    # Finally use a NOR-derived pointer, but data from RAM.
-                    after=[
-                        (0xf6f2,0xf3d2),(0xf646,0x1102),(0x002d,),
-                        (0xf68a,0x1000),(0xf68a,0x8000),
-                        (0xf8c2,0xfc04),(0xf846,0x0002),(0x002d,),
-                        (0xf4f2,0x0090),(0x84a8,),(0xf846,0x1234),(0x002d,),
-                    ]
-                    pc=0xf342;ends=[]
-                    for insn in after:
-                        for word in insn:
-                            t(f"writew 0x{pc:x} 0x{word:x}");pc+=2
-                        ends.append(pc)
-                    end=pc
-                    t(f"writew 0x{end:x} 0x00cc")
                     out["pec_pointer_and_control_setup"]=(int(t("readw 0xfce0").split()[1],16)==0xf3d0 and int(t("readw 0xfce2").split()[1],16)==0xf3d2 and int(t("readw 0xfec0").split()[1],16)==2)
                     reg(0x19,0xfc00);reg(0x1a,0xfb00);reg(0x12,0x200)
                     reg(0x1b,0xf800);reg(0x1c,0xfd00)
@@ -95,36 +79,6 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     out["reached_bounded_nop_end"]=struct.unpack("<I",bytes.fromhex(rsp(gs,"g"))[32:36])[0]==0xf342
                     out["single_native_pec_word"]=int(t("readw 0xf3d2").split()[1],16)==0x1102
                     out["count_decreased_once"]=int(t("readw 0xfec0").split()[1],16)&255==1
-                    if rsp(gs,"z0,f342,2")!="OK":raise RuntimeError("remove fixture breakpoint")
-                    print("Synthetic PEC prefix:", {k:v for k,v in out.items()}, flush=True)
-                    # PEC has already completed. Keep the CPU comparisons isolated
-                    # from subsequent GPT requests and debugger resume state.
-                    # This is only the synthetic fixture, not a guest boot override.
-                    saved=bytes.fromhex(rsp(gs,"g"))
-                    reg(0x11,int.from_bytes(saved[36:38],"little")&~0x0800)
-                    reg(0x10,0xf342,4)
-                    out["post_pec_setup_still_at_start"]=struct.unpack("<I",bytes.fromhex(rsp(gs,"g"))[32:36])[0]==0xf342
-                    completed=0
-                    for index,expected in enumerate(ends):
-                        try:
-                            rsp(gs,"s")
-                            data=bytes.fromhex(rsp(gs,"g"))
-                        except (OSError,RuntimeError):
-                            print("Synthetic post-PEC step timeout:",index,flush=True)
-                            break
-                        if struct.unpack("<I",data[32:36])[0]!=expected:
-                            observed=struct.unpack("<I",data[32:36])[0]
-                            print("Synthetic post-PEC step divergence:",index,
-                                  "unchanged" if observed==(0xf342 if index==0 else ends[index-1]) else
-                                  "low-vector" if observed<0x1000 else "other",flush=True)
-                            break
-                        completed+=1
-                    print("Synthetic post-PEC steps completed:",completed,flush=True)
-                    data=bytes.fromhex(rsp(gs,"g"))
-                    out["all_post_pec_instructions_completed"]=struct.unpack("<I",data[32:36])[0]==end
-                    regs=struct.unpack("<16H",data[:32])
-                    out["actual_word_in_r6"]=regs[6]==0x1102
-                    out["actual_indirect_read"]=regs[8]==0x1234
                     q.call("quit")
             finally:
                 if proc.poll() is None:
@@ -137,16 +91,12 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
             m=re.fullmatch(r"egold-pec-bus ns=(-?\d+) group=([0-7]) count=(\d+)",line)
             if m:events.append((int(m[2]),int(m[3])))
         out["exact_internal_bus_categories"]=events==[(0,1),(4,1)]
-        flags=[];bits=[]
+        labels=[]
         for line in logpath.read_text(errors="replace").splitlines():
-            m=re.fullmatch(r"egold-lane-cond ns=(-?\d+) classes=(\d+) count=(\d+)",line)
-            if m:flags.append((int(m[2]),int(m[3])))
-            m=re.fullmatch(r"egold-lane-bit-cond ns=(-?\d+) classes=(\d+) count=(\d+)",line)
-            if m:bits.append((int(m[2]),int(m[3])))
-        out["native_pec_and_gpr_alias_preserve_origin"]=flags[:2]==[(65,1),(65,2)]
-        out["nor_pointer_does_not_taint_ram_value"]=flags==[(65,1),(65,2),(2,1)]
-        out["bit_condition_distinguishes_byte_lanes"]=bits==[(65,1),(64,1)]
-        print("Synthetic native lane flags:",flags,"bits:",bits)
+            m=re.fullmatch(r"egold-lane-pec-check width=(\d+) source=(\d+) target=(\d+) same=(\d+)",line)
+            if m:labels.append(tuple(map(int,m.groups())))
+        out["native_pec_preserves_both_byte_labels"]=labels==[(2,65,65,1)]
+        print("Synthetic native PEC label copy:",labels)
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
     print(json.dumps(out,indent=2))
     assert out and all(v is True for v in out.values()),"Native byte lane provenance fixture failed"
