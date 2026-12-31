@@ -19,7 +19,7 @@ def qtest(sock):
         return reply
     return call
 
-def verify(binary, board, mib, pid, wide_commands=False,pcl_gate=False,protection_fixture=False,ordinary_buffer_fixture=False,busy_array_reject=False,buffer_bounds_fixture=False):
+def verify(binary, board, mib, pid, wide_commands=False,pcl_gate=False,protection_fixture=False,ordinary_buffer_fixture=False,busy_array_reject=False,buffer_bounds_fixture=False,ordinary_wide=False):
     report = {"mib": mib, "pid": hex(pid), "synthetic": True,
               "upper_address_line_strapped_low": True,"wide_commands":wide_commands,"pcl_gate":pcl_gate,"protection_fixture":protection_fixture}
     with tempfile.TemporaryDirectory() as tmp:
@@ -172,17 +172,17 @@ pins = {{
                         # Intel documented ordinary buffered programming on
                         # independently generated erased dummy array only.
                         addr=base+0x200
-                        writew(addr,0xe8)
+                        writew(addr,0xa5e8 if ordinary_wide else 0xe8)
                         writew(addr,0)
                         writew(addr,0x1357)
-                        writew(addr,0xd0)
+                        writew(addr,0x5ad0 if ordinary_wide else 0xd0)
                         if busy_array_reject:
                             # CPU is paused, WSM should remain active. A
                             # documented J3A Read Array command must not be
                             # recognized until operation complete or suspended.
                             prior=readw(addr)
                             assert not (prior & 0x80)
-                            writew(addr,0xff)
+                            writew(addr,0xccff if ordinary_wide else 0xff)
                             after=readw(base+0x100)
                             assert after==prior and after!=0x1234
                             report["busy_read_array_ignored"]=True
@@ -193,6 +193,17 @@ pins = {{
                         writew(addr,0xff)
                         assert ready and readw(addr)==0x1357 and flash.read_bytes()==image
                         report["ordinary_buffer_fixture_verified"]=True
+                        if ordinary_wide:
+                            addr2=base+0x210
+                            writew(addr2,0xa540)
+                            writew(addr2,0xabcd) # high byte is data, not command
+                            q.call("cont")
+                            time.sleep(.04)
+                            q.call("stop")
+                            assert readw(addr2)&0x80
+                            writew(addr2,0xff)
+                            assert readw(addr2)==0xabcd and flash.read_bytes()==image
+                            report["ordinary_wide_data_preserved"]=True
                     if buffer_bounds_fixture:
                         # Independent erased dummy, no boot or original data.
                         addr=base+0x300
@@ -262,9 +273,10 @@ if __name__ == "__main__":
     parser.add_argument("--ordinary-buffer-fixture",action="store_true")
     parser.add_argument("--busy-array-reject",action="store_true")
     parser.add_argument("--buffer-bounds-fixture",action="store_true")
+    parser.add_argument("--ordinary-wide",action="store_true")
     a = parser.parse_args()
     if a.busy_array_reject and not a.ordinary_buffer_fixture:parser.error("requires ordinary dummy fixture")
-    results = [verify(a.qemu, a.board, m, pid,a.wide_commands,a.pcl_gate,a.protection_fixture,a.ordinary_buffer_fixture,a.busy_array_reject,a.buffer_bounds_fixture) for m,pid in ((8,0x0017),)]
+    results = [verify(a.qemu, a.board, m, pid,a.wide_commands,a.pcl_gate,a.protection_fixture,a.ordinary_buffer_fixture,a.busy_array_reject,a.buffer_bounds_fixture,a.ordinary_wide) for m,pid in ((8,0x0017),)]
     s=json.dumps(results,indent=2)
     a.report.write_text(s+"\n",encoding="utf-8")
     print(s)
