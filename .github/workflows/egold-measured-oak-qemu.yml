@@ -81,6 +81,7 @@ jobs:
           python3 egold/diagnostics/apply_c166_division_observation.py qemu-src
           python3 egold/diagnostics/apply_scu_ident_observation.py qemu-src
           python3 egold/diagnostics/apply_idchip_path.py qemu-src
+          python3 egold/diagnostics/apply_idchip_branch_shape.py qemu-src
           python3 egold/hardware/apply_pcl.py qemu-src
           python3 egold/diagnostics/apply_display_control_category.py qemu-src
           python3 egold/diagnostics/apply_display_nor_category.py qemu-src
@@ -236,9 +237,11 @@ jobs:
           python egold/diagnostics/test_scu_ident_observation.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "SCU identification observer fixture failed" }
           python egold/diagnostics/test_idchip_path.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
-          if ($LASTEXITCODE -ne 0) { throw "SCU identification observer fixture failed" }
+          if ($LASTEXITCODE -ne 0) { throw "IDCHIP path fixture failed" }
+          python egold/diagnostics/test_idchip_branch_shape.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "IDCHIP branch shape fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Check possible IDCHIP provenance of actual conditional branches
+      - name: Check IDCHIP-associated comparison types and nearby mapped stores
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -281,6 +284,8 @@ jobs:
             Write-Output ($s.native_scu_identification|ConvertTo-Json -Compress)
             if ($null -eq $s.native_idchip_path) { throw "IDCHIP safe summary missing" }
             Write-Output ($s.native_idchip_path|ConvertTo-Json -Compress)
+            if ($null -eq $s.native_idchip_branch_shape) { throw "IDCHIP branch shape summary missing" }
+            Write-Output ($s.native_idchip_branch_shape|ConvertTo-Json -Depth 6 -Compress)
             if (!$s.native_literal.probe_ready) { throw "Fixed literal probe not active" }
             Write-Output ($s.native_literal|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_context|ConvertTo-Json -Compress)
