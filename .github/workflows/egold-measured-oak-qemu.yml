@@ -127,6 +127,7 @@ jobs:
           python3 egold/diagnostics/apply_dsp_response_path.py qemu-src
           python3 egold/diagnostics/apply_dsp_response_class.py qemu-src
           python3 egold/hardware/apply_native_shared_ram.py qemu-src
+          python3 egold/diagnostics/apply_dsp_transaction_boundary.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
@@ -285,6 +286,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "DSP direct response classification fixture failed" }
           python egold/diagnostics/test_dsp_response_class.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin --native-shared
           if ($LASTEXITCODE -ne 0) { throw "Native XBUS shared RAM fixture failed" }
+          python egold/diagnostics/test_dsp_response_class.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin --native-shared --transactions
+          if ($LASTEXITCODE -ne 0) { throw "Observed DSP transaction boundary fixture failed" }
           python egold/diagnostics/test_public_literal_observer.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --signatures
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal observer failed" }
           python egold/diagnostics/test_public_literal_context.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
@@ -334,7 +337,7 @@ jobs:
           python egold/hardware/test_tpu_normal_frame.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic normal TPU frame timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Test genuine C55 with native shared RAM instead of legacy E806 overlay
+      - name: Classify C55 DSP response consumers using observed transaction boundaries
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -398,6 +401,7 @@ jobs:
             $env:EGOLD_GEA_CRC_OBSERVE='0'
             $env:EGOLD_DSP_RESPONSE_PATH='1'
             $env:EGOLD_NATIVE_SHARED_RAM='1'
+            $env:EGOLD_DSP_TX_BOUNDARY='1'
             $env:EGOLD_LPSA_STORAGE='0'
             $env:EGOLD_SCCU_REFIN_STORAGE='0'
             $mode='st-x16'
@@ -427,6 +431,8 @@ jobs:
             if (!$reply.enabled) { throw "DSP response observer disabled" }
             Write-Output ("DSP-Response-Path="+($reply|ConvertTo-Json -Depth 5 -Compress))
             Write-Output ("DSP-Response-Direct="+($s.native_dsp_response_direct|ConvertTo-Json -Depth 6 -Compress))
+            if (!$s.native_dsp_tx_boundary.enabled) { throw "DSP transaction observer disabled" }
+            Write-Output ("DSP-Tx-Boundary="+($s.native_dsp_tx_boundary|ConvertTo-Json -Depth 6 -Compress))
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
             Remove-Item 'measured-dsp-screen-*.json' -Force -ErrorAction SilentlyContinue
