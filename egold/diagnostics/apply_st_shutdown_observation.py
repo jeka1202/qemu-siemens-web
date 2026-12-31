@@ -63,7 +63,7 @@ def apply(root):
     for enum,cat in (("CFI_INTEL_ID_MANUFACTURER_CODE",0),("CFI_INTEL_ID_DEVICE_CODE",1)):
         a="            case "+enum+":"
         assert s.count(a)==1
-        s=s.replace(a,a+"\\n                egold_nor_query_class(p,"+str(cat)+");",1)
+        s=s.replace(a,a+"\n                egold_nor_query_class(p,"+str(cat)+");",1)
     a="            value = cfi_intel_status(ip);"
     assert s.count(a)==1
     s=s.replace(a,a+'''
