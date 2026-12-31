@@ -71,3 +71,28 @@ unsigned c166_scu_gp2_route(Object *obj) {
 '''+a
 assert s.count(a)==1
 p.write_text(s.replace(a,b,1))
+
+# Public ITC node 65 interrupt enable, not a guest flag override.
+p=root/"hw/ifx16/mailbox/pmb7850_oak_bridge.h"
+s=p.read_text()
+a="void pmb7850_tpu_set_scu(Object *,Object *);"
+assert s.count(a)==1
+p.write_text(s.replace(a,a+"\nvoid pmb7850_tpu_set_itc(Object *,Object *);",1))
+p=root/"hw/ifx16/soc/soc.c"
+s=p.read_text()
+a='        pmb7850_tpu_set_scu(OBJECT(soc_get_module(soc,"TPU")),OBJECT(soc_get_module(soc,"SCU")));'
+assert s.count(a)==1
+p.write_text(s.replace(a,a+'''
+    if (has_module(soc,"TPU") && has_module(soc,"ITC"))
+        pmb7850_tpu_set_itc(OBJECT(soc_get_module(soc,"TPU")),OBJECT(soc_get_module(soc,"ITC")));''',1))
+p=root/"hw/ifx16/itc/itc.c"
+s=p.read_text()
+a="static bool is_node_requesting(uint32_t ic) {"
+b=r'''bool c166_itc_tpu_compare1_enabled(Object *obj);
+bool c166_itc_tpu_compare1_enabled(Object *obj) {
+    C166Itc *p=C166_ITC(obj);
+    return (p->ic[65]&ITC_IC_IE)!=0;
+}
+'''+a
+assert s.count(a)==1
+p.write_text(s.replace(a,b,1))
