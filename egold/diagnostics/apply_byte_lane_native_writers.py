@@ -31,6 +31,7 @@ void egold_lane_native_push_psw(uint32_t addr);
 void egold_lane_native_restore_psw(uint32_t addr);
 void egold_lane_native_flags_unknown(void);
 void egold_lane_native_reset(void);
+void egold_lane_native_pec_check(uint32_t addr,uint32_t width,uint32_t tag);
 ''')
 p=root/"target/c166/op_helper.c";s=p.read_text()
 old="static GHashTable *lane_cells;"
@@ -115,6 +116,16 @@ void egold_lane_native_reset(void)
     if(lane_psw)g_hash_table_remove_all(lane_psw);
     memset(lane_flags,0,sizeof(lane_flags));
 }
+/* Test-only verification at the actual completed transfer, before any later IRQ. */
+void egold_lane_native_pec_check(uint32_t addr,uint32_t width,uint32_t tag)
+{
+    if(g_strcmp0(g_getenv("EGOLD_LANE_PEC_VERIFY"),"1")!=0)return;
+    uint32_t expected=width==1?((tag&127)|LANE_BYTE):(tag&0x7f7f);
+    uint32_t got=egold_lane_native_read_tag(addr,width)&0x7f7f;
+    qemu_log_mask(LOG_GUEST_ERROR,
+        "egold-lane-pec-check width=%u source=%u target=%u same=%u\n",
+        width,lane_union(expected),lane_union(got),(unsigned)(expected==got));
+}
 uint32_t HELPER(egold_lane_bit_extract)(uint32_t x,uint32_t bit)
 {
     return bit<16?(x>>(8*(bit/8)))&127:LANE_UNKNOWN;
@@ -154,7 +165,10 @@ after(p,"    uint32_t size = move->is_byte ? 1 : 2;",r'''
 edit(p,"        store_byte(target_addr, load_byte(source_addr));",r'''
         uint32_t tag=observe?egold_lane_native_read_tag(source_addr,1):0;
         store_byte(target_addr, load_byte(source_addr));
-        if(observe)egold_lane_native_write_tag(target_addr,1,tag);''')
+        if(observe){
+            egold_lane_native_write_tag(target_addr,1,tag);
+            egold_lane_native_pec_check(target_addr,1,tag);
+        }''')
 edit(p,"        store_operand(cpu, target_addr, load_operand(source_addr));",r'''
         uint32_t tag=observe?egold_lane_native_read_tag(source_addr,(source_addr&1)?1:2):0;
         store_operand(cpu, target_addr, load_operand(source_addr));
@@ -162,9 +176,13 @@ edit(p,"        store_operand(cpu, target_addr, load_operand(source_addr));",r''
             /* Match native odd-word semantics, including high-byte write. */
             if((target_addr&1) && !c166_cpu_is_internal(cpu,target_addr) &&
                !c166_cpu_is_xbus_ram(cpu,target_addr))
+            {
                 egold_lane_native_write_tag(target_addr,1,tag>>8);
-            else
+                egold_lane_native_pec_check(target_addr,1,tag>>8);
+            }else{
                 egold_lane_native_write_tag(target_addr&~1,2,tag);
+                egold_lane_native_pec_check(target_addr&~1,2,tag);
+            }
         }''')
 edit(p,"""    if (move->increments_source)
         store_word(move->pointers, source + size);
