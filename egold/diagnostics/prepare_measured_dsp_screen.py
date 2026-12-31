@@ -654,5 +654,31 @@ s=s.replace(a,'''                def fetch_ram_bounds(rows):
 a='"native_literal_nor_shape":report.get("native_literal_nor_shape",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_fetch_ram_cycles":report.get("native_fetch_ram_cycles",{}),',1)
+# Actual DSP clock-scheduler decisions in fixed public clock categories.
+a="literal_nor_shape=[];fetch_ram_cycles=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";dsp_pll_rates=[]",1)
+a="                            if frc:fetch_ram_cycles.append(tuple(map(int,frc.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            dpr=re.fullmatch(r"egold-dsp-pll-rate ns=(-?\d+) mode=([0-3]) hz=(13000000|26000000|39000000|78000000|104000000) documented=([01]) count=(\d+)\s*",line)
+                            if dpr:dsp_pll_rates.append(tuple(map(int,dpr.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def dsp_pll_summary(rows):
+                    out={}
+                    modes=("oscillator_normal","oscillator_slow","pll_normal","pll_slow")
+                    for _,mode,hz,documented,count in rows:
+                        key=modes[mode]
+                        item=out.setdefault(key,{"core_hz":hz,"documented":bool(documented),"count_lower_bound":0})
+                        item["count_lower_bound"]=max(item["count_lower_bound"],count)
+                    return out
+                dpr_before=[row for row in dsp_pll_rates if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_dsp_pll_rates"]={"candidate_enabled":os.environ.get("EGOLD_DSP_PLL_DOCUMENTED")=="1","all":dsp_pll_summary(dsp_pll_rates),"before_first_error_sample":dsp_pll_summary(dpr_before)}
+'''+a,1)
+a='"native_fetch_ram_cycles":report.get("native_fetch_ram_cycles",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_dsp_pll_rates":report.get("native_dsp_pll_rates",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
