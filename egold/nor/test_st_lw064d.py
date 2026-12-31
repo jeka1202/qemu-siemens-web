@@ -142,10 +142,13 @@ pins = {{
                         writew(addr,0xa5e8) # ordinary program setup class
                         writew(addr,0xe8);writew(addr,0);writew(addr,0x1357)
                         writew(addr,0xa5d0) # confirmation phase
+                        readw(addr) # synthetic sequence error status class
                         writew(addr,0x50);writew(addr,0xff)
                         writew(addr,0xe8);writew(addr,0);writew(addr,0x1357);writew(addr,0xd0)
                         writew(addr,0xa5ff) # busy read command class
+                        writew(addr,0x70);readw(addr)
                         q.call("cont");time.sleep(.04);q.call("stop")
+                        readw(addr)
                     q.call("quit")
             finally:
                 if proc.poll() is None:
@@ -156,6 +159,9 @@ pins = {{
             cats=[int(m[1]) for line in category_log.read_text(errors="replace").splitlines() if (m:=re.fullmatch(r"egold-st-command-phase category=([1-4])",line))]
             report["exact_upper_observer_categories"]=cats==[1,3,4,2]
             assert report["exact_upper_observer_categories"]
+            counters={int(m[1]) for line in category_log.read_text(errors="replace").splitlines() if (m:=re.fullmatch(r"egold-nor-query-class category=([0-6]) count=\d+",line))}
+            report["all_public_query_status_classes_verified"]=counters==set(range(7))
+            assert report["all_public_query_status_classes_verified"]
         report["original_synthetic_backing_unchanged"]=flash.read_bytes()==image
     print(json.dumps(report,indent=2))
     assert all(report[key] for key in ("exact_st_signature","exact_common_query","exact_extended_query","ordinary_array_restored","original_synthetic_backing_unchanged"))
