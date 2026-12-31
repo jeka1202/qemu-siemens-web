@@ -57,35 +57,43 @@ def inspect(pdf,root,label):
     if not match:return
     pages=int(match.group(1))
     print("Reference-PDF",label,"pages",pages)
-    # Only exact C60 CPU sheet 4 cited by hwdb; no uncontrolled whole-doc OCR.
     if pages<4:return
-    raw=call(["pdftotext","-f","4","-l","4","-layout",str(pdf),"-"],text=True)
-    print("Reference-text-sheet4",label,"text-bytes",len(raw.encode()),"processor-candidate",bool(re.search(r"PMB.?7850|D171",raw,re.I)))
-    if scan_text(raw,label,"text"):
-        return
-    prefix=root/"p4"
-    call(["pdftoppm","-f","4","-l","4","-singlefile","-r","550","-gray","-png",str(pdf),str(prefix)])
-    im=Image.open(str(prefix)+".png").convert("L")
-    for rotation in (0,90,270):
-        rotated=ImageOps.autocontrast(im.rotate(rotation,expand=True))
-        w,h=rotated.size
-        for side,box in (("left",(0.10,0.13,0.44,0.88)),("right",(0.43,0.13,0.90,0.88))):
-            crop=rotated.crop(tuple(round(x*(w if i%2==0 else h)) for i,x in enumerate(box)))
-            img=root/"crop.png";crop.save(img)
-            raw=call(["tesseract",str(img),"stdout","--psm","11","tsv"],text=True)
-            rows=[]
-            for rec in csv.DictReader(io.StringIO(raw),delimiter="\t"):
-                try:
-                    token=rec["text"].strip("();,")
-                    c=round(float(rec["conf"]));x=int(rec["left"]);y=int(rec["top"])+int(rec["height"])//2
-                except (KeyError,ValueError):
-                    continue
-                if c>=25 and (PINS.fullmatch(token) or NEAR.fullmatch(token)):
-                    rows.append((token.upper(),x,y,c))
-            for token,x,y,c in rows:
-                if not PINS.fullmatch(token):continue
-                near=sorted(set((q,d) for q,a,b,d in rows if NEAR.fullmatch(q) and abs(b-y)<=16 and abs(x-a)<=1400))
-                print("Reference-board-OCR",label,rotation,side,token,c,"row-labels",near[:16])
+    # The diagram set may number a cover before physical sheet 4.
+    # Identify the actual CPU symbol before inspecting any port positions.
+    for page in (4,5,3,6):
+        if page>pages:continue
+        prefix=root/"page"
+        call(["pdftoppm","-f",str(page),"-l",str(page),"-singlefile","-r","600","-gray","-png",str(pdf),str(prefix)])
+        base=Image.open(str(prefix)+".png").convert("L")
+        for rotation in (0,90,270):
+            im=ImageOps.autocontrast(base.rotate(rotation,expand=True))
+            w,h=im.size
+            middle=im.crop((int(w*.22),int(h*.10),int(w*.78),int(h*.90)))
+            img=root/"center.png";middle.save(img)
+            raw=call(["tesseract",str(img),"stdout","--psm","11"],text=True)
+            # Require the exact model text, not a loose designator alone.
+            if not re.search(r"PMB[\s_.-]*7850",raw,re.I):
+                continue
+            print("Reference-CPU-sheet",label,page,rotation)
+            for side,box in (("left",(0.13,0.12,0.44,0.90)),("right",(0.43,0.12,0.88,0.90))):
+                crop=im.crop(tuple(round(x*(w if i%2==0 else h)) for i,x in enumerate(box)))
+                target=root/"pins.png";crop.save(target)
+                raw=call(["tesseract",str(target),"stdout","--psm","11","tsv"],text=True)
+                rows=[]
+                for rec in csv.DictReader(io.StringIO(raw),delimiter="\t"):
+                    try:
+                        token=rec["text"].strip("();,")
+                        c=round(float(rec["conf"]));x=int(rec["left"]);y=int(rec["top"])+int(rec["height"])//2
+                    except (KeyError,ValueError):
+                        continue
+                    if c>=25 and (PINS.fullmatch(token) or NEAR.fullmatch(token)):
+                        rows.append((token.upper(),x,y,c))
+                for token,x,y,c in rows:
+                    if not PINS.fullmatch(token):continue
+                    near=sorted(set((q,d) for q,a,b,d in rows if NEAR.fullmatch(q) and abs(b-y)<=16 and abs(x-a)<=1400))
+                    print("Reference-board-OCR",label,page,rotation,side,token,c,"row-labels",near[:16])
+            return
+    print("Reference-CPU-sheet-not-identified",label)
 
 def main():
     parser=Links()
@@ -107,7 +115,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         root=Path(d)
         checked=0
-        for file_id,label in sources[:3]:
+        for file_id,label in sources[:1]:
             print("Reference-archive",label[:100],"https://drive.google.com/file/d/"+file_id+"/view")
             try:raw=fetch("https://drive.google.com/uc?export=download&id="+file_id)
             except Exception as e:
@@ -120,12 +128,12 @@ def main():
             print("Reference-PDF-count",len(names))
             names=[n for n in names if re.search(r"\bC60\b",Path(n).name,re.I)]
             names.sort(key=lambda n:len(Path(n).name))
-            for n in names[:2]:
+            for n in names[:1]:
                 pdf=root/"ref.pdf";pdf.write_bytes(call([seven,"x","-so",str(archive),n]))
                 if not pdf.read_bytes().startswith(b"%PDF-"):continue
                 inspect(pdf,root,Path(n).name)
                 checked+=1
-                if checked>=2:break
-            if checked>=2:break
+                if checked>=1:break
+            if checked>=1:break
         print("Reference-documents-checked",checked)
 if __name__=="__main__":main()
