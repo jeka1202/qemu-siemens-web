@@ -283,3 +283,7 @@ Windows Actions [52895067223](https://github.com/jeka1202/qemu-siemens-web/actio
 - [GSM-Forum service trace from C55 LG1 FW24 (2004)](https://forum.gsmhosting.com/vbb/f339/c55-unlocked-what-132203/): physical Flash ID 0089/0017, matching the currently modeled Intel J3 ID; does not establish exact specimen or factory-state compatibility.
 
 These sources motivate NOR behavior and board configuration checks as well as EEPROM/CRC consistency; they do not establish the emulator's root cause. Continue with unchanged original image and actual hardware behavior, not disabled checks.
+
+### 2026-12-31 03:55 UTC — actual conditional predecessors
+
+Windows Actions [52896392271](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52896392271) passed, including the independent synthetic nested-branch fixture. In the fixed public C55 sample, five of six retained source-copy call frames had a conditional predecessor, one to ten executed instructions before their call. All five followed a full ALU flag update one executed instruction earlier; no translated memory load was observed within those flag-producing instructions. This does not exclude earlier memory or hardware provenance. The closest branches are candidates, not proven decision points; the call chain is observational. Original image unchanged; same Wrong Software and 1632 accepted display bytes. Next test traces only operand origin categories, not raw values.
