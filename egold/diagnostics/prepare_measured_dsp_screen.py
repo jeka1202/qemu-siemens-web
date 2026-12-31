@@ -20,6 +20,7 @@ s=s.replace(a,'''        if os.environ.get("EGOLD_REAL_DSP_PROGRAM") and os.envi
         if os.environ.get("EGOLD_CGU_PLL52")=="1":
             cmd+=["-global","pmb7850-cgu.egold-pll-52=on"]
         if os.environ.get("EGOLD_LITERAL_TRACE")=="1":
+            from lcd_call_trace import FW24
             marker=b"Wrong Software"
             if not screen_acceptance or hashlib.sha256(original).hexdigest()!=FW24 or original.count(marker)!=1:
                 raise ValueError("Exact authorized public literal reference not available")
