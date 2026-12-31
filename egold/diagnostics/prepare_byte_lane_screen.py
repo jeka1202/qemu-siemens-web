@@ -88,7 +88,9 @@ once(a,'''                def lane_sources(mask):
                     "literal_read_regions_all":lane_control_summary(lane_control),
                     "detail_patterns_before_error":detail_summary(lane_before(lane_detail),lane_before(lane_control)),
                     "capacity_before_error":cap_summary(lane_before(lane_capacity)),
-                    "shadow_capacity_before_error":cap_summary(lane_before(lane_shadow_capacity))}
+                    "shadow_capacity_before_error":{"samples":len(lane_before(lane_shadow_capacity)),
+                        "max_tracked_bytes":max((row[2] for row in lane_before(lane_shadow_capacity)),default=0),
+                        "dropped_write_labels":max((row[3] for row in lane_before(lane_shadow_capacity)),default=0)}}
 '''+a)
 a='"native_capcom_stopped":report.get("native_capcom_stopped",{}),'
 once(a,a+'\n        "native_byte_lane":report.get("native_byte_lane",{}),\n        "native_lane_control":report.get("native_lane_control",{}),')
