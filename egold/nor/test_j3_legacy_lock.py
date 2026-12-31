@@ -67,6 +67,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
                     step(749999999 if st else 499999999);early=not bool(read(a)&0x80)
                     step(1);ready=bool(read(a)&0x80)
                     write(base,0xff)
+                    if st:print(json.dumps({"synthetic_clear_busy_before":before,"synthetic_clear_busy_at_deadline_minus_one":early,"synthetic_clear_ready_at_deadline":ready}))
                     out["clear_lock_wsm_timing"]=before and early and ready
                     out["global_clear_two_blocks"]=not locked(a) and not locked(b)
                     out["unchanged_synthetic_backing"]=flash.read_bytes()==image
@@ -84,6 +85,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
             if st:
                 m=re.fullmatch(r"egold-st-lock category=([0-7])",line)
                 if m:observed.append((0,int(m[1])))
+        if st:print(json.dumps({"synthetic_st_lock_categories":[x[1] for x in observed]}))
         out["exact_lock_lifecycle"]=[x[1] for x in observed]==([0,1,7,3,0,1,7,3,6,2,7,4] if st else [1,3,1,3,2,4])
     print(json.dumps(out,indent=2));assert out and all(v is True for v in out.values()),"J3A ordinary block lock test failed"
 
