@@ -756,5 +756,31 @@ s=s.replace(a,'''                def frame_clock_summary(rows):
 a='"native_tpu_group":report.get("native_tpu_group",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_tpu_frame_clock":report.get("native_tpu_frame_clock",{}),',1)
+# Documented CGURST public reset field and RTC access categories.
+a="tpu_group_events=[];tpu_frame_clocks=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";cgurst_events=[]",1)
+a="                            if tfc:tpu_frame_clocks.append(tuple(map(int,tfc.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            cr=re.fullmatch(r"egold-cgurstat ns=(-?\d+) category=([0-9]) count=(\d+)\s*",line)
+                            if cr:cgurst_events.append(tuple(map(int,cr.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def cgurst_summary(rows):
+                    out={}
+                    names=("sim_assert","sim_release","rtc_assert","rtc_release","read_sim_requested","read_rtc_requested","rtc_read","rtc_write","rtc_read_held","rtc_write_held")
+                    for _,cat,count in rows:
+                        name=names[cat]
+                        out[name]=max(out.get(name,0),count)
+                    first=min((ns for ns,cat,count in rows if cat==2),default=None)
+                    return {"counts_lower_bounds":out,"rtc_access_after_assert_seen":first is not None and any(ns>=first and cat>=6 for ns,cat,count in rows)}
+                cr_before=[row for row in cgurst_events if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_cgurstat"]={"candidate_enabled":os.environ.get("EGOLD_CGURST_RTC_RESET")=="1","all":cgurst_summary(cgurst_events),"before_first_error_sample":cgurst_summary(cr_before)}
+'''+a,1)
+a='"native_tpu_frame_clock":report.get("native_tpu_frame_clock",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_cgurstat":report.get("native_cgurstat",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
