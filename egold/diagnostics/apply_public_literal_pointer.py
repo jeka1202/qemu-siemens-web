@@ -17,6 +17,9 @@ typedef struct {
     uint32_t pc,kind,nesting;
     uint64_t seq;
     bool valid;
+    uint32_t root_kind,root_nesting,copy_depth;
+    uint64_t root_seq,root_steps;
+    bool root_valid;
 } LiteralOrigin;
 typedef struct {
     uint32_t pc,kind,nesting;
@@ -43,9 +46,25 @@ static void literal_writer_store(void *bank,uint32_t reg,uint32_t kind){
     }
     LiteralOrigin previous=w->origin;
     uint64_t previous_increments=w->increments;
+    LiteralOrigin lineage={.pc=literal_current_pc,.kind=kind,.nesting=literal_nesting,.seq=literal_seq,.valid=true,
+        .root_kind=kind,.root_nesting=literal_nesting,.root_seq=literal_seq,.root_valid=kind!=0};
+    if(kind==2){
+        LiteralWriter *src=NULL;
+        if(literal_source_bank&&literal_source_reg<16)
+            src=g_hash_table_lookup(literal_writers,literal_source_bank+literal_source_reg*2);
+        lineage.root_valid=src&&src->origin.root_valid;
+        lineage.copy_depth=1;
+        if(src&&src->origin.valid){
+            lineage.root_kind=src->origin.root_kind;
+            lineage.root_nesting=src->origin.root_nesting;
+            lineage.root_seq=src->origin.root_seq;
+            lineage.copy_depth=src->origin.copy_depth+1;
+            lineage.root_steps=src->origin.root_steps+src->increments;
+        }
+    }
     *w=(LiteralWriter){
         .pc=literal_current_pc,.kind=kind,.nesting=literal_nesting,.seq=literal_seq,
-        .origin={literal_current_pc,kind,literal_nesting,literal_seq,true},
+        .origin=lineage,
         .previous_origin=previous,.previous_increments=previous_increments
     };
 }
@@ -83,6 +102,12 @@ static void literal_pointer_observe(void){
         qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),(unsigned)origin,
         origin?w->origin.kind:0,origin?literal_seq-w->origin.seq:0,
         w?w->increments:0,(unsigned)(origin&&w->origin.nesting==literal_nesting));
+    bool root=origin&&w->origin.root_valid;
+    qemu_log_mask(LOG_GUEST_ERROR,
+        "egold-public-literal-lineage ns=%" PRId64 " root=%u kind=%u gap=%" PRIu64 " copies=%u increments=%" PRIu64 " same_nesting=%u\n",
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),(unsigned)root,root?w->origin.root_kind:0,
+        root?literal_seq-w->origin.root_seq:0,origin?w->origin.copy_depth:0,
+        origin?w->origin.root_steps+w->increments:0,(unsigned)(root&&w->origin.root_nesting==literal_nesting));
 }
 ''',1)
 a="    literal_current_pc=pc;literal_seq++;"
@@ -108,7 +133,7 @@ add("    store_gpr(ctx, n, advanced);",'''
         gen_helper_egold_literal_pointer_step(ctx->write_bank,tcg_constant_i32(n));''')
 # Distinguish source forms, and classify writers without copying operands.
 forms={
- "MOV_ri":(1,"16"),"MOV_rd":(1,"16"),"MOV_rr":(2,"16"),"MOVBX_rr":(2,"16"),
+ "MOV_ri":(1,"16"),"MOV_rd":(1,"16"),"MOV_rr":(2,"(a->byte ? 16 : a->m)"),"MOVBX_rr":(2,"16"),
  "MOV_rm":(3,"16"),"MOV_imem":(3,"16"),"MOVBX_rm":(3,"16"),
  "MOV_rind":(4,"a->m"),"MOV_rpost":(5,"a->m"),"MOV_rdisp":(6,"a->m"),
  "MOV_ii":(7,"a->m"),"MOV_posti":(7,"a->m"),"MOV_memi":(7,"a->n"),
