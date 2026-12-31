@@ -96,6 +96,7 @@ jobs:
           python3 egold/diagnostics/apply_nor_signature_trace.py qemu-src
           python3 egold/diagnostics/apply_pec_bus_observation.py qemu-src
           python3 egold/hardware/apply_ebu_cs2_read_timing.py qemu-src
+          python3 egold/hardware/apply_c166_fetch_ram_cycles.py qemu-src
           python3 egold/hardware/apply_pcl.py qemu-src
           python3 egold/diagnostics/apply_display_control_category.py qemu-src
           python3 egold/diagnostics/apply_display_nor_category.py qemu-src
@@ -262,6 +263,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "PEC bus fixture failed" }
           python egold/diagnostics/test_ebu_cs2_read_timing.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "CS2 timing fixture failed" }
+          python egold/diagnostics/test_c166_fetch_ram_cycles.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Measured IRAM and XBUS instruction timing fixture failed" }
           python egold/nor/test_st_lw064d.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "ST documented query fixture failed" }
           python egold/nor/test_st_lw064d.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --ordinary
@@ -278,7 +281,7 @@ jobs:
           python egold/hardware/test_tpu_rfram.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU RF RAM fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Separate NOR-derived loop tests from forward conditions
+      - name: Check independently measured C166S instruction timing
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -294,15 +297,15 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Screen observer preparation failed" }
             $env:EGOLD_CGU_PLL52='0'
             $env:EGOLD_NO_CARD_SIM='0'
-            $env:EGOLD_LITERAL_TRACE='1'
-            $env:EGOLD_LITERAL_CONTEXT='1'
-            $env:EGOLD_LITERAL_POINTER='1'
+            $env:EGOLD_LITERAL_TRACE='0'
+            $env:EGOLD_LITERAL_CONTEXT='0'
+            $env:EGOLD_LITERAL_POINTER='0'
             $env:EGOLD_LITERAL_DESTINATION='0'
-            $env:EGOLD_LITERAL_BRANCH='1'
-            $env:EGOLD_IDCHIP_PATH='1'
-            $env:EGOLD_PEC_BUS_OBSERVE='1'
+            $env:EGOLD_LITERAL_BRANCH='0'
+            $env:EGOLD_IDCHIP_PATH='0'
+            $env:EGOLD_PEC_BUS_OBSERVE='0'
             $env:EGOLD_DIVISION_OBSERVE='0'
-            $env:EGOLD_C55_SCU_IDENT_OBSERVE='1'
+            $env:EGOLD_C55_SCU_IDENT_OBSERVE='0'
             $env:EGOLD_OAK_PACED='1'
             $env:EGOLD_EBU_CS2_READ_OBSERVE='0'
             $env:EGOLD_EBU_CS2_READ_CYCLES='0'
@@ -310,17 +313,19 @@ jobs:
             $env:EGOLD_ST_SHUTDOWN_OBSERVE='1'
             $env:EGOLD_NOR_SIGNATURE_TRACE='1'
             $env:EGOLD_ST_LW064D_T192='0'
-            $env:EGOLD_C55_BOARD_OBSERVE='1'
+            $env:EGOLD_C55_BOARD_OBSERVE='0'
             $env:EGOLD_C55_RX_IDLE_PEER='0'
-            $env:EGOLD_TPU_RF_OBSERVE='1'
-            $env:EGOLD_ST_ALL_PROGRAM_VERIFY='1'
+            $env:EGOLD_TPU_RF_OBSERVE='0'
+            $env:EGOLD_ST_ALL_PROGRAM_VERIFY='0'
             $env:EGOLD_TPU_RFRAM='0'
             $env:EGOLD_TPU_TGERB_NO_RESET='0'
             $env:EGOLD_TPU_CODE11_GP2='0'
-            $compare1Relevant=$false
-            foreach ($mode in @('st-x16')) {
-            if ($mode -eq 'st-x16-fdis' -and !$compare1Relevant) { Write-Output 'FDIS comparison skipped: no guest-enabled suppressed comparator1 match'; continue }
-            $env:EGOLD_TPU_COMPARE1_FDIS=if ($mode -eq 'st-x16-fdis') {'1'} else {'0'}
+            $env:EGOLD_TPU_COMPARE1_FDIS='0'
+            $env:EGOLD_C166_FETCH_RAM_OBSERVE='1'
+            $relevant=$false
+            foreach ($mode in @('st-x16','st-x16-measured-fetch')) {
+            if ($mode -eq 'st-x16-measured-fetch' -and !$relevant) { Write-Output 'Candidate skipped: no measured instruction form executed from IRAM/XBUS before error'; continue }
+            $env:EGOLD_C166_FETCH_RAM_CYCLES=if ($mode -eq 'st-x16-measured-fetch') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -334,25 +339,15 @@ jobs:
             Write-Output "KnownWrongSoftware=$($s.known_error_frame_seen) AcceptedBytes=$($s.native_display_accepted_bytes)"
             $nor=$s.native_st_nor_lifecycle
             $expectedProfile=if ($mode -eq 'intel') {'intel-j3a-control'} else {'st-m58lw064d-candidate'}
-            if ($s.native_flash_profile -ne $expectedProfile -or !$s.native_literal.probe_ready -or !$nor.enabled -or
+            if ($s.native_flash_profile -ne $expectedProfile -or !$nor.enabled -or
                 !$nor.shutdown_observer_enabled -or $nor.ordinary_candidate_enabled -or $nor.lock_candidate_enabled -or
                 $nor.t192_candidate_enabled -or !$s.signature_trace.windows.Count) { throw 'Incomplete diagnostic setup' }
             Write-Output "NaturalExit=$($s.process_exited) CleanExit=$($s.exit_code -eq 0)"
-            Write-Output ($s.signature_trace|ConvertTo-Json -Depth 5 -Compress)
-            Write-Output ($nor|ConvertTo-Json -Depth 5 -Compress)
-            if (!$s.native_c55_board_access.enabled) { throw 'Board observer missing' }
-            Write-Output ($s.native_c55_board_access|ConvertTo-Json -Depth 5 -Compress)
-            if (!$s.native_tpu_rf.enabled) { throw 'TPU RF observer missing' }
-            Write-Output ("TPU-RF="+($s.native_tpu_rf|ConvertTo-Json -Depth 5 -Compress))
-            if (!$s.native_st_all_programs.enabled) { throw "Ordinary array program observer missing" }
-            Write-Output ("All-ordinary-programs="+($s.native_st_all_programs|ConvertTo-Json -Depth 5 -Compress))
-            Write-Output ("RAM-forms="+($s.native_literal_ram_forms.before_first_error_sample|ConvertTo-Json -Depth 5 -Compress))
-            Write-Output ("RAM-scan="+($s.native_literal_ram_scan.before_first_error_sample|ConvertTo-Json -Depth 5 -Compress))
-            Write-Output ("NOR-shape="+($s.native_literal_nor_shape.before_first_error_sample|ConvertTo-Json -Depth 5 -Compress))
+            $fetch=$s.native_fetch_ram_cycles
+            Write-Output ("RAM-fetch="+($fetch|ConvertTo-Json -Depth 5 -Compress))
             if ($mode -eq 'st-x16') {
-              $bounds=$s.native_tpu_rf.before_first_error_sample_lower_bounds
-              $compare1Relevant=($s.known_error_frame_seen -and $bounds.compare1_fdis_clear_ic65_enabled -ge 1)
-              Write-Output "Compare1Relevant=$compare1Relevant"
+              $relevant=$s.known_error_frame_seen -and (@($fetch.before_first_error_sample_lower_bounds.PSObject.Properties).Count -gt 0)
+              Write-Output "MeasuredFetchRelevant=$relevant"
             }
             }
           } finally {
