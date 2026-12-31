@@ -54,4 +54,34 @@ once("            chosen->inputs.right_ram_writer,chosen->inputs.right_ram_sourc
             "egold-public-literal-ram-forms ns=%" PRId64 " rank=%u left=%u lefttype=%u right=%u righttype=%u\n",
             qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),rank,chosen->inputs.left_ram_kind,chosen->inputs.left_ram_store_type,
             chosen->inputs.right_ram_kind,chosen->inputs.right_ram_store_type);''')
+# Rank-local scans count mapped-memory ancestry, not branch addresses or values.
+# A nearby conditional can belong to text rendering, so look for a wider
+# predecessor class without pretending that its presence proves causation.
+once("            chosen->inputs.right_ram_kind,chosen->inputs.right_ram_store_type);",r'''            chosen->inputs.right_ram_kind,chosen->inputs.right_ram_store_type);
+        unsigned all=0,mem=0,nor=0,ram=0,io=0,idchip=0,mixed=0,constant_ram=0,nearest=0;
+        for(uint64_t n=0;n<available;n++){
+            LiteralBranch *b=&literal_branches[(literal_branch_count-1-n)%ARRAY_SIZE(literal_branches)];
+            if(b->seq>f->seq)continue;
+            if(b->seq<parent)break;
+            if(b->frame_seq!=parent||b->nesting!=f->nesting)continue;
+            all++;
+            const LiteralAluInputs *v=&b->inputs;
+            unsigned classes[5]={b->flag_mem,v->left_mem,v->right_mem,v->left_ram_source,v->right_ram_source};
+            unsigned mask=0;
+            for(unsigned k=0;k<ARRAY_SIZE(classes);k++)if(classes[k]>=1&&classes[k]<=5)mask|=1u<<classes[k];
+            if(!mask)continue;
+            mem++;
+            nor+=!!(mask&(1u<<1));ram+=!!(mask&(1u<<2));io+=!!(mask&(1u<<3));
+            mixed+=!!(mask&(1u<<4));idchip+=!!(mask&(1u<<5));
+            bool local=(mask==(1u<<2))&&
+                ((v->left_mem==2&&v->left_ram_kind==1&&v->right_kind==1)||
+                 (v->right_mem==2&&v->right_ram_kind==1&&v->left_kind==1));
+            constant_ram+=local;
+            if(!nearest&&!local){
+                nearest=mask;
+            }
+        }
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-public-literal-ram-scan ns=%" PRId64 " rank=%u all=%u mem=%u nor=%u ram=%u io=%u idchip=%u mixed=%u immediate_ram=%u nearest=%u\n",
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),rank,all,mem,nor,ram,io,idchip,mixed,constant_ram,nearest);''')
 p.write_text(s)
