@@ -35,6 +35,26 @@ def run(binary,board,prom,drom,pwords,dwords):
                 def ww(a,v):t(f"writew 0x{a:x} 0x{v:x}")
                 ww(0xf018,0x0e82);ww(0xf118,0x14bf)
                 ww(0xf014,0x0ef0);ww(0xf114,0x14bf)
+                # Physical CAPCOM compare.c software writes, both units.
+                # Stopped timer comparison is a model-level event; physical
+                # completion is delayed by a comparison clock (~5 us bound).
+                for i,(t0,cc0,ccm0,ccm1,out,control,ic0,unused) in enumerate((
+                    (0xfe50,0xfe80,0xff52,0xff54,0xff5c,0xff50,0xff78,0xff86),
+                    (0xf050,0xfe60,0xff22,0xff24,0xff2c,0xff20,0xf160,0xf16e))):
+                    ww(control,0);ww(ccm0,0);ww(ccm1,0);ww(out,0)
+                    ww(ic0,0);ww(unused,0);ww(cc0,0x100);ww(ccm0,5)
+                    ww(t0,0x100);first=bool(rw(ic0)&0x80) and rw(out)==1
+                    ww(ic0,0);ww(t0,0x100);second=bool(rw(ic0)&0x80) and rw(out)==0
+                    ww(t0,0x200);ww(ic0,0);ww(cc0,0x200)
+                    quiet=not bool(rw(ic0)&0x80)
+                    ww(ccm0,0);ww(ccm0,5)
+                    quiet=quiet and not bool(rw(ic0)&0x80)
+                    ww(ccm0,0);ww(ccm1,5<<12);ww(cc0+14,0x300)
+                    ww(unused,0);ww(t0,0x300)
+                    no_node=not bool(rw(unused)&0x80) and rw(out)==0x80
+                    result[f"capcom{i+1}_timer_write_compare"]=first and second and quiet
+                    result[f"capcom{i+1}_channel7_no_irq"]=no_node
+                    ww(ccm0,0);ww(ccm1,0);ww(out,0);ww(ic0,0);ww(unused,0)
                 # Physical TPU XBUS map and measured 15/9-bit fields.
                 ww(0xf016,0x0e03);ww(0xf116,0x14bf)
                 ww(0xe060,0);ww(0xe022,9999);ww(0xe040,0);ww(0xe042,6)
