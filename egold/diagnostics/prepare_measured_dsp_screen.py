@@ -372,10 +372,14 @@ assert s.count(a)==1
 s=s.replace(a,a+'\n        if screen_acceptance and os.environ.get("EGOLD_ST_NOR_LIFECYCLE")=="1":env["EGOLD_DISPLAY_NOR_CATEGORIES"]="1"',1)
 a='                snapshots=[];tpu_samples=[];'
 assert s.count(a)==1
-s=s.replace(a,'                lifecycle={};st_ordinary={};snapshots=[];tpu_samples=[];',1)
+s=s.replace(a,'                lifecycle={};st_ordinary={};st_lock={};snapshots=[];tpu_samples=[];',1)
 a='                            if line.strip()=="egold-public-literal-ready":literal_ready=True'
 assert s.count(a)==1
 s=s.replace(a,a+'''
+                            sl_evt=re.fullmatch(r"egold-st-lock category=([0-7])\\s*",line)
+                            if sl_evt:
+                                key=("protect_request","protect_start","unprotect_start","protect_complete","unprotect_complete","sequence_error","unprotect_request","busy_command_ignored")[int(sl_evt.group(1))]
+                                st_lock[key]=st_lock.get(key,0)+1
                             st_evt=re.fullmatch(r"egold-st-ordinary category=([012])\\s*",line)
                             if st_evt:
                                 key=("busy_ff_ignored","cross_page_rejected","oversize_rejected")[int(st_evt.group(1))]
@@ -388,7 +392,7 @@ a='                report["native_dsp_model"]={"startups":0,"halted":False}'
 # Store only fixed totals after the scan.
 a='                report["native_ebu_cs2_reads"]={"candidate_enabled"'
 assert s.count(a)==1
-s=s.replace(a,'                report["native_st_nor_lifecycle"]={"enabled":os.environ.get("EGOLD_ST_NOR_LIFECYCLE")=="1","counts":lifecycle,"ordinary_candidate_enabled":os.environ.get("EGOLD_ST_LW064D_ORDINARY")=="1","ordinary_corrections":st_ordinary}\n'+a,1)
+s=s.replace(a,'                report["native_st_nor_lifecycle"]={"enabled":os.environ.get("EGOLD_ST_NOR_LIFECYCLE")=="1","counts":lifecycle,"ordinary_candidate_enabled":os.environ.get("EGOLD_ST_LW064D_ORDINARY")=="1","ordinary_corrections":st_ordinary,"lock_candidate_enabled":os.environ.get("EGOLD_ST_LW064D_LOCK")=="1","ordinary_lock_events":st_lock}\n'+a,1)
 a='        "native_ebu_cs2_reads":report.get("native_ebu_cs2_reads",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_st_nor_lifecycle":report.get("native_st_nor_lifecycle",{}),',1)
