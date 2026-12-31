@@ -1,4 +1,4 @@
-name: E-Gold fixed SCU identification summary retry
+name: E-Gold IDCHIP branch shape summary retry
 on:
   push:
     branches: [egold-experimental]
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Siemens-EGold-0.125-measured-oak-win-x64
-          run-id: 52913476443
+          run-id: 52917144153
           github-token: ${{ github.token }}
       - uses: actions/checkout@v4
         with:
@@ -30,7 +30,7 @@ jobs:
           path: upstream-dsp
           persist-credentials: false
           sparse-checkout: rom/dsp
-      - name: Reuse exact compiled SCU observer; include bounded counts
+      - name: Reuse compiled IDCHIP branch observer; correct summary only
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -52,6 +52,10 @@ jobs:
             $env:EGOLD_LITERAL_TRACE='1'
             $env:EGOLD_OAK_PACED='1'
             $env:EGOLD_C55_SCU_IDENT_OBSERVE='1'
+            $env:EGOLD_LITERAL_CONTEXT='1'
+            $env:EGOLD_LITERAL_POINTER='1'
+            $env:EGOLD_LITERAL_BRANCH='1'
+            $env:EGOLD_IDCHIP_PATH='1'
             python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report measured-dsp-screen-literal.json
             if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
             $s=(Get-Content "measured-dsp-screen-literal.json" -Raw|ConvertFrom-Json)[0]
@@ -61,6 +65,9 @@ jobs:
             Write-Output "KnownWrongSoftware=$($s.known_error_frame_seen) AcceptedBytes=$($s.native_display_accepted_bytes)"
             if ($null -eq $s.native_scu_identification -or $null -eq $s.native_scu_identification.before_first_error_sample_lower_bounds) { throw "SCU safe summary missing" }
             Write-Output ($s.native_scu_identification|ConvertTo-Json -Compress)
+            if ($null -eq $s.native_idchip_branch_shape -or $null -eq $s.native_idchip_branch_shape.retained_shapes) { throw "IDCHIP branch shape missing" }
+            Write-Output ($s.native_idchip_path|ConvertTo-Json -Compress)
+            Write-Output ($s.native_idchip_branch_shape|ConvertTo-Json -Depth 6 -Compress)
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
           }
