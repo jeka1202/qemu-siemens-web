@@ -120,6 +120,7 @@ jobs:
           python3 egold/hardware/apply_lpsa_sccu_storage.py qemu-src
           python3 egold/diagnostics/apply_lpsa_afc_enable_observation.py qemu-src
           python3 egold/diagnostics/apply_literal_invocation_diff.py qemu-src
+          python3 egold/diagnostics/apply_dsp_startup_path.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
@@ -268,6 +269,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "LPSA/AFC enable classification fixture failed" }
           python egold/diagnostics/test_literal_invocation_diff.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Differential routine invocation fixture failed" }
+          python egold/diagnostics/test_dsp_startup_path.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          if ($LASTEXITCODE -ne 0) { throw "DSP public startup word ancestry fixture failed" }
           python egold/diagnostics/test_public_literal_observer.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --signatures
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal observer failed" }
           python egold/diagnostics/test_public_literal_context.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
@@ -317,7 +320,7 @@ jobs:
           python egold/hardware/test_tpu_normal_frame.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic normal TPU frame timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Compare completed routine invocations to actual fixed error literal path
+      - name: Trace genuine public DSP startup word use on original C55
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -376,7 +379,8 @@ jobs:
             $env:EGOLD_AFC_LATCH='0'
             $env:EGOLD_LPSA_SCCU_OBSERVE='0'
             $env:EGOLD_LPSA_AFC_ENABLE_OBSERVE='0'
-            $env:EGOLD_LITERAL_INVOCATION_DIFF='1'
+            $env:EGOLD_LITERAL_INVOCATION_DIFF='0'
+            $env:EGOLD_DSP_STARTUP_PATH='1'
             $env:EGOLD_LPSA_STORAGE='0'
             $env:EGOLD_SCCU_REFIN_STORAGE='0'
             $mode='st-x16'
@@ -402,9 +406,9 @@ jobs:
             Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed) DSPExecutedTotal=$($s.native_dsp_model.latest_snapshot.executed)"
             $groups=$s.native_tpu_group
             Write-Output ("TPU-Groups="+($groups|ConvertTo-Json -Depth 5 -Compress))
-            $diff=$s.native_literal_invocation_diff
-            if (!$diff.enabled) { throw "Differential invocation observer disabled" }
-            Write-Output ("Literal-Invocation-Diff="+($diff|ConvertTo-Json -Depth 7 -Compress))
+            $startup=$s.native_dsp_startup_path
+            if (!$startup.enabled) { throw "DSP startup word observer disabled" }
+            Write-Output ("DSP-Startup-Path="+($startup|ConvertTo-Json -Depth 5 -Compress))
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
             Remove-Item 'measured-dsp-screen-*.json' -Force -ErrorAction SilentlyContinue
