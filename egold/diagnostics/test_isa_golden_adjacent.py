@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 root = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root / "windows"))
@@ -84,9 +85,9 @@ def run(binary, board, golden):
                 prefix=(0xf7f6,0xff10,0x00cc,0xf6f6,0xff10)
                 fall=code+2*(len(prefix)+1)
                 for loc in (fall,dest):
-                    t(f"writew 0x{loc:x} 0x00cc")
-                    if rsp(gs,f"Z0,{loc:x},2")!="OK":
-                        raise RuntimeError("cannot set synthetic endpoint breakpoint")
+                    # Self-loop at each destination permits uninterrupted
+                    # translation without relying on GDB breakpoint support.
+                    t(f"writew 0x{loc:x} 0xff0d")
                 for form,cond,flags,taken in cases:
                     branch_at=code+2*len(prefix)
                     inst=prefix+(0x0d|cond<<4|((dest-branch_at-2)//2)<<8,)
@@ -96,9 +97,26 @@ def run(binary, board, golden):
                     reg(0x11,0)
                     reg(0x10,code,4)
                     if snapshot()[0]!=code: raise RuntimeError("initial PC mismatch")
-                    stop_reply=rsp(gs,"c")
-                    if not stop_reply.startswith(("T","S")): raise RuntimeError("unexpected GDB stop")
-                    pc,observed_flags=snapshot()
+                    # Check the encoding and synthetic state once before
+                    # interpreting any uninterrupted execution mismatch.
+                    if report["executed"]==0:
+                        preflight=[]
+                        for _ in range(4):
+                            rsp(gs,"s")
+                            preflight.append(snapshot())
+                        report["preflight"]=preflight
+                        if [x[0] for x in preflight]!=[code+4,code+6,code+10,dest]:
+                            print(json.dumps(report,indent=2))
+                            raise RuntimeError("synthetic PC/encoding preflight failed")
+                        reg(6,flags);reg(7,flags^31)
+                        reg(0x11,0);reg(0x10,code,4)
+                    for attempt in range(4):
+                        q.call("cont")
+                        time.sleep(.001)
+                        q.call("stop")
+                        pc,observed_flags=snapshot()
+                        if pc in (fall,dest) or pc not in range(code,fall,2):
+                            break
                     expected=dest if taken else fall
                     key=COND[cond]
                     group=report["groups"].setdefault(key,{"pass":0,"fail":0})
