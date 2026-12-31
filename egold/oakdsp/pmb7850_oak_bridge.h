@@ -37,6 +37,7 @@ void pmb7850_mailbox_tpu_event(Object *,unsigned,bool);
 void pmb7850_oak_tpu_event(Pmb7850OakBridge *,unsigned,bool);
 void pmb7850_oak_pulse(Pmb7850OakBridge *,uint16_t);
 void pmb7850_oak_control_write(Pmb7850OakBridge *,uint16_t);
+void pmb7850_oak_clock_req_write(Pmb7850OakBridge *,uint16_t);
 uint16_t pmb7850_oak_shared_read(Pmb7850OakBridge *,uint16_t);
 void pmb7850_oak_shared_write(Pmb7850OakBridge *,uint16_t,uint16_t);
 void pmb7850_mailbox_set_shared(Object *,MemoryRegion *);
