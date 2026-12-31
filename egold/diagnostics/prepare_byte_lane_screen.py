@@ -11,7 +11,7 @@ def once(a,b):
     assert s.count(a)==1,(a,s.count(a))
     s=s.replace(a,b,1)
 once("dsp_public_service=[];capcom_stopped=[]",
-     "dsp_public_service=[];capcom_stopped=[];lane_conditions=[];lane_bit_conditions=[];lane_control=[];lane_detail=[];lane_capacity=[];lane_shadow_capacity=[]")
+     "dsp_public_service=[];capcom_stopped=[];lane_conditions=[];lane_bit_conditions=[];lane_control=[];lane_detail=[];lane_capacity=[];lane_shadow_capacity=[];lane_candidates=[];lane_candidate_cap=[]")
 a="                            if cps:capcom_stopped.append(tuple(map(int,cps.groups())))"
 once(a,a+r'''
                             lane=re.fullmatch(r"egold-lane-cond ns=(-?\d+) classes=(\d+) count=(\d+)\s*",line)
@@ -42,6 +42,16 @@ once(a,a+r'''
                                 row=tuple(map(int,lsh.groups()))
                                 if len(lane_shadow_capacity)<16 and 1<=row[1]<=16 and row[2]<=524288:
                                     lane_shadow_capacity.append(row)
+                            lcan=re.fullmatch(r"egold-lane-candidate ns=(-?\d+) event=(\d+) rank=(\d+) kind=([0-1]) classes=(\d+) flags=(\d+) forms=(\d+) left=(\d+) right=(\d+)\s*",line)
+                            if lcan:
+                                row=tuple(map(int,lcan.groups()))
+                                if len(lane_candidates)<1024 and 1<=row[1]<=16 and row[2]<=16 and row[4]<256 and row[5]<32 and all(x<256 for x in row[6:]):
+                                    lane_candidates.append(row)
+                            lcancap=re.fullmatch(r"egold-lane-candidate-capacity ns=(-?\d+) event=(\d+) emitted=(\d+) capped=([0-1])\s*",line)
+                            if lcancap:
+                                row=tuple(map(int,lcancap.groups()))
+                                if len(lane_candidate_cap)<16 and 1<=row[1]<=16 and row[2]<=64:
+                                    lane_candidate_cap.append(row)
 ''')
 a='                report["native_literal_ram_scan"]='
 once(a,'''                def lane_sources(mask):
@@ -73,6 +83,27 @@ once(a,'''                def lane_sources(mask):
                     return [{"samples":n,"groups":[{"frame_relation":relation[r],
                         "kind":kinds[k],"classes":lane_sources(tag),"count":count}
                         for r,k,tag,count in key]} for key,n in patterns.items()]
+                def candidate_summary(rows,cap):
+                    by={}
+                    for _,event,rank,kind,tag,flags,forms,left,right in rows:
+                        key=(rank,kind,tag,flags,forms,left,right)
+                        slot=by.setdefault(event,{})
+                        slot[key]=slot.get(key,0)+1
+                    patterns={}
+                    for row in cap:
+                        key=tuple(sorted(by.get(row[1],{}).items()))
+                        patterns[key]=patterns.get(key,0)+1
+                    form_names=("move","compare","arithmetic","logic","bit","constant","unknown","source_test")
+                    flag_names=("N","Z","V","C","E")
+                    def names(mask,labels):
+                        return [label for index,label in enumerate(labels) if mask&(1<<index)]
+                    return [{"samples":n,"gates":[{"shadow_rank_capped16":rank,
+                        "kind":("forward_interval","conditional_call")[kind],
+                        "classes":lane_sources(tag),"flag_groups":names(flags,flag_names),
+                        "producer_forms":names(forms,form_names),
+                        "left_classes":lane_sources(left),"right_classes":lane_sources(right),"count":count}
+                        for (rank,kind,tag,flags,forms,left,right),count in key]}
+                        for key,n in patterns.items()]
                 def cap_summary(rows):
                     return {"samples":len(rows),"max_live_regions":max((row[2] for row in rows),default=0),
                         "dropped_regions":max((row[3] for row in rows),default=0)}
@@ -90,7 +121,10 @@ once(a,'''                def lane_sources(mask):
                     "capacity_before_error":cap_summary(lane_before(lane_capacity)),
                     "shadow_capacity_before_error":{"samples":len(lane_before(lane_shadow_capacity)),
                         "max_tracked_bytes":max((row[2] for row in lane_before(lane_shadow_capacity)),default=0),
-                        "dropped_write_labels":max((row[3] for row in lane_before(lane_shadow_capacity)),default=0)}}
+                        "dropped_write_labels":max((row[3] for row in lane_before(lane_shadow_capacity)),default=0)},
+                    "candidate_detail_enabled":bool(lane_candidate_cap),
+                    "candidate_patterns_before_error":candidate_summary(lane_before(lane_candidates),lane_before(lane_candidate_cap)),
+                    "candidate_output_capped":any(row[3] for row in lane_before(lane_candidate_cap))}
 '''+a)
 a='"native_capcom_stopped":report.get("native_capcom_stopped",{}),'
 once(a,a+'\n        "native_byte_lane":report.get("native_byte_lane",{}),\n        "native_lane_control":report.get("native_lane_control",{}),')
