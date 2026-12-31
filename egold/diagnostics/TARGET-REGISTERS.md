@@ -348,3 +348,8 @@ The next bounded observer marks RAM byte-write lifetimes in just those near-afte
 ### Near-IDCHIP RAM lifetime observation (2026-12-31)
 
 Windows CI [52919496643](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52919496643) passed the explicit synthetic successor store/readback and both marked-byte checks. The unchanged public C55 FW24 reference still produced the known `Wrong Software` frame (1632 accepted LCD bytes). In the bounded same-frame observation window, at least eight marked RAM byte-store lifetimes were observed, with at least eight first observed reads and 64 repeated byte reads before the initial error sample. These are power-of-two lower bounds, not unique physical locations or proof of control dependence. The observer does not cover all DMA/PEC or uninstrumented accesses. A follow-up distinguishes explicit PUSH, observed register store, memory-to-memory and other store forms; a register store may still target a software stack. No silicon identifiers, memory contents or firmware modifications are inferred.
+
+
+### Store-form classification (2026-12-31)
+
+Windows CI [52920810004](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52920810004) passed the synthetic explicit register-store category. The unmodified C55 reference again displayed `Wrong Software` (1632 LCD bytes). At least eight marked byte lifetimes and first observed reads belong to the observer's residual *other store* category. At least two register-store bytes were marked, but no observed first read of that category occurred before the error sample. The residual category may include implicit stack traffic; the current data do not identify a firmware configuration transfer or demonstrate causality.
