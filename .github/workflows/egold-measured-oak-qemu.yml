@@ -120,6 +120,7 @@ jobs:
           python3 egold/hardware/apply_lpsa_sccu_storage.py qemu-src
           python3 egold/diagnostics/apply_lpsa_afc_enable_observation.py qemu-src
           python3 egold/diagnostics/apply_literal_invocation_diff.py qemu-src
+          # Startup origin declaration anchored after all existing diagnostic includes.
           python3 egold/diagnostics/apply_dsp_startup_path.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
