@@ -37,6 +37,11 @@ void egold_first_buffer_watch_target(CFIFlashPart *p,uint32_t offset){
 void egold_first_buffer_watch_complete(CFIFlashPart *p){
     if(egold_verify_part!=p || egold_verify_complete)return;
     egold_verify_complete=true;
+    /* ST A x16 documented group4 alignment discriminator; no target export. */
+    bool group4=egold_verify_count>0 && egold_verify_count%4==0 && !(egold_verify_targets[0]&7);
+    for(unsigned i=1;i<egold_verify_count;i++)
+        group4=group4 && egold_verify_targets[i]==egold_verify_targets[0]+2*i;
+    qemu_log_mask(LOG_GUEST_ERROR,"egold-first-buffer-group4 compatible=%u\\n",(unsigned)group4);
     qemu_log_mask(LOG_GUEST_ERROR,
         "egold-first-buffer-invariant targets=%u committed=%u exact=%u impossible=%u bad_and=%u\\n",
         egold_verify_count,egold_verify_committed,egold_verify_exact,
