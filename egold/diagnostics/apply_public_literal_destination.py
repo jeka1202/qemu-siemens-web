@@ -17,7 +17,8 @@ s=s.replace(a,r'''
 typedef struct {
     MemoryRegion *region;
     hwaddr offset;
-    uint64_t seq;
+    uint64_t seq,call_seq;
+    unsigned nesting;
     bool valid;
 } LiteralDestination;
 static LiteralDestination literal_destination[LITERAL_DEST_SIZE];
@@ -25,6 +26,21 @@ static uint64_t dest_pending_seq,dest_store_count,dest_read_count,dest_nonram_co
 static uint32_t dest_pending_bits,dest_pending_offset,dest_pending_width;
 static uint32_t dest_write_coverage,dest_read_coverage;
 static bool dest_active;
+static uint32_t dest_reader_sites[64];
+static unsigned dest_reader_site_count;
+static uint64_t dest_current_call(void){
+    for(int i=(int)literal_depth-1;i>=0;i--)
+        if(literal_calls[i].nesting==literal_nesting)return literal_calls[i].seq;
+    return 0;
+}
+static unsigned dest_call_relation(LiteralDestination *d){
+    if(!d->call_seq)return 0;
+    if(d->nesting!=literal_nesting)return 4;
+    if(dest_current_call()==d->call_seq)return 1;
+    for(int i=(int)literal_depth-1;i>=0;i--)
+        if(literal_calls[i].nesting==literal_nesting&&literal_calls[i].seq==d->call_seq)return 2;
+    return 3;
+}
 static const char dest_marker[]="Wrong Software";
 static void literal_destination_report(unsigned event,uint64_t gap)
 {
@@ -49,6 +65,7 @@ static void literal_destination_load(uint32_t address,uint32_t width,uint32_t da
     if(!dest_active||!dest_write_coverage)return;
     uint32_t bits=0;
     uint64_t gap=0;
+    unsigned relation=0;
     {
         RCU_READ_LOCK_GUARD();
         for(unsigned n=0;n<width;n++){
@@ -61,6 +78,7 @@ static void literal_destination_load(uint32_t address,uint32_t width,uint32_t da
                 if(((data>>(8*n))&255)!=(uint8_t)dest_marker[i]){
                     d->valid=false;continue;
                 }
+                if(!bits)relation=dest_call_relation(d);
                 bits|=1u<<i;
                 if(!gap||literal_seq-d->seq<gap)gap=literal_seq-d->seq;
             }
@@ -70,8 +88,17 @@ static void literal_destination_load(uint32_t address,uint32_t width,uint32_t da
         uint32_t old=dest_read_coverage;
         dest_read_coverage|=bits;
         uint64_t count=++dest_read_count;
-        if(count<=8||(count&(count-1))==0||old!=dest_read_coverage)
+        bool seen=false;
+        for(unsigned i=0;i<dest_reader_site_count;i++)seen|=dest_reader_sites[i]==literal_current_pc;
+        if(!seen&&dest_reader_site_count<ARRAY_SIZE(dest_reader_sites))
+            dest_reader_sites[dest_reader_site_count++]=literal_current_pc;
+        if(count<=8||(count&(count-1))==0||old!=dest_read_coverage){
             literal_destination_report(2,gap);
+            qemu_log_mask(LOG_GUEST_ERROR,
+               "egold-public-literal-consumer ns=%" PRId64 " class=%u form=%u sites=%u relation=%u\n",
+               qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),literal_form_class,literal_form_kind,
+               dest_reader_site_count,relation);
+        }
     }
 }
 void HELPER(egold_public_literal_store)(uint32_t address,uint32_t width,uint32_t data)
@@ -95,7 +122,7 @@ void HELPER(egold_public_literal_store)(uint32_t address,uint32_t width,uint32_t
             if(!pending||i>=LITERAL_DEST_SIZE||!(dest_pending_bits&(1u<<i)))continue;
             if(((data>>(8*n))&255)!=(uint8_t)dest_marker[i])continue;
             if(!mr||!memory_region_is_ram(mr)||memory_region_is_romd(mr)){other=true;continue;}
-            literal_destination[i]=(LiteralDestination){mr,xlat,literal_seq,true};
+            literal_destination[i]=(LiteralDestination){mr,xlat,literal_seq,dest_current_call(),literal_nesting,true};
             stored|=1u<<i;
         }
     }
