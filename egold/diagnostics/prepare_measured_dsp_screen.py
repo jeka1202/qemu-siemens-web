@@ -380,7 +380,7 @@ s=s.replace(a,a+'''
                             if st_phase:
                                 key=("idle_read_command","busy_read_command","program_setup","program_confirm")[int(st_phase.group(1))-1]
                                 st_phases[key]=st_phases.get(key,0)+1
-                            bp_evt=re.fullmatch(r"egold-board-(port|keypad) ns=(-?\\d+) category=(\\d+) count=(\\d+)\\s*",line)
+                            bp_evt=re.fullmatch(r"egold-board-(port|keypad|p7bit) ns=(-?\\d+) category=(\\d+) count=(\\d+)\\s*",line)
                             if bp_evt:board_events.append((bp_evt.group(1),*map(int,bp_evt.groups()[1:])))
                             bg_evt=re.fullmatch(r"egold-first-buffer-group4 compatible=([01])\\s*",line)
                             if bg_evt:buffer_group4=bg_evt.group(1)=="1"
@@ -468,6 +468,7 @@ assert s.count(a)==1
 s=s.replace(a,'''                board_total={};board_before={}
                 for group,ns,cat,count in board_events:
                     names=("P3_read","P4_read","P6_read","P7_read","P8_read","DP7_read","DP8_read","P7_write","DP7_write") if group=="port" else ("keypad_input_power_held","keypad_input_released","keypad_output_read","keypad_output_all_low","keypad_output_all_high","keypad_output_mixed")
+                    if group=="p7bit":names=tuple(f"P7_bit_test_{bit}" for bit in range(16))
                     if cat>=len(names):continue
                     k=names[cat]
                     board_total[k]=max(board_total.get(k,0),count)
