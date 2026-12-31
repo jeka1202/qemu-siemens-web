@@ -13,6 +13,8 @@ s=s.replace(a,'''        if os.environ.get("EGOLD_REAL_DSP_PROGRAM") and os.envi
                   "-global","pmb7850-mailbox.egold-oak-mask-rom=on",
                   "-global","pmb7850-mailbox.egold-oak-program="+os.environ["EGOLD_REAL_DSP_PROGRAM"],
                   "-global","pmb7850-mailbox.egold-oak-data="+os.environ["EGOLD_REAL_DSP_DATA"]]
+        if os.environ.get("EGOLD_OAK_PACED")=="1":
+            cmd+=["-global","pmb7850-mailbox.egold-oak-paced=on"]
         if os.environ.get("EGOLD_NO_CARD_SIM")=="1":
             cmd+=["-global","pmb7850-sim.egold-no-card=on"]
         if os.environ.get("EGOLD_CGU_PLL52")=="1":
