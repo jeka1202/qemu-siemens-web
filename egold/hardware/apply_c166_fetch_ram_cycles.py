@@ -3,8 +3,9 @@
 """Opt-in C166S instruction timing for two independently measured IRAM forms.
 
 The public egold-dev unit/cpu-timing/test.c reports ADD Rn,Rm in
-IRAM at 3 clocks (on-chip SRAM 2), MOV Rn,#data16 in IRAM and XBUS
-RAM at 4 clocks (on-chip SRAM 2). Not a general flash-bus model.
+IRAM at 3 clocks (on-chip SRAM 2), MOV Rn,#data16 in IRAM at 4
+clocks (on-chip SRAM 2). XBUS backing route is not validated and omitted.
+Not a general flash-bus model.
 Only charge when the complete instruction is in the mapped backing RAM.
 """
 from pathlib import Path
@@ -27,16 +28,14 @@ void HELPER(egold_c166_fetch_ram_cycles)(CPUC166State *env,uint32_t pc,uint32_t 
     hwaddr off=0,len=width;
     MemoryRegion *mr=address_space_translate(&address_space_memory,pc,&off,&len,false,MEMTXATTRS_UNSPECIFIED);
     if(!mr||len<width||!memory_region_is_ram(mr))return;
-    unsigned region=mr==&cpu->iram_backing?1:
-        (cpu->xbus_ram&&mr==cpu->xbus_ram)?2:0;
-    if(!region)return;
-    unsigned extra=kind==0?(region==1?1:0):2;
-    if(!extra)return;
+    if(mr!=&cpu->iram_backing)return;
+    unsigned region=1;
+    unsigned extra=kind==0?1:2;
     CPUState *cs=env_cpu(env);
     bool add=g_strcmp0(g_getenv("EGOLD_C166_FETCH_RAM_CYCLES"),"1")==0&&
         tcg_cflags_has(cs,CF_COUNT_CYCLES);
     if(add)cs->neg.cycle_count+=extra;
-    static uint32_t counts[2][3][2];
+    static uint32_t counts[2][2][2];
     uint32_t *n=&counts[add][region][kind];
     if(*n<UINT32_MAX)++*n;
     if((*n&(*n-1))==0)qemu_log_mask(LOG_GUEST_ERROR,
