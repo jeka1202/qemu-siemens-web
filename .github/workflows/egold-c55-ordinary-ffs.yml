@@ -1,0 +1,29 @@
+name: C55 ordinary FFS geometry metadata
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-ordinary-ffs.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  geometry:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read only ordinary FFS geometry of exact reference
+        shell: bash
+        run: |
+          set -eu
+          python egold/diagnostics/inspect_c55_ordinary_ffs_geometry.py
+          img="$(mktemp)"
+          trap 'rm -f "$img"' EXIT
+          curl -fLsS --retry 2 --max-time 90 -o "$img" 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
+          python egold/diagnostics/inspect_c55_ordinary_ffs_geometry.py --image "$img"
