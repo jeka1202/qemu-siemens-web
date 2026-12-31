@@ -107,6 +107,7 @@ jobs:
           python3 egold/oakdsp/apply_oak_paced.py qemu-src
           python3 egold/hardware/apply_measured_tpu.py qemu-src
           python3 egold/hardware/apply_cgu_pll_candidate.py qemu-src
+          python3 egold/hardware/apply_cgu_documented_cpuh.py qemu-src
           python3 egold/oakdsp/apply_oak_cgu_sync.py qemu-src
           python3 egold/oakdsp/apply_oak_documented_pll.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
@@ -241,6 +242,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "CGU source clock edge timing fixture failed" }
           python egold/diagnostics/test_oak_documented_pll.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "Documented PLL core clock fixture failed" }
+          python egold/diagnostics/test_cgu_documented_cpuh.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Documented CPUH clock fixture failed" }
           python egold/diagnostics/test_public_literal_observer.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --signatures
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal observer failed" }
           python egold/diagnostics/test_public_literal_context.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
@@ -284,7 +287,7 @@ jobs:
           python egold/hardware/test_tpu_rfram.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU RF RAM fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Compare documented PLL-connected DSP core rates
+      - name: Compare documented CPUH selection with corrected DSP PLL
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -327,10 +330,12 @@ jobs:
             $env:EGOLD_C166_FETCH_RAM_OBSERVE='0'
             $env:EGOLD_C166_FETCH_RAM_CYCLES='0'
             $env:EGOLD_DSP_PLL_OBSERVE='1'
+            $env:EGOLD_DSP_PLL_DOCUMENTED='1'
+            $env:EGOLD_CGU_CPUH_OBSERVE='1'
             $relevant=$false
-            foreach ($mode in @('st-x16','st-x16-documented-pll')) {
-            if ($mode -eq 'st-x16-documented-pll' -and !$relevant) { Write-Output 'PLL correction skipped: no active PLL rate observed before error'; continue }
-            $env:EGOLD_DSP_PLL_DOCUMENTED=if ($mode -eq 'st-x16-documented-pll') {'1'} else {'0'}
+            foreach ($mode in @('st-x16','st-x16-documented-cpuh')) {
+            if ($mode -eq 'st-x16-documented-cpuh' -and !$relevant) { Write-Output 'CPUH correction skipped: guest never selected supported documented combination before error'; continue }
+            $env:EGOLD_CGU_DOCUMENTED_CPUH=if ($mode -eq 'st-x16-documented-cpuh') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -351,10 +356,12 @@ jobs:
             $pll=$s.native_dsp_pll_rates
             Write-Output ("DSP-PLL="+($pll|ConvertTo-Json -Depth 5 -Compress))
             Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed) DSPExecutedTotal=$($s.native_dsp_model.latest_snapshot.executed)"
+            $cpuh=$s.native_cpuh_rates
+            Write-Output ("CPUH="+($cpuh|ConvertTo-Json -Depth 6 -Compress))
             if ($mode -eq 'st-x16') {
-              $rates=$pll.before_first_error_sample
-              $relevant=$s.known_error_frame_seen -and ($null -ne $rates.pll_normal -or $null -ne $rates.pll_slow)
-              Write-Output "DocumentedPLLRelevant=$relevant"
+              $rates=$cpuh.before_first_error_sample
+              $relevant=$s.known_error_frame_seen -and (@($rates.PSObject.Properties.Value | Where-Object { $_.eligible }).Count -gt 0)
+              Write-Output "DocumentedCPUHRelevant=$relevant"
             }
             }
           } finally {
