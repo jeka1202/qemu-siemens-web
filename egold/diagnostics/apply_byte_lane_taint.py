@@ -246,8 +246,17 @@ replace("    set_logic_flags(ctx, result, b, is_byte);\n    return result;",
 lane_done:
     if(lane_result) {
         lane_bind(result,lane_result);
-        if(!ctx->is_psw_written && !ctx->are_flags_held)
-            gen_helper_egold_lane_flags(tcg_constant_i32(31),lane_result);
+        if(!ctx->is_psw_written && !ctx->are_flags_held) {
+            /* Native logic clears C/V, and native E tests the source operand.
+             * Preserve only the possible origin of the flag actually read. */
+            if(op==ALU_AND||op==ALU_OR||op==ALU_XOR) {
+                gen_helper_egold_lane_flags(tcg_constant_i32(1|2),lane_result);
+                gen_helper_egold_lane_flags(tcg_constant_i32(4|8),tcg_constant_i32(0));
+            }else{
+                gen_helper_egold_lane_flags(tcg_constant_i32(1|2|4|8),lane_result);
+            }
+            gen_helper_egold_lane_flags(tcg_constant_i32(16),lane_tag(b));
+        }
     }
     return result;""")
 # Keep the architecture's condition-to-flag dependency; never record its truth.
