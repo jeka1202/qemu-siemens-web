@@ -79,6 +79,7 @@ jobs:
           python3 egold/hardware/apply_ebu_extension_candidate.py qemu-src
           python3 egold/oakdsp/apply_native_oak.py qemu-src
           python3 egold/oakdsp/apply_measured_oak.py qemu-src
+          python3 egold/oakdsp/apply_oak_paced.py qemu-src
           python3 egold/hardware/apply_measured_tpu.py qemu-src
           python3 egold/hardware/apply_cgu_pll_candidate.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
@@ -198,7 +199,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Original Mask ROM live QEMU boot failed" }
           python egold/nor/test_j3.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --ordinary-buffer-fixture --busy-array-reject --ordinary-wide --report j3-upper.json
           if ($LASTEXITCODE -ne 0) { throw "Synthetic J3A ordinary wide command fixture failed" }
-      - name: Observe C55 after synchronized DSP clock gate and divider writes
+      - name: Verify paced original ROM reset and command handshakes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
+          python egold/diagnostics/test_oak_paced.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          if ($LASTEXITCODE -ne 0) { throw "Paced original ROM timing fixture failed" }
+      - name: Compare original C55 synchronous versus paced native DSP
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -213,9 +221,10 @@ jobs:
             python egold/diagnostics/prepare_measured_dsp_screen.py
             if ($LASTEXITCODE -ne 0) { throw "Screen observer preparation failed" }
             $env:EGOLD_CGU_PLL52='0'
-            foreach ($mode in @('0')) {
-            $env:EGOLD_NO_CARD_SIM=$mode
-            Write-Output "No-card SIM candidate=$mode"
+            $env:EGOLD_NO_CARD_SIM='0'
+            foreach ($mode in @('0','1')) {
+            $env:EGOLD_OAK_PACED=$mode
+            Write-Output "Paced native DSP candidate=$mode"
             python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
             if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
             $s=(Get-Content "measured-dsp-screen-$mode.json" -Raw|ConvertFrom-Json)[0]
