@@ -303,11 +303,28 @@ void pmb7850_oak_pulse(Pmb7850OakBridge *s,uint16_t rising)
     for(unsigned i=0;i<4;i++)if(rising&(1u<<i))pmb7850_dsp_mcu_pulse(s->real,i);
     if(rising&15){pmb7850_oak_run(s);report_snapshot(s,true);}
 }
+void pmb7850_oak_clock_req_write(Pmb7850OakBridge *s,uint16_t v)
+{
+    if(!s->real)return;
+    /* Charge elapsed module clocks to the *old* clock request state.
+     * No AFE/RF samples may accrue while their gate was off. */
+    if(!(s->control&1))advance_clock(s);
+    s->clock_req=v&7;
+    s->real->clock_requests=s->clock_req;
+    pmb7850_oak_run(s);
+}
 void pmb7850_oak_control_write(Pmb7850OakBridge *s,uint16_t v)
 {
     if(!s->real)return;
     bool held=s->control&1;
+    bool divider_changed=(s->control^v)&0x8000;
+    if(!held&&!(v&1)&&divider_changed)advance_clock(s);
     if(!held&&(v&1))pmb7850_oak_reset(s);
     s->control=v&0x8001;
-    if(held&&!(v&1))pmb7850_oak_run(s);
+    if(held&&!(v&1)){
+        /* Reset-held time is not executable DSP module time. */
+        s->last_module_ns=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        s->module_remainder=0;
+        pmb7850_oak_run(s);
+    }else if(!held&&!(v&1)&&divider_changed)pmb7850_oak_run(s);
 }
