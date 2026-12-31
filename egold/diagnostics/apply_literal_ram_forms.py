@@ -84,4 +84,44 @@ once("            chosen->inputs.right_ram_kind,chosen->inputs.right_ram_store_t
         qemu_log_mask(LOG_GUEST_ERROR,
             "egold-public-literal-ram-scan ns=%" PRId64 " rank=%u all=%u mem=%u nor=%u ram=%u io=%u idchip=%u mixed=%u immediate_ram=%u nearest=%u\n",
             qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),rank,all,mem,nor,ram,io,idchip,mixed,constant_ram,nearest);''')
+# Distinguish executed relative-target classes from loop tests; no targets leave.
+once("unsigned nesting,code,taken,flag_class,flag_mem,flag_mask;", "unsigned nesting,code,taken,flag_class,flag_mem,flag_mask,direction;")
+once("static unsigned literal_code,literal_memclass,literal_flag_class,literal_flag_mem,literal_flag_mask;",
+     "static unsigned literal_code,literal_memclass,literal_flag_class,literal_flag_mem,literal_flag_mask,literal_jump_direction;")
+once("literal_memclass=ram_store_reg_seen=ram_store_reg_source=ram_store_reg_kind=0;",
+     "literal_memclass=ram_store_reg_seen=ram_store_reg_source=ram_store_reg_kind=literal_jump_direction=0;")
+once("void HELPER(egold_literal_branch_code)(uint32_t code){literal_code=code;}",
+     "void HELPER(egold_literal_branch_code)(uint32_t code){literal_code=code;}\nvoid HELPER(egold_literal_jump_direction)(uint32_t category){literal_jump_direction=category;}")
+once("literal_flag_class,literal_flag_mem,literal_flag_mask,literal_flag_inputs};",
+     "literal_flag_class,literal_flag_mem,literal_flag_mask,literal_jump_direction,literal_flag_inputs};")
+once("unsigned all=0,mem=0,nor=0,ram=0,io=0,idchip=0,mixed=0,constant_ram=0,nearest=0;",
+     """unsigned all=0,mem=0,nor=0,ram=0,io=0,idchip=0,mixed=0,constant_ram=0,nearest=0;
+        unsigned nor_forward=0,nor_backward=0,nor_other=0,nor_forward_taken=0;
+        LiteralBranch *nearest_nor=NULL;""")
+once("            nor+=!!(mask&(1u<<1));ram+=!!(mask&(1u<<2));io+=!!(mask&(1u<<3));",
+     """            nor+=!!(mask&(1u<<1));ram+=!!(mask&(1u<<2));io+=!!(mask&(1u<<3));
+            if(mask&(1u<<1)){
+                if(b->direction==1){nor_forward++;nor_forward_taken+=b->taken;}
+                else if(b->direction==2)nor_backward++;
+                else nor_other++;
+                if(!nearest_nor&&b->direction!=2)nearest_nor=b;
+            }""")
+once("            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),rank,all,mem,nor,ram,io,idchip,mixed,constant_ram,nearest);",r'''            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),rank,all,mem,nor,ram,io,idchip,mixed,constant_ram,nearest);
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-public-literal-nor-shape ns=%" PRId64 " rank=%u forward=%u backward=%u other=%u forward_taken=%u candidate=%u direction=%u op=%u left=%u lm=%u right=%u rm=%u\n",
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),rank,nor_forward,nor_backward,nor_other,nor_forward_taken,!!nearest_nor,
+            nearest_nor?nearest_nor->direction:0,nearest_nor?nearest_nor->inputs.op:0,
+            nearest_nor?nearest_nor->inputs.left_kind:0,nearest_nor?nearest_nor->inputs.left_mem:0,
+            nearest_nor?nearest_nor->inputs.right_kind:0,nearest_nor?nearest_nor->inputs.right_mem:0);''')
+p.write_text(s)
+h=p.with_name("helper.h")
+h.write_text(h.read_text()+"\nDEF_HELPER_1(egold_literal_jump_direction, void, i32)\n")
+p=p.with_name("translate.c");s=p.read_text()
+for name in ("jump_if","jump_if_bit"):
+    marker=f"static void {name}(DisasContext *ctx, DisasCondition condition, uint32_t target) {{"
+    once(marker,marker+'''
+    if(g_strcmp0(g_getenv("EGOLD_LITERAL_BRANCH"),"1")==0){
+        unsigned category=(target>>16)!=(ctx->next_pc>>16)?3:target<ctx->next_pc?2:target>ctx->next_pc?1:3;
+        gen_helper_egold_literal_jump_direction(tcg_constant_i32(category));
+    }''')
 p.write_text(s)
