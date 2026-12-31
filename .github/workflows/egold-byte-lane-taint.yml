@@ -189,3 +189,5 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Byte lane synthetic fixture failed" }
           python egold/diagnostics/test_byte_lane_native_writers.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Native lane synthetic fixture failed" }
+          python egold/diagnostics/test_byte_lane_alias_bits.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic alias/bit fixture failed" }
