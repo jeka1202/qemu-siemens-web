@@ -106,7 +106,7 @@ static bool peripheral_write(PMB7850DSP *s,uint16_t a,uint16_t v) {
         unsigned n=a-0xe550;
         if(n==1)return true; /* measured read-only status */
         s->mod_regs[n]=v&masks[n];
-        if(!n)s->mod_regs[1]=(v&0x100)?1:0;
+        if(!n)s->mod_regs[1]=((v&0x100)||s->mod_tx)?1:0;
     } else if(a>=0xe560&&a<=0xe561) {
         unsigned n=a-0xe560;s->i2s_samples[n][s->i2s_wr[n]]=v;
         s->i2s_wr[n]=(s->i2s_wr[n]+1)&31;
@@ -115,7 +115,7 @@ static bool peripheral_write(PMB7850DSP *s,uint16_t a,uint16_t v) {
     else if(a==0xe572)s->afe_regs[2]=v&15;
     else if(a>=0xe581&&a<0xe58d) {
         unsigned n=a-0xe581;
-        if(n==0)s->bb_regs[0]=(s->bb_regs[0]&0x1e)|(v&1);
+        if(n==0){s->bb_enable=!!(v&1);if(!s->bb_enable){s->bb_active=false;s->bb_regs[0]&=~1;}}
         else if(n>=2)s->bb_regs[n]=v&0x3fff;
         /* No RF or TPU window input is invented. */
     } else if(a==0xe591)s->xbiu_low=v;
@@ -203,7 +203,8 @@ void pmb7850_dsp_reset(PMB7850DSP *s) {
     s->xbiu_ctrl=s->xbiu_low=s->xbiu_high=s->xbiu_data=0;
     memset(s->mod_regs,0,sizeof(s->mod_regs));s->mod_regs[5]=s->mod_regs[6]=0x7f;
     memset(s->bb_regs,0,sizeof(s->bb_regs));memset(s->ciph_regs,0,sizeof(s->ciph_regs));
-    s->mod_phase=s->mod_position=0;
+    s->mod_phase=s->mod_position=0;s->mod_tx=false;
+    s->bb_phase=0;s->bb_window=0;s->bb_enable=s->bb_active=false;
     /* Cold memory initialized on creation; reset does not clear RAM. */
 }
 void pmb7850_dsp_init(PMB7850DSP *s,const uint16_t *p,const uint16_t *d,uint16_t hw,
@@ -252,6 +253,34 @@ uint16_t pmb7850_dsp_sem_status(const PMB7850DSP *s,unsigned side) {
     return side<2?(uint16_t)~s->sem_owner[side]:0xffff;
 }
 
+/* GSM timer event codes from physical C60 baseband.c and tpu-events.h.
+ * No live RF is emitted; a disconnected receiver has explicit zero I/Q input. */
+void pmb7850_dsp_tpu_event(PMB7850DSP *s,unsigned code,bool receiver){
+    static const uint8_t status[]={0,2,8,16,4,8};
+    static const uint8_t start_bits[]={0,6,8,9,7,0};
+    static const uint8_t buf_start[]={0,2,8,10,5,8};
+    if(code>=1&&code<=5){
+        s->bb_window=code;
+        s->bb_active=s->bb_enable&&receiver&&(s->clock_requests&2);
+        s->bb_regs[0]=status[code]|s->bb_active;
+        if(start_bits[code])s->irq_flags[0]|=1u<<start_bits[code];
+        if(s->bb_active){s->bb_regs[1]=s->bb_regs[buf_start[code]];s->bb_phase=0;}
+    }else if(code==6){
+        unsigned old=s->bb_window;
+        if(old==1)s->irq_flags[0]|=1u<<11;
+        else if(old==4)s->irq_flags[0]|=1u<<12;
+        if(s->bb_active){
+            if(old==1)s->irq_flags[2]|=1u<<4;
+            else if(old==4)s->irq_flags[2]|=1u<<5;
+            else if(old==2)s->irq_flags[2]|=1u<<13;
+            else if(old==5)s->irq_flags[2]|=1u<<14;
+        }
+        s->bb_window=0;s->bb_active=false;s->bb_regs[0]=0;
+    }else if(code==7||code==8){
+        s->mod_tx=code==7;s->mod_regs[1]=s->mod_tx||!!(s->mod_regs[0]&0x100);
+        s->irq_flags[0]|=1u<<(code==7?5:10);
+    }else if(code==14||code==15)s->irq_flags[1]|=1u<<(code==14?4:9);
+}
 /* Clocked state derived from measured module dividers. No RF or speech
  * input is generated here; caller provides elapsed module clocks. */
 void pmb7850_dsp_advance_modules(PMB7850DSP *s,uint64_t clocks) {
@@ -292,6 +321,28 @@ void pmb7850_dsp_advance_modules(PMB7850DSP *s,uint64_t clocks) {
                 if(((s->i2s_wr[0]-s->i2s_rd[0])&31)==level&&
                    ((s->i2s_wr[1]-s->i2s_rd[1])&31)==level)s->irq_flags[0]|=0x4000;
             }
+        }
+    }
+    if(s->bb_active&&(s->clock_requests&2)&&s->bb_window>=1&&s->bb_window<=5){
+        static const uint8_t start[]={0,2,8,10,5,8},end[]={0,4,9,11,7,9};
+        unsigned w=s->bb_window;
+        uint64_t elapsed=clocks+s->bb_phase,ticks=elapsed/384;
+        s->bb_phase=elapsed%384;
+        while(ticks--&&s->bb_active){
+            uint16_t p=s->bb_regs[1],first=s->bb_regs[start[w]],last=s->bb_regs[end[w]];
+            if(first>=last||last>PMB7850_XRAM_WORDS||p<first||p>=last){
+                s->bb_active=false;s->bb_regs[0]&=~1;break;
+            }
+            for(unsigned i=0;i<2&&s->bb_active;i++){
+                s->xram[p++]=0; /* explicitly disconnected analog input */
+                if(w==1&&p==s->bb_regs[3])s->irq_flags[2]|=1;
+                if(w==4&&p==s->bb_regs[6])s->irq_flags[2]|=2;
+                if(p==last){
+                    if(w==3){s->bb_active=false;s->bb_regs[0]&=~1;s->irq_flags[2]|=1u<<3;}
+                    else p=first;
+                }
+            }
+            s->bb_regs[1]=p;
         }
     }
     if((s->clock_requests&1)&&!(s->afe_regs[2]&1)) {
