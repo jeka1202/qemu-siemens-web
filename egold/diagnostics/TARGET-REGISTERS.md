@@ -257,3 +257,7 @@ Windows Actions run [52888807158](https://github.com/jeka1202/qemu-siemens-web/a
 ### 2026-12-31 03:01 UTC — full-word source-pointer lineage
 
 Windows Actions run [52890008291](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52890008291) passed. The independent synthetic two-copy fixture confirmed preservation of the original assignment through copies and automatic increments. In the fixed public C55 FW24 specimen, the tracked terminal source category for all 14 matched reads is ALU, nine executed instructions before the first byte, with one full-word register copy and one automatic increment up to that byte, within the same observed nesting. Original image unchanged; known Wrong Software and 1632 accepted display bytes remain. The arithmetic operation is not yet identified; this is pointer formation, not proof of the error selector.
+
+### 2026-12-31 03:11 UTC — pointer calculation classified
+
+Windows Actions [52891309673](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52891309673) passed, including the synthetic arithmetic-pointer fixture. All 14 confirmed fixed-literal reads use a pointer whose last arithmetic formation is bitwise OR with an immediate operand; the tracked left origin is another ALU operation. This is consistent with an address-forming operation, not an established selection of the diagnostic. Original image unchanged and same known Wrong Software frame (1632 accepted bytes). The next experiment distinguishes first copy destination and subsequent consumption rather than repeating pointer formation tests.
