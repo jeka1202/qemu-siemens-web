@@ -68,7 +68,7 @@ static void tpu_observe(Pmb7850Tpu *s,uint32_t o,bool write){
         qemu_log_mask(LOG_GUEST_ERROR,"egold-tpu: ns=%" PRId64 " group=%u write=%u count=%" PRIu64 "\n",
             qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),group,write,n);
 }
-extern void pmb7850_mailbox_tpu_event(Object *,unsigned,bool);
+#include "../mailbox/pmb7850_oak_bridge.h"
 void pmb7850_tpu_set_mailbox(Object *obj,Object *mailbox){
     PMB7850_TPU(obj)->mailbox=mailbox;
 }
@@ -85,17 +85,18 @@ static void event_due(Pmb7850Tpu *s){
     /* A bounded table of three-word entries. Ignore stale/past or unknown
      * events; only measured code categories are forwarded. */
     for(unsigned n=0;n<171&&s->event_valid&&s->event_time<=s->count;n++){
-        if(s->event_time==s->count){
-            unsigned code=(s->event_trigger>>6)&31;
+        uint16_t time=s->event_time,trigger=s->event_trigger;
+        prefetch(s);
+        if(time==s->count){
+            unsigned code=(trigger>>6)&31;
             if((code>=1&&code<=8)||code==14||code==15){
                 uint64_t count=++s->events;
                 if(count<=4||(count&(count-1))==0)
                     qemu_log_mask(LOG_GUEST_ERROR,"egold-tpu: ns=%" PRId64 " group=3 write=1 count=%" PRIu64 "\n",
                         qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),count);
-                if(s->mailbox)pmb7850_mailbox_tpu_event(s->mailbox,code,!!(s->event_trigger&0x800));
+                if(s->mailbox)pmb7850_mailbox_tpu_event(s->mailbox,code,!!(trigger&0x800));
             }
         }
-        prefetch(s);
     }
 }
 static bool running(Pmb7850Tpu *s) {
