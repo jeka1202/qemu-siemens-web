@@ -39,7 +39,10 @@ replace("    ip->status |= CFI_INTEL_STATUS_READY | ip->end_status;",'''    if(i
             }
             j3_lock_event(ip->j3_lock_pending+2);
         }
+        if(is_failed)ip->status|=ip->j3_lock_pending==1?CFI_INTEL_STATUS_PROGRAM_ERROR:CFI_INTEL_STATUS_BLOCK_ERASE_ERROR;
         ip->j3_lock_pending=0;
+        ip->status|=CFI_INTEL_STATUS_READY;
+        return; /* not an ordinary array-program completion */
     }
     ip->status |= CFI_INTEL_STATUS_READY | ip->end_status;''')
 replace("""    CFIIntelState *chip_state = flash->cmdset_state;
