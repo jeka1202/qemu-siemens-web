@@ -42,11 +42,11 @@ struct Pmb7850Tpu {
     uint16_t event_base,event_top,ram[512];
     uint64_t counts[6],events;
     /* Public PMB7850 RFRAM window E080..E3ff, 448 words. */
-    bool rf_ram_enabled,tgerb_no_counter_reset,gp2_code11_candidate;
+    bool rf_ram_enabled,tgerb_no_counter_reset,gp2_code11_candidate,compare1_fdis_candidate;
     uint16_t rf_ram[0x380/2];
     bool rf_written[0x380/2];
-    uint64_t rf_counts[3],event_outcome[7],event_detail[40];
-    Object *mailbox,*scu;
+    uint64_t rf_counts[3],event_outcome[7],event_detail[48];
+    Object *mailbox,*scu,*itc;
     qemu_irq gp2_irq;
     uint16_t event_cursor,event_time,event_trigger,event_first_word,event_time_raw;
     bool event_valid,advancing;
@@ -77,6 +77,8 @@ static void tpu_observe(Pmb7850Tpu *s,uint32_t o,bool write){
 }
 #include "../mailbox/pmb7850_oak_bridge.h"
 unsigned c166_scu_gp2_route(Object *obj);
+bool c166_itc_tpu_compare1_enabled(Object *obj);
+void pmb7850_tpu_set_itc(Object *obj,Object *itc){PMB7850_TPU(obj)->itc=itc;}
 void pmb7850_tpu_set_scu(Object *obj,Object *scu){PMB7850_TPU(obj)->scu=scu;}
 void pmb7850_tpu_set_mailbox(Object *obj,Object *mailbox){
     PMB7850_TPU(obj)->mailbox=mailbox;
@@ -151,8 +153,20 @@ static void event_due(Pmb7850Tpu *s){
 static bool running(Pmb7850Tpu *s) {
     return (s->control & (s->measured?1:3)) != 0 && s->overflow >= 1;
 }
+static bool compare1_guest_enabled(Pmb7850Tpu *s){return s->itc&&c166_itc_tpu_compare1_enabled(s->itc);}
+static bool compare_gate(Pmb7850Tpu *s,unsigned i){
+    return (s->control&BIT(i)) || (i==1&&s->measured&&s->compare1_fdis_candidate&&(s->control&1));
+}
 static void fire(Pmb7850Tpu *s,unsigned i) {
-    if (s->control & BIT(i)) qemu_irq_pulse(s->irq[i]);
+    bool old_enabled=(s->control&BIT(i))!=0;
+    if(s->measured&&i==1){
+        bool guest_enabled=compare1_guest_enabled(s);
+        tpu_event_detail(s,old_enabled?40:guest_enabled?41:42);
+        if(!old_enabled && s->compare1_fdis_candidate && guest_enabled){
+            tpu_event_detail(s,43);qemu_irq_pulse(s->irq[1]);return;
+        }
+    }
+    if(old_enabled)qemu_irq_pulse(s->irq[i]);
 }
 
 /* Counter elapsed ticks at exactly 13/6000 ticks/ns, retaining the
@@ -199,7 +213,7 @@ static void schedule(Pmb7850Tpu *s) {
     uint32_t next=period-s->count;
     if(s->event_valid&&s->event_time>s->count&&s->event_time<period)next=MIN(next,s->event_time-s->count);
     for(unsigned i=0;i<2;i++) {
-        if((s->control&BIT(i)) && s->compare[i]>s->count &&
+        if(compare_gate(s,i) && s->compare[i]>s->count &&
            s->compare[i]<period)
             next=MIN(next,s->compare[i]-s->count);
     }
@@ -257,6 +271,7 @@ static void tpu_write(Ifx16Module *m,uint32_t offset,uint32_t value) {
     case TPU_INT1:s->compare[1]=value&0x7fff;break;
     case TPU_SKIP:
         s->skip=value;
+        if(s->measured&&value)tpu_event_detail(s,46);
         if(value)qemu_log_mask(LOG_UNIMP,"pmb7850-tpu: frame skip not implemented\n");
         break;
     case TPU_TEAPB:if(s->measured)s->event_base=value&0x1ff;break;
@@ -276,7 +291,9 @@ static void tpu_write(Ifx16Module *m,uint32_t offset,uint32_t value) {
         break;
     case TPU_CTRL:{
         bool was=running(s);
+        unsigned old_control=s->control;
         s->control=s->measured?value&3:value;
+        if(s->measured&&((old_control^s->control)&2))tpu_event_detail(s,(s->control&2)?44:45);
         if(!was && running(s)) {
             s->count=0;s->fraction=0;
             event_begin_frame(s);event_due(s);
@@ -311,7 +328,8 @@ static void tpu_reset(Object *obj,ResetType type) {
 static const Property tpu_props[]={DEFINE_PROP_BOOL("egold-measured",Pmb7850Tpu,measured,false),
     DEFINE_PROP_BOOL("egold-rfram",Pmb7850Tpu,rf_ram_enabled,false),
     DEFINE_PROP_BOOL("egold-tgerb-no-counter-reset",Pmb7850Tpu,tgerb_no_counter_reset,false),
-    DEFINE_PROP_BOOL("egold-code11-gp2",Pmb7850Tpu,gp2_code11_candidate,false)};
+    DEFINE_PROP_BOOL("egold-code11-gp2",Pmb7850Tpu,gp2_code11_candidate,false),
+    DEFINE_PROP_BOOL("egold-compare1-fdis-independent",Pmb7850Tpu,compare1_fdis_candidate,false)};
 static void tpu_class_init(ObjectClass *oc,const void *unused) {
     Ifx16ModuleClass *mc=IFX16_MODULE_CLASS(oc);
     mc->regs=&regs;mc->get_window=tpu_window;mc->read=tpu_read;mc->write=tpu_write;
