@@ -1,4 +1,4 @@
-name: C55 IFX physical SRAM component audit
+name: C55 IFX D202 capacity label cross-check
 on:
   push:
     branches: [egold-experimental]
@@ -41,18 +41,19 @@ jobs:
               img=root/'p6'
               subprocess.run(['pdftoppm','-f','6','-l','6','-singlefile','-r','600','-gray','-png',str(pdf),str(img)],check=True,timeout=40)
               im=Image.open(str(img)+'.png')
-              for rotation in (0,90,270):
-                  rot=im.rotate(rotation,expand=True)
-                  dst=root/'ocr.png';rot.save(dst)
-                  ocr=subprocess.run(['tesseract',str(dst),'stdout','--psm','11','tsv'],capture_output=True,text=True,timeout=90)
-                  rows=[]
-                  for row in csv.DictReader(io.StringIO(ocr.stdout),delimiter='\t'):
-                      tok=(row.get('text') or '').strip().upper()
-                      if not re.fullmatch(r'(?:D20[0-9]|A(?:[0-9]|1[0-9]|2[0-3])|A\([0-9:]+\)|CS[0-3]|CS[_-]?SRAM|SRAM|PSRAM|(?:K6|CY|TC|IS|HM|M68|M58|MT|HY|KM|BS|AS|AT|MB|R1|R2)[A-Z0-9._-]{4,25}|(?:128|256)K[X*]?(?:16)?|[248]MBIT)',tok):continue
-                      try:box=tuple(int(row[k]) for k in ('left','top','width','height'));conf=float(row['conf'])
-                      except (KeyError,ValueError):continue
-                      if conf>=30:rows.append((tok,*box))
-                  print('IFX memory sheet rotation',rotation,'size',rot.size,'matches',len(rows))
-                  for row in sorted(rows,key=lambda x:(x[2],x[1]))[:200]:
-                      print('part-or-pin',*row)
+              if im.size!=(7017,4959):raise SystemExit('Unexpected memory diagram geometry')
+              regions=(('part',(4200,800,5300,1030)),('left-pins',(4230,1000,4620,2200)),('right-pins',(4630,1000,5290,2200)),('designator',(4200,2100,5100,2250)))
+              for name,box in regions:
+                  crop=im.crop(box)
+                  dst=root/'crop.png';crop.save(dst)
+                  for psm in ('6','11'):
+                      ocr=subprocess.run(['tesseract',str(dst),'stdout','--psm',psm,'tsv'],capture_output=True,text=True,timeout=45)
+                      terms=[]
+                      for row in csv.DictReader(io.StringIO(ocr.stdout),delimiter='\t'):
+                          tok=(row.get('text') or '').strip().upper()
+                          if not re.fullmatch(r'(?:D20[0-9]|A(?:[0-9]|1[0-9]|2[0-3])|A\([0-9:]+\)|CS[0-3]|CS[_-]?SRAM|SRAM|PSRAM|(?:K6|CY|TC|IS|HM|M68|MT|HY|KM|BS|AS|AT|MB)[A-Z0-9._-]{4,25}|(?:128|256)K[X*]?(?:16)?|[248]MBIT)',tok):continue
+                          try:conf=float(row['conf']);xy=(int(row['left'])+box[0],int(row['top'])+box[1])
+                          except (KeyError,ValueError):continue
+                          if conf>=25:terms.append((tok,*xy,round(conf)))
+                      print('D202 label crop',name,'psm',psm,'terms',terms)
           PY
