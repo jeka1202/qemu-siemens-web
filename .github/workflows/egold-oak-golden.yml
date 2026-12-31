@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify physical TPU receive windows, modulator events and IRQ ordering
+      - name: Verify measured ICR, unsigned product and raw MOVS corrections
         shell: bash
         run: |
           set -euxo pipefail
