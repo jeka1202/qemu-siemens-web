@@ -30,6 +30,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         image=bytearray(b"\xff")*(8*1024*1024)
         marker=b"Wrong Software";offset=0x100
         image[offset:offset+len(marker)]=marker
+        image[0x80:0x82]=b"\x02\x00"
         flash=root/"synthetic.bin";flash.write_bytes(image)
         ps=set()
         while len(ps)<3:ps.add(port())
@@ -58,8 +59,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     # CALLA f340 -> CALLA f380 -> 7 reads -> RET -> RET.
                     for addr,word in [(0xf300,0x00ca),(0xf302,0xf340),
                                       (0xf304,0xf4f2),(0xf306,offset),
-                                      (0xf340,0xf4e6),(0xf342,1),(0xf344,0x013d),(0xf346,0x44f0),
-                                      (0xf348,0x00ca),(0xf34a,0xf380),(0xf34c,0x00cb)]:
+                                      (0xf340,0xf4f2),(0xf342,0x80),(0xf344,0xf5e6),(0xf346,1),
+                                      (0xf348,0x4500),(0xf34a,0x013d),(0xf34c,0x44f0),
+                                      (0xf34e,0x00ca),(0xf350,0xf380),(0xf352,0x00cb)]:
                         t(f"writew 0x{addr:x} 0x{word:x}")
                     for n in range(7):
                         t(f"writew 0x{0xf380+4*n:x} 0xf4f2")
@@ -70,10 +72,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                         raw=bytes.fromhex(rsp(gs,"g"))
                         return struct.unpack("<I",raw[32:36])[0],struct.unpack("<H",raw[8:10])[0]
                     rsp(gs,"s");first=snap()[0]
-                    rsp(gs,"s") # MOV R4,#1 sets NZ
+                    for _ in range(3):rsp(gs,"s") # NOR load, immediate, ADD
                     rsp(gs,"s");branch=snap()[0]
                     rsp(gs,"s");second=snap()[0]
-                    out["taken_branch_skips_instruction"]=branch==0xf348
+                    out["taken_branch_skips_instruction"]=branch==0xf34e
                     out["nested_calls_execute"]=first==0xf340 and second==0xf380
                     got=[]
                     for _ in range(7):
@@ -81,7 +83,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     out["word_reads_match"]=b"".join(x.to_bytes(2,"little") for x in got)==marker
                     rsp(gs,"s");ret1=snap()[0]
                     rsp(gs,"s");ret2=snap()[0]
-                    out["nested_returns_execute"]=ret1==0xf34c and ret2==0xf304
+                    out["nested_returns_execute"]=ret1==0xf352 and ret2==0xf304
                     rsp(gs,"s") # outside both call frames, one final literal word
                     q.call("quit")
             finally:
@@ -106,7 +108,12 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         for line in logpath.read_text(errors="replace").splitlines():
             m=re.fullmatch(r"egold-public-literal-branch ns=(-?\d+) rank=(\d+) found=([01]) gap=(\d+) code=(\d+) taken=([01]) flag_gap=(\d+) flag_class=(\d+) flag_mem=(\d+) mask=(\d+)",line)
             if m:branches.append(tuple(map(int,m.groups())))
-        out["exact_preceding_branch"]=len(branches)==2 and branches[0][1:]==(1,1,1,4,1,1,1,0,1) and branches[1][1]==2 and branches[1][2]==0
+        out["exact_preceding_branch"]=len(branches)==2 and branches[0][1:]==(1,1,1,4,1,1,3,0,2) and branches[1][1]==2 and branches[1][2]==0
+        inputs=[]
+        for line in logpath.read_text(errors="replace").splitlines():
+            m=re.fullmatch(r"egold-public-literal-branch-operands ns=(-?\d+) rank=(\d+) op=(\d+) left=(\d+) leftmem=(\d+) right=(\d+) rightmem=(\d+)",line)
+            if m:inputs.append(tuple(map(int,m.groups())))
+        out["exact_predecessor_operand_categories"]=len(inputs)==1 and inputs[0][1:]==(1,1,3,1,1,0)
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
     print(json.dumps(out,indent=2))
     assert out and all(v is True for v in out.values()),"Literal observer fixture failed"
