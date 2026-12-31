@@ -60,6 +60,7 @@ jobs:
           python3 egold/nor/apply_j3_legacy_lock.py qemu-src
           python3 egold/nor/apply_st_lw064d_lock.py qemu-src
           python3 egold/diagnostics/apply_st_shutdown_observation.py qemu-src
+          python3 egold/diagnostics/apply_c55_board_observe.py qemu-src
           python3 egold/nor/apply_st_lw064d_timing.py qemu-src
           python3 egold/nor/apply_first_buffer_verify.py qemu-src
           python3 egold/nor/apply_st_x16_signature.py qemu-src
@@ -268,8 +269,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ST fixed upper command observation fixture failed" }
           python egold/nor/test_st_lw064d_timing.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Exact ST timing fixture failed" }
+          python egold/diagnostics/test_c55_board_observe.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Exact board access fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Compare x16 signature routing and ordinary first program on the unchanged reference
+      - name: Observe actual C55 board inputs with corrected ST signature decoder
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -301,7 +304,8 @@ jobs:
             $env:EGOLD_ST_SHUTDOWN_OBSERVE='1'
             $env:EGOLD_NOR_SIGNATURE_TRACE='1'
             $env:EGOLD_ST_LW064D_T192='0'
-            foreach ($mode in @('intel','st-control','st-x16')) {
+            $env:EGOLD_C55_BOARD_OBSERVE='1'
+            foreach ($mode in @('st-x16')) {
             $env:EGOLD_ST_X16_SIGNATURE=if ($mode -eq 'st-x16') {'1'} else {'0'}
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -321,6 +325,8 @@ jobs:
             Write-Output "NaturalExit=$($s.process_exited) CleanExit=$($s.exit_code -eq 0)"
             Write-Output ($s.signature_trace|ConvertTo-Json -Depth 5 -Compress)
             Write-Output ($nor|ConvertTo-Json -Depth 5 -Compress)
+            if (!$s.native_c55_board_access.enabled) { throw 'Board observer missing' }
+            Write-Output ($s.native_c55_board_access|ConvertTo-Json -Depth 5 -Compress)
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
