@@ -42,11 +42,12 @@ struct Pmb7850Tpu {
     uint16_t event_base,event_top,ram[512];
     uint64_t counts[6],events;
     /* Public PMB7850 RFRAM window E080..E3ff, 448 words. */
-    bool rf_ram_enabled,tgerb_no_counter_reset;
+    bool rf_ram_enabled,tgerb_no_counter_reset,gp2_code11_candidate;
     uint16_t rf_ram[0x380/2];
     bool rf_written[0x380/2];
-    uint64_t rf_counts[3],event_outcome[7],event_detail[36];
-    Object *mailbox;
+    uint64_t rf_counts[3],event_outcome[7],event_detail[40];
+    Object *mailbox,*scu;
+    qemu_irq gp2_irq;
     uint16_t event_cursor,event_time,event_trigger,event_first_word,event_time_raw;
     bool event_valid,advancing;
 };
@@ -75,6 +76,8 @@ static void tpu_observe(Pmb7850Tpu *s,uint32_t o,bool write){
             qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),group,write,n);
 }
 #include "../mailbox/pmb7850_oak_bridge.h"
+unsigned c166_scu_gp2_route(Object *obj);
+void pmb7850_tpu_set_scu(Object *obj,Object *scu){PMB7850_TPU(obj)->scu=scu;}
 void pmb7850_tpu_set_mailbox(Object *obj,Object *mailbox){
     PMB7850_TPU(obj)->mailbox=mailbox;
 }
@@ -123,6 +126,16 @@ static void event_due(Pmb7850Tpu *s){
             if(trigger&0x3f)tpu_event_detail(s,33);
             if(raw_time&0x8000)tpu_event_detail(s,34);
             if(trigger&0xf000)tpu_event_detail(s,35);
+            /* Hypothesis only: the sole remaining decoder class 11 may
+             * drive the documented PMB7850 TPU INT_GP2 input of SCU EXI6.
+             * Never inject an interrupt without the normal enabled B route. */
+            if(code==11&&s->scu){
+                unsigned route=c166_scu_gp2_route(s->scu);
+                tpu_event_detail(s,36+route);
+                if(s->gp2_code11_candidate&&route==1){
+                    tpu_event_detail(s,39);qemu_irq_pulse(s->gp2_irq);
+                }
+            }
             if((code>=1&&code<=8)||code==14||code==15){
                 tpu_event_outcome(s,0);
                 uint64_t count=++s->events;
@@ -280,6 +293,7 @@ static void tpu_init(Object *obj) {
     Pmb7850Tpu *s=PMB7850_TPU(obj);
     s->timer=timer_new_ns(QEMU_CLOCK_VIRTUAL,callback,s);
     qdev_init_gpio_out_named(DEVICE(obj),s->irq,"irq",2);
+    qdev_init_gpio_out_named(DEVICE(obj),&s->gp2_irq,"GP2",1);
 }
 static void tpu_reset(Object *obj,ResetType type) {
     Pmb7850Tpu *s=PMB7850_TPU(obj);
@@ -296,7 +310,8 @@ static void tpu_reset(Object *obj,ResetType type) {
 }
 static const Property tpu_props[]={DEFINE_PROP_BOOL("egold-measured",Pmb7850Tpu,measured,false),
     DEFINE_PROP_BOOL("egold-rfram",Pmb7850Tpu,rf_ram_enabled,false),
-    DEFINE_PROP_BOOL("egold-tgerb-no-counter-reset",Pmb7850Tpu,tgerb_no_counter_reset,false)};
+    DEFINE_PROP_BOOL("egold-tgerb-no-counter-reset",Pmb7850Tpu,tgerb_no_counter_reset,false),
+    DEFINE_PROP_BOOL("egold-code11-gp2",Pmb7850Tpu,gp2_code11_candidate,false)};
 static void tpu_class_init(ObjectClass *oc,const void *unused) {
     Ifx16ModuleClass *mc=IFX16_MODULE_CLASS(oc);
     mc->regs=&regs;mc->get_window=tpu_window;mc->read=tpu_read;mc->write=tpu_write;
