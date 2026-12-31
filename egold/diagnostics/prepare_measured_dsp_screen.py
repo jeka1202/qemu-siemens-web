@@ -782,5 +782,31 @@ s=s.replace(a,'''                def cgurst_summary(rows):
 a='"native_tpu_frame_clock":report.get("native_tpu_frame_clock",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_cgurstat":report.get("native_cgurstat",{}),',1)
+
+# Fixed ordinary MCU accesses to unmodeled control-range groups.
+a="tpu_frame_clocks=[];cgurst_events=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";tpu_control_gap=[]",1)
+a="                            if cr:cgurst_events.append(tuple(map(int,cr.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            tcg_gap=re.fullmatch(r"egold-tpu-control-gap ns=(-?\d+) group=([0-5]) write=([01]) count=(\d+)\s*",line)
+                            if tcg_gap:tpu_control_gap.append(tuple(map(int,tcg_gap.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def tpu_gap_summary(rows):
+                    out={}
+                    names=("early_a","early_b","early_c","middle_a","middle_b","late")
+                    for _,group,write,count in rows:
+                        key=names[group]+("_write" if write else "_read")
+                        out[key]=max(out.get(key,0),count)
+                    return out
+                gap_before=[row for row in tpu_control_gap if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_tpu_control_gap"]={"enabled":os.environ.get("EGOLD_TPU_CONTROL_GAP")=="1","all_lower_bounds":tpu_gap_summary(tpu_control_gap),"before_first_error_sample_lower_bounds":tpu_gap_summary(gap_before)}
+'''+a,1)
+a='"native_cgurstat":report.get("native_cgurstat",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_tpu_control_gap":report.get("native_tpu_control_gap",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
