@@ -79,15 +79,12 @@ void HELPER(egold_p7_bit_test)(uint32_t bit){
 '''
     p.write_text(s)
     p=root/"target/c166/translate.c";s=p.read_text()
-    a='''static DisasCondition test_bit_operand(DisasContext *ctx, uint32_t bitoff, uint32_t bit, TCGCond cond) {
-    return test_flag(cond, extract_bit(load_short(ctx, decode_bitoff(ctx, bitoff)), bit));
-}'''
-    b='''static DisasCondition test_bit_operand(DisasContext *ctx, uint32_t bitoff, uint32_t bit, TCGCond cond) {
-    ShortOperand operand=decode_bitoff(ctx,bitoff);
-    if(!operand.is_gpr && operand.addr==0xffd0 && g_strcmp0(g_getenv("EGOLD_C55_BOARD_OBSERVE"),"1")==0)
-        gen_helper_egold_p7_bit_test(tcg_constant_i32(bit));
-    return test_flag(cond, extract_bit(load_short(ctx, operand), bit));
-}'''
+    # Preserve the original return expression for the existing CPU diagnostic patch.
+    a="static DisasCondition test_bit_operand(DisasContext *ctx, uint32_t bitoff, uint32_t bit, TCGCond cond) {"
+    b=a+'''
+    ShortOperand p7_probe=decode_bitoff(ctx,bitoff);
+    if(!p7_probe.is_gpr && p7_probe.addr==0xffd0 && g_strcmp0(g_getenv("EGOLD_C55_BOARD_OBSERVE"),"1")==0)
+        gen_helper_egold_p7_bit_test(tcg_constant_i32(bit));'''
     assert s.count(a)==1
     p.write_text(s.replace(a,b,1))
 if __name__=="__main__":
