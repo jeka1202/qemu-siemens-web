@@ -912,5 +912,27 @@ s=s.replace(a,'''                def output_enable_summary(rows):
 a='"native_lpsa_sccu":report.get("native_lpsa_sccu",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_lpsa_afc_enable":report.get("native_lpsa_afc_enable",{}),',1)
+
+# Differential invocation comparison, bounded fixed categories only.
+a="lpsa_sccu=[];lpsa_afc_enable=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";invocation_diff=[]",1)
+a="                            if lae:lpsa_afc_enable.append(tuple(map(int,lae.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            ivd=re.fullmatch(r"egold-literal-invocation-diff ns=(-?\d+) rank=(\d+) complete_same=(\d+) diverged=(\d+) prefix=(\d+) mask=(\d+) current_count=(\d+) current_truncated=([01]) prior_truncated=([01])\s*",line)
+                            if ivd:invocation_diff.append(tuple(map(int,ivd.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def invocation_diff_summary(rows):
+                    names=("nor","ram","io_or_unassigned","mixed_or_unknown","possible_idchip")
+                    return [{"rank":rank,"completed_same_routine":same,"opposite_branch_after_matching_prefix":diverged,"longest_matching_conditional_prefix":prefix,"current_branch_origin_categories":[name for i,name in enumerate(names,1) if mask&(1<<i)],"active_branch_count":count,"active_truncated":bool(trunc),"prior_truncated":bool(prior)} for _,rank,same,diverged,prefix,mask,count,trunc,prior in rows]
+                ivd_before=[row for row in invocation_diff if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_literal_invocation_diff"]={"enabled":os.environ.get("EGOLD_LITERAL_INVOCATION_DIFF")=="1","before_first_error_sample":invocation_diff_summary(ivd_before),"all":invocation_diff_summary(invocation_diff)}
+'''+a,1)
+a='"native_lpsa_afc_enable":report.get("native_lpsa_afc_enable",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_literal_invocation_diff":report.get("native_literal_invocation_diff",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
