@@ -277,7 +277,7 @@ jobs:
           python egold/hardware/test_tpu_rfram.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU RF RAM fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Classify remaining TPU decoder events and control field presence
+      - name: Check firmware-selected EXI6 route for remaining TPU class 11
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -313,10 +313,11 @@ jobs:
             $env:EGOLD_C55_RX_IDLE_PEER='0'
             $env:EGOLD_TPU_RF_OBSERVE='1'
             $env:EGOLD_TPU_RFRAM='0'
-            $tgerbLive=$false
-            foreach ($mode in @('st-x16')) {
-            if ($mode -eq 'st-x16-tgerb' -and !$tgerbLive) { Write-Output 'TGERB comparison skipped: no live bit0 write before error'; continue }
-            $env:EGOLD_TPU_TGERB_NO_RESET=if ($mode -eq 'st-x16-tgerb') {'1'} else {'0'}
+            $env:EGOLD_TPU_TGERB_NO_RESET='0'
+            $gp2Selected=$false
+            foreach ($mode in @('st-x16','st-x16-gp2')) {
+            if ($mode -eq 'st-x16-gp2' -and !$gp2Selected) { Write-Output 'GP2 comparison skipped: direct SCU EXI6 B edge not enabled'; continue }
+            $env:EGOLD_TPU_CODE11_GP2=if ($mode -eq 'st-x16-gp2') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -342,8 +343,8 @@ jobs:
             Write-Output ("TPU-RF="+($s.native_tpu_rf|ConvertTo-Json -Depth 5 -Compress))
             if ($mode -eq 'st-x16') {
               $bounds=$s.native_tpu_rf.before_first_error_sample_lower_bounds
-              $tgerbLive=($s.known_error_frame_seen -and $bounds.tgerb_live_bit0_write -ge 1)
-              Write-Output "TGERBLive=$tgerbLive"
+              $gp2Selected=($s.known_error_frame_seen -and $bounds.code11_exi6_direct_b_enabled -ge 1)
+              Write-Output "GP2Selected=$gp2Selected"
             }
             }
           } finally {
