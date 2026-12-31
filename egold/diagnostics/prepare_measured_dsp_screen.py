@@ -960,5 +960,31 @@ s=s.replace(a,'''                def dsp_startup_summary(rows):
 a='"native_literal_invocation_diff":report.get("native_literal_invocation_diff",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_dsp_startup_path":report.get("native_dsp_startup_path",{}),',1)
+
+# Fixed public CRC accelerator interface categories; key slots excluded.
+a="invocation_diff=[];dsp_startup_path=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";gea_crc=[]",1)
+a="                            if dsp_sp:dsp_startup_path.append(tuple(map(int,dsp_sp.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            gea=re.fullmatch(r"egold-gea-crc ns=(-?\d+) category=([0-9]|1[0-6]) count=(\d+)\s*",line)
+                            if gea:gea_crc.append(tuple(map(int,gea.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def gea_crc_summary(rows):
+                    out={}
+                    names=("control_read","control_write","input_read","input_write","output_read","output_write","fcs_read","fcs_write","polynomial_read","polynomial_write","neither_crc_nor_cipher","crc_only","cipher_only","crc_and_cipher","partial_control_write","initialization_requested","word_input_selected")
+                    for _,cat,count in rows:
+                        key=names[cat]
+                        out[key]=max(out.get(key,0),count)
+                    return out
+                gea_before=[row for row in gea_crc if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_gea_crc"]={"enabled":os.environ.get("EGOLD_GEA_CRC_OBSERVE")=="1","before_first_error_sample_lower_bounds":gea_crc_summary(gea_before),"all_lower_bounds":gea_crc_summary(gea_crc)}
+'''+a,1)
+a='"native_dsp_startup_path":report.get("native_dsp_startup_path",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_gea_crc":report.get("native_gea_crc",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
