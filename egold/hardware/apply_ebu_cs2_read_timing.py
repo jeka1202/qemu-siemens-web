@@ -45,7 +45,7 @@ unsigned egold_ebu_cs2_word_read_cycles(Object *soc, uint32_t addr) {
     p.write_text(s+"\nDEF_HELPER_2(egold_ebu_cs2_word_read, void, env, i32)\n")
     path="target/c166/op_helper.c"
     marker='#include "qemu/main-loop.h"'
-    edit(path,marker,marker+'\n#include "system/address-spaces.h"\n#include "system/memory.h"\n#include "qemu/rcu.h"\n#include "qemu/log.h"\n#include "qemu/timer.h"')
+    edit(path,marker,marker+'\n#include "exec/translation-block.h"\n#include "system/address-spaces.h"\n#include "system/memory.h"\n#include "qemu/rcu.h"\n#include "qemu/log.h"\n#include "qemu/timer.h"')
     marker="#define MUL_STEPS 5"
     edit(path,marker,r'''unsigned egold_ebu_cs2_word_read_cycles(Object *soc, uint32_t addr);
 void HELPER(egold_ebu_cs2_word_read)(CPUC166State *env,uint32_t addr) {
