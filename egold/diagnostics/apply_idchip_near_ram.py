@@ -46,6 +46,7 @@ static void literal_ram_note(MemoryRegion *mr,hwaddr off,unsigned writer,unsigne
     once('''if(mr&&memory_region_is_ram(mr)&&!memory_region_is_romd(mr))literal_ram_note(mr,xlat,writer,source);''','''if(mr&&memory_region_is_ram(mr)&&!memory_region_is_romd(mr))literal_ram_note(mr,xlat,writer,source,follow,ram_store_reg_seen==3?4:ram_store_reg_seen==2?1:writer==1?0:writer==2?2:3);''')
     # Preserve prior origin behaviour; reserve helper argument 2 for explicit PUSH.
     once("    ram_store_reg_seen=1;\n    if(!byte)literal_input_kind", "    if(byte==3){if(ram_store_reg_seen!=2)ram_store_reg_seen=3;return;}\n    ram_store_reg_seen=byte==2?2:1;\n    if(byte!=1)literal_input_kind")
+    once("if(ram_store_reg_seen){writer=1;source=ram_store_reg_source;}","if(ram_store_reg_seen==1||ram_store_reg_seen==2){writer=1;source=ram_store_reg_source;}")
     p.write_text(s)
     p=root/"target/c166/translate.c";s=p.read_text()
     once("""static bool trans_PUSH(DisasContext *ctx, arg_PUSH *a) {
