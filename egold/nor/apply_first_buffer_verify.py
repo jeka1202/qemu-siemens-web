@@ -71,10 +71,26 @@ static void egold_verify_array_read(CFIFlashPart *p,uint32_t offset,uint32_t siz
 '''+a+'''
     bool observe=egold_verify_is_target(p,offset) && size==2;
     uint16_t old=observe?(uint16_t)cfi_flash_array_read(p,offset,2):0;
+    /* Bounded ordinary data integrity observation for all ST array programs.
+     * Only booleans and counts are emitted; no offsets or words. */
+    static unsigned ordinary_program_count;
+    bool all_observe=g_strcmp0(g_getenv("EGOLD_ST_ALL_PROGRAM_VERIFY"),"1")==0 &&
+        p->flash->vid==0x0020 && p->flash->pid[0]==0x0017 && (size==1||size==2) && ordinary_program_count<8192;
+    uint32_t all_old=all_observe?cfi_flash_array_read(p,offset,size):0;
 ''',1)
     a="    cfi_flash_array_changed(p, offset, size);\n}"
     assert s.count(a)==1
-    s=s.replace(a,'''    if(observe){
+    s=s.replace(a,'''    if(all_observe){
+        uint32_t mask=size==1?0xff:0xffff;
+        uint32_t req=value&mask,after=size==1?data[offset]:lduw_le_p(data+offset);
+        ordinary_program_count++;
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-ordinary-program ns=%" PRId64 " size=%u exact=%u impossible=%u bad_and=%u\\n",
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),size,after==req,(all_old&req)!=req,after!=(all_old&req));
+        if(ordinary_program_count==8192)
+            qemu_log_mask(LOG_GUEST_ERROR,"egold-ordinary-program-limit\\n");
+    }
+    if(observe){
         uint16_t after=lduw_le_p(data+offset);
         uint16_t requested=(uint16_t)value;
         egold_verify_committed++;
