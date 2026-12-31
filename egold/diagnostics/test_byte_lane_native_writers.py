@@ -97,6 +97,13 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     out["count_decreased_once"]=int(t("readw 0xfec0").split()[1],16)&255==1
                     if rsp(gs,"z0,f342,2")!="OK":raise RuntimeError("remove fixture breakpoint")
                     print("Synthetic PEC prefix:", {k:v for k,v in out.items()}, flush=True)
+                    # PEC has already completed. Keep the CPU comparisons isolated
+                    # from subsequent GPT requests and debugger resume state.
+                    # This is only the synthetic fixture, not a guest boot override.
+                    saved=bytes.fromhex(rsp(gs,"g"))
+                    reg(0x11,int.from_bytes(saved[36:38],"little")&~0x0800)
+                    reg(0x10,0xf342,4)
+                    out["post_pec_setup_still_at_start"]=struct.unpack("<I",bytes.fromhex(rsp(gs,"g"))[32:36])[0]==0xf342
                     completed=0
                     for index,expected in enumerate(ends):
                         try:
@@ -106,7 +113,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                             print("Synthetic post-PEC step timeout:",index,flush=True)
                             break
                         if struct.unpack("<I",data[32:36])[0]!=expected:
-                            print("Synthetic post-PEC step divergence:",index,flush=True)
+                            observed=struct.unpack("<I",data[32:36])[0]
+                            print("Synthetic post-PEC step divergence:",index,
+                                  "unchanged" if observed==(0xf342 if index==0 else ends[index-1]) else
+                                  "low-vector" if observed<0x1000 else "other",flush=True)
                             break
                         completed+=1
                     print("Synthetic post-PEC steps completed:",completed,flush=True)
