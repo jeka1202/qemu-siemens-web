@@ -66,6 +66,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                         (0xf8c2,0xf3d0), # MOVBZ R8, RAM
                         (0xf846,0x0002), # CMP R8, #2
                         (0x002d,),
+                        (0xf266,0xffff), # AND R2, #ffff (C/V constant)
+                        (0x008d,),       # JMPR C, constant flag origin
+                        (0x004d,),       # JMPR V, constant flag origin
+                        (0x003d,),       # JMPR NZ, data-derived
+                        (0x003d,),
                         (0xf2e6,0x0000), # MOV R2, #0
                         (0xf447,0x0000), # CMPB byte 4, #0
                         (0x002d,),
@@ -85,7 +90,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     out["all_instructions_completed"]=all(a[0]==b for a,b in zip(reports,ends))
                     out["low_byte_data_and_high_byte_independent"]=reports[1][1][2]==0x1202
                     out["ram_roundtrip_zero_extend"]=reports[7][1][8]==2
-                    out["word_overwrite_clears_value"]=reports[10][1][2]==0
+                    out["logic_preserves_data_but_not_constant_flag_labels"]=reports[10][1][2]==0x1202
+                    out["word_overwrite_clears_value"]=reports[15][1][2]==0
                     q.call("quit")
             finally:
                 if proc.poll() is None:
@@ -99,7 +105,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
             if m:events.append((int(m[2]),int(m[3])))
         # No NOR in untouched high byte, NOR in two low/extended conditions,
         # no stale NOR after full word overwrite. Only fixed source masks.
-        out["exact_byte_lane_provenance"]=events==[(64,1),(65,1),(65,2),(64,2)]
+        out["exact_byte_lane_provenance"]=events==[(64,1),(65,1),(65,2),(0,1),(0,2),(65,4),(64,2)]
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
         print("Synthetic lane categories:",events)
     print(json.dumps(out,indent=2))
