@@ -19,7 +19,7 @@ def qtest(sock):
         return reply
     return call
 
-def verify(binary, board):
+def verify(binary, board, ordinary):
     mib=8;pid=0x0017;wide_commands=pcl_gate=protection_fixture=ordinary_buffer_fixture=False
     report = {"mib": mib, "pid": hex(pid), "synthetic": True,
               "upper_address_line_strapped_low": True,"wide_commands":wide_commands,"pcl_gate":pcl_gate,"protection_fixture":protection_fixture}
@@ -67,6 +67,7 @@ pins = {{
                "-qtest", f"tcp:127.0.0.1:{tp},server=on,wait=off"]
         category_log=root/"category.log"
         env=os.environ.copy();env.pop("EGOLD_DISPLAY_NOR_CATEGORIES",None)
+        env["EGOLD_ST_LW064D_ORDINARY"]="1" if ordinary else "0"
         if ordinary_buffer_fixture:
             if protection_fixture or pcl_gate:raise ValueError("ordinary synthetic fixture only")
             env["EGOLD_DISPLAY_NOR_CATEGORIES"]="1"
@@ -99,6 +100,39 @@ pins = {{
                         b"PRI11"+bytes.fromhex("CE 00 00 00 01 01 00 33 00 01 80 00 03 03 03 00"))
                     writew(base,0xff)
                     report["ordinary_array_restored"]=[readw(base+0x100),readw(base+0x102)]==[0x1234,0x5678]
+                    if ordinary:
+                        addr=base+0x200
+                        # N=16 would request seventeen words, illegal in x16.
+                        writew(addr,0xe8)
+                        writew(addr,16)
+                        assert readw(addr)&0xb0==0xb0
+                        writew(addr,0x50);writew(addr,0xff)
+                        assert readw(addr)==0xffff
+                        report["oversize_buffer_rejected"]=True
+
+                        # Two words crossing an aligned 32-byte buffer.
+                        writew(addr,0xe8);writew(addr,1)
+                        writew(addr+30,0x1234);writew(addr+32,0x5678)
+                        assert readw(addr)&0xb0==0xb0
+                        writew(addr,0x50);writew(addr,0xff)
+                        assert readw(addr+30)==0xffff and readw(addr+32)==0xffff
+                        report["cross_page_buffer_rejected"]=True
+
+                        # Sparse valid writes inside the same aligned page:
+                        # the setup address can be anywhere in the block.
+                        writew(addr,0xe8);writew(addr,1)
+                        writew(addr+4,0x1357);writew(addr+30,0x2468)
+                        writew(addr,0xd0)
+                        prior=readw(addr)
+                        assert not prior&0x80
+                        writew(addr,0xff)
+                        assert readw(base+0x100)==prior and prior!=0x1234
+                        report["busy_array_ignored"]=True
+                        q.call("cont");time.sleep(.04);q.call("stop")
+                        assert readw(addr)&0xb0==0x80
+                        writew(addr,0xff)
+                        assert readw(addr+4)==0x1357 and readw(addr+30)==0x2468
+                        report["same_page_sparse_program_verified"]=True
                     q.call("quit")
             finally:
                 if proc.poll() is None:
@@ -111,4 +145,5 @@ pins = {{
 
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path)
-    a=p.parse_args();verify(a.qemu,a.board)
+    p.add_argument("--ordinary",action="store_true")
+    a=p.parse_args();verify(a.qemu,a.board,a.ordinary)
