@@ -277,7 +277,7 @@ jobs:
           python egold/hardware/test_tpu_rfram.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU RF RAM fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Check firmware-selected EXI6 route for remaining TPU class 11
+      - name: Verify all ordinary ST flash programs before the original error
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -312,10 +312,11 @@ jobs:
             $env:EGOLD_C55_BOARD_OBSERVE='1'
             $env:EGOLD_C55_RX_IDLE_PEER='0'
             $env:EGOLD_TPU_RF_OBSERVE='1'
+            $env:EGOLD_ST_ALL_PROGRAM_VERIFY='1'
             $env:EGOLD_TPU_RFRAM='0'
             $env:EGOLD_TPU_TGERB_NO_RESET='0'
             $gp2Selected=$false
-            foreach ($mode in @('st-x16','st-x16-gp2')) {
+            foreach ($mode in @('st-x16')) {
             if ($mode -eq 'st-x16-gp2' -and !$gp2Selected) { Write-Output 'GP2 comparison skipped: direct SCU EXI6 B edge not enabled'; continue }
             $env:EGOLD_TPU_CODE11_GP2=if ($mode -eq 'st-x16-gp2') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
@@ -341,6 +342,8 @@ jobs:
             Write-Output ($s.native_c55_board_access|ConvertTo-Json -Depth 5 -Compress)
             if (!$s.native_tpu_rf.enabled) { throw 'TPU RF observer missing' }
             Write-Output ("TPU-RF="+($s.native_tpu_rf|ConvertTo-Json -Depth 5 -Compress))
+            if (!$s.native_st_all_programs.enabled) { throw "Ordinary array program observer missing" }
+            Write-Output ("All-ordinary-programs="+($s.native_st_all_programs|ConvertTo-Json -Depth 5 -Compress))
             if ($mode -eq 'st-x16') {
               $bounds=$s.native_tpu_rf.before_first_error_sample_lower_bounds
               $gp2Selected=($s.known_error_frame_seen -and $bounds.code11_exi6_direct_b_enabled -ge 1)
