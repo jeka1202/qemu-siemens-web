@@ -59,6 +59,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
         a=re.search(r"egold-first-buffer-start words=(\d+) planned_ns=(\d+)",logged)
         b=re.search(r"egold-first-buffer-complete polls=(\d+) duration_ns=(\d+) last_busy_gap_ns=(-?\d+)",logged)
         out["exact_buffer_observation"]=bool(a and b and tuple(map(int,a.groups()))==(16,duration) and tuple(map(int,b.groups()))==(2,duration,1))
+        before=[int(x) for x in re.findall(r"egold-before-first-buffer category=([0-9])",logged)]
+        out["exact_before_buffer_observation"]=before==[6,3,7]+[9]*18
         out["exact_after_buffer_observation"]=[int(x) for x in re.findall(r"egold-after-first-buffer category=([0-9])",logged)]==[0,3]
         inv=re.search(r"egold-first-buffer-invariant targets=(\d+) committed=(\d+) exact=(\d+) impossible=(\d+) bad_and=(\d+)",logged)
         out["exact_program_invariant"]=bool(inv and tuple(map(int,inv.groups()))==(16,16,16,0,0))
