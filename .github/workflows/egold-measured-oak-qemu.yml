@@ -25,6 +25,20 @@ jobs:
           path: qemu-src
           fetch-depth: 1
           persist-credentials: false
+      - name: Obtain measured upstream CAPCOM source
+        uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/qemu-pmb887x
+          ref: 3772a1321a1bb34a29f39d3caee3bcb453e29f49
+          path: upstream-capcom
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            hw/ifx/capcom
+            hw/ifx16/cgu
+            hw/ifx16/soc/chips.c
+            include/hw/ifx/mod16-regs.h
+          sparse-checkout-cone-mode: false
       - name: Obtain pinned C60 board and toolchain recipe
         run: |
           mkdir -p cross
@@ -40,7 +54,7 @@ jobs:
           python3 egold/nor/apply_j3_busy_array.py qemu-src
           python3 egold/nor/apply_j3_buffer_bounds.py qemu-src
           # Native EBU A22/A23 are now present in the pinned source.
-          python3 egold/hardware/apply_cc7.py qemu-src
+          python3 egold/capcom/apply_upstream_capcom.py qemu-src upstream-capcom
           # Native CPU now handles measured SCXT SP after push.
           # Native SCU external interrupt routing is already implemented upstream.
           # Native AMD PRI 1.3 LV128ML supersedes the local chip and read-alias hypotheses.
@@ -51,8 +65,6 @@ jobs:
           python3 egold/mailbox/apply_mailbox.py qemu-src
           # Native PMB7850 I2C and D0950 replace the experimental TWI shadow.
           python3 egold/keypad/apply_keypad.py qemu-src
-          python3 egold/capcom/apply_capcom.py qemu-src
-          python3 egold/capcom/apply_capcom2_candidate.py qemu-src
           python3 egold/lcd/apply_lcd.py qemu-src cross/siemens-c60.toml
           python3 egold/lcd/apply_pcf8812.py qemu-src cross/siemens-c60.toml
           python3 egold/diagnostics/apply_cpu_status.py qemu-src
@@ -168,7 +180,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify measured TPU event engine and original Mask ROM integration
+      - name: Verify measured upstream CAPCOM and original Mask ROM integration
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -180,7 +192,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Legacy and synthetic bridge failed" }
           python egold/diagnostics/test_measured_oak_qemu.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "Original Mask ROM live QEMU boot failed" }
-      - name: Compare original C55 MCU PLL off and optional 52 MHz clock
+      - name: Observe original C55 with measured upstream CAPCOM
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -194,10 +206,10 @@ jobs:
             $env:EGOLD_REAL_DSP_DATA=(Resolve-Path upstream-dsp/rom/dsp/1203-data-rom.bin).Path
             python egold/diagnostics/prepare_measured_dsp_screen.py
             if ($LASTEXITCODE -ne 0) { throw "Screen observer preparation failed" }
-            foreach ($mode in @('0','1')) {
+            foreach ($mode in @('0')) {
             $env:EGOLD_CGU_PLL52=$mode
             Write-Output "PLL52 candidate=$mode"
-            python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --capcom2-start-reload --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
+            python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
             if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
             $s=(Get-Content "measured-dsp-screen-$mode.json" -Raw|ConvertFrom-Json)[0]
             if (!$s.unchanged_image -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Original changed" }
