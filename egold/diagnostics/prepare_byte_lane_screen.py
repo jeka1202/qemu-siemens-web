@@ -11,36 +11,41 @@ def once(a,b):
     assert s.count(a)==1,(a,s.count(a))
     s=s.replace(a,b,1)
 once("dsp_public_service=[];capcom_stopped=[]",
-     "dsp_public_service=[];capcom_stopped=[];lane_conditions=[];lane_bit_conditions=[];lane_control=[];lane_detail=[];lane_capacity=[]")
+     "dsp_public_service=[];capcom_stopped=[];lane_conditions=[];lane_bit_conditions=[];lane_control=[];lane_detail=[];lane_capacity=[];lane_shadow_capacity=[]")
 a="                            if cps:capcom_stopped.append(tuple(map(int,cps.groups())))"
 once(a,a+r'''
                             lane=re.fullmatch(r"egold-lane-cond ns=(-?\d+) classes=(\d+) count=(\d+)\s*",line)
                             if lane:
                                 row=tuple(map(int,lane.groups()))
-                                if row[1]<128:lane_conditions.append(row)
+                                if row[1]<256:lane_conditions.append(row)
                             lane_bit=re.fullmatch(r"egold-lane-bit-cond ns=(-?\d+) classes=(\d+) count=(\d+)\s*",line)
                             if lane_bit:
                                 row=tuple(map(int,lane_bit.groups()))
-                                if row[1]<128:lane_bit_conditions.append(row)
+                                if row[1]<256:lane_bit_conditions.append(row)
                             ctl=re.fullmatch(r"egold-lane-control ns=(-?\d+) event=(\d+) forward=(\d+) forward_classes=(\d+) calls=(\d+) call_classes=(\d+) overflow=(\d+)\s*",line)
                             if ctl:
                                 row=tuple(map(int,ctl.groups()))
-                                if len(lane_control)<16 and 1<=row[1]<=16 and row[3]<128 and row[5]<128:
+                                if len(lane_control)<16 and 1<=row[1]<=16 and row[3]<256 and row[5]<256:
                                     lane_control.append(row)
                             lcdetail=re.fullmatch(r"egold-lane-control-detail ns=(-?\d+) event=(\d+) relation=([0-2]) kind=([0-1]) classes=(\d+) count=(\d+)\s*",line)
                             if lcdetail:
                                 row=tuple(map(int,lcdetail.groups()))
-                                if len(lane_detail)<12288 and 1<=row[1]<=16 and row[4]<128:
+                                if len(lane_detail)<24576 and 1<=row[1]<=16 and row[4]<256:
                                     lane_detail.append(row)
                             lccap=re.fullmatch(r"egold-lane-control-capacity ns=(-?\d+) event=(\d+) high_water=(\d+) dropped=(\d+)\s*",line)
                             if lccap:
                                 row=tuple(map(int,lccap.groups()))
                                 if len(lane_capacity)<16 and 1<=row[1]<=16 and row[2]<=1024:
                                     lane_capacity.append(row)
+                            lsh=re.fullmatch(r"egold-lane-shadow-capacity ns=(-?\d+) event=(\d+) high_water=(\d+) dropped=(\d+)\s*",line)
+                            if lsh:
+                                row=tuple(map(int,lsh.groups()))
+                                if len(lane_shadow_capacity)<16 and 1<=row[1]<=16 and row[2]<=524288:
+                                    lane_shadow_capacity.append(row)
 ''')
 a='                report["native_literal_ram_scan"]='
 once(a,'''                def lane_sources(mask):
-                    names=("NOR","RAM_untracked","MMIO","IDCHIP","marked_DSP","unknown","byte_path")
+                    names=("NOR","RAM_untracked","MMIO","IDCHIP","marked_DSP","unknown","byte_path","NOR_callback_at_read_observation")
                     return [name for i,name in enumerate(names) if mask&(1<<i)]
                 def lane_phase(rows):
                     out={}
@@ -82,7 +87,8 @@ once(a,'''                def lane_sources(mask):
                     "literal_read_regions_before_error":lane_control_summary(lane_before(lane_control)),
                     "literal_read_regions_all":lane_control_summary(lane_control),
                     "detail_patterns_before_error":detail_summary(lane_before(lane_detail),lane_before(lane_control)),
-                    "capacity_before_error":cap_summary(lane_before(lane_capacity))}
+                    "capacity_before_error":cap_summary(lane_before(lane_capacity)),
+                    "shadow_capacity_before_error":cap_summary(lane_before(lane_shadow_capacity))}
 '''+a)
 a='"native_capcom_stopped":report.get("native_capcom_stopped",{}),'
 once(a,a+'\n        "native_byte_lane":report.get("native_byte_lane",{}),\n        "native_lane_control":report.get("native_lane_control",{}),')
