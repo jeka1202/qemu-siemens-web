@@ -42,6 +42,11 @@ unsigned egold_dsp_response_origin(MemoryRegion *mr,hwaddr off){
     }
     return kind;
 }
+/* E806 is mapped through the native mailbox and reads shared word 3.
+ * The observed CPU read must still verify the actual mailbox owner. */
+unsigned egold_dsp_response_alias_origin(unsigned lane){
+    return lane<2?egold_dsp_response_origin(response_region,6+lane):0;
+}
 void egold_dsp_response_overwrite(MemoryRegion *mr,hwaddr off){
     if(!response_region||mr!=response_region||off>=SHARED_WORDS*2)return;
     unsigned slot=off/2;
@@ -72,7 +77,7 @@ edit(bridge+"pmb7850_oak_bridge.c","    if(s->shared==startup_region){memset(sta
 edit("hw/ifx16/soc/soc.c","    egold_dsp_startup_overwrite(ram,word_offset);",
      "    egold_dsp_startup_overwrite(ram,word_offset);\n    egold_dsp_response_overwrite(ram,word_offset);")
 edit("target/c166/op_helper.c","unsigned egold_dsp_startup_origin(MemoryRegion *,hwaddr);",
-     "unsigned egold_dsp_startup_origin(MemoryRegion *,hwaddr);\nunsigned egold_dsp_response_origin(MemoryRegion *,hwaddr);")
+     "unsigned egold_dsp_startup_origin(MemoryRegion *,hwaddr);\nunsigned egold_dsp_response_origin(MemoryRegion *,hwaddr);\nunsigned egold_dsp_response_alias_origin(unsigned);")
 edit("target/c166/op_helper.c","    if(a>=6&&a<=8&&b>=6&&b<=8)return a==b?a:8;",
      """    if(a>=9&&a<=11&&b>=9&&b<=11)return a==b?a:11;
     if(a>=9&&a<=11)return a;
@@ -81,6 +86,11 @@ edit("target/c166/op_helper.c","    if(a>=6&&a<=8&&b>=6&&b<=8)return a==b?a:8;",
 edit("target/c166/op_helper.c","        if(startup)kind=startup;",
      """        if(startup)kind=startup;
         unsigned reply=egold_dsp_response_origin(mr,xlat);
+        uint32_t phys=(addr+n)&C166_ADDR_MASK;
+        if(!reply&&mr&&phys>=0xe806&&phys<0xe808&&
+           memory_region_owner(mr)&&
+           g_strcmp0(object_get_typename(memory_region_owner(mr)),"pmb7850-mailbox")==0)
+            reply=egold_dsp_response_alias_origin(phys&1);
         if(reply)kind=reply;""")
 edit("target/c166/op_helper.c","void HELPER(egold_literal_branch)(uint32_t taken){",r'''
 static bool reply_kind(unsigned k){return k>=9&&k<=11;}
