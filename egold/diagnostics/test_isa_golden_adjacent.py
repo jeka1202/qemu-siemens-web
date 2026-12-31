@@ -76,6 +76,7 @@ def run(binary, board, golden):
                 code,dest=0xf300,0xf380
                 reg(0x19,0xfc00)
                 reg(0x1a,0xfb00)
+                reg(0x15,3)
                 # Match the dependency in the physical test: write old PSW
                 # from R7, NOP, then MOV PSW,R6 immediately before jump.
                 # F6 F7/F6 10 FF encodes MOV mem,reg (PSW at FF10).
