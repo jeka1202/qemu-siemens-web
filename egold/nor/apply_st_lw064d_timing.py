@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""M58LW064D datasheet Table 9: typical full 16-word buffer 192us.
+https://media.digikey.com/pdf/Data%20Sheets/ST%20Microelectronics%20PDFS/M58LW064D.pdf#page=19
+CFI table still reports its specified coarse 2^8 us. Candidate keeps
+the upstream generic sqrt(fill) interpolation and wear variation; its
+partial-fill timing is an explicit unverified hypothesis, not measured.
+No firmware/write-data/protection changes. Fixed first-buffer statistics.
+"""
+from pathlib import Path
+import sys
+def apply(root):
+    p=root/"hw/block/cfi-flash/operation.c";s=p.read_text()
+    a="    int64_t buffer_ns = flash->buffer_program_typical_us * sqrt(fill) * SCALE_US;"
+    assert s.count(a)==1
+    s=s.replace(a,'''    uint32_t typical_buffer_us=flash->buffer_program_typical_us;
+    if(flash->vid==0x0020 && flash->pid[0]==0x0017 &&
+       flash->algorithm==P_ID_INTEL_EXT &&
+       g_strcmp0(g_getenv("EGOLD_ST_LW064D_T192"),"1")==0)
+        typical_buffer_us=192;
+    int64_t buffer_ns=typical_buffer_us * sqrt(fill) * SCALE_US;''',1)
+    p.write_text(s)
+    p=root/"hw/block/cfi-flash/intel.c";s=p.read_text()
+    a="static void cfi_intel_operation_finished(CFIFlashPart *p, const CFIFlashOperation *op, bool is_failed) {"
+    assert s.count(a)==1
+    s=s.replace(a,'''/* Exact first ordinary buffered operation only; no guest target/data. */
+static CFIFlashPart *egold_first_buffer_part;
+static bool egold_first_buffer_seen;
+static int64_t egold_first_buffer_start,egold_first_buffer_last_busy;
+static uint64_t egold_first_buffer_polls;
+static bool egold_first_buffer_eligible(CFIFlashPart *p){
+    return g_strcmp0(g_getenv("EGOLD_ST_SHUTDOWN_OBSERVE"),"1")==0 &&
+       p->flash->pid[0]==0x0017 &&
+       (p->flash->vid==0x0020 || p->flash->vid==0x0089);
+}
+'''+a+'''
+    if(egold_first_buffer_part==p && op==&p->program){
+        int64_t now=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-first-buffer-complete polls=%" PRIu64 " duration_ns=%" PRId64 " last_busy_gap_ns=%" PRId64 "\\n",
+            egold_first_buffer_polls,now-egold_first_buffer_start,
+            egold_first_buffer_last_busy<0?-1:now-egold_first_buffer_last_busy);
+        egold_first_buffer_part=NULL;
+    }
+''',1)
+    a="    cfi_intel_start_operation(ip, &p->program, cfi_flash_program_ns(p->flash, words));"
+    assert s.count(a)==1
+    s=s.replace(a,a+'''
+    if(!egold_first_buffer_seen && egold_first_buffer_eligible(p)){
+        egold_first_buffer_seen=true;egold_first_buffer_part=p;
+        egold_first_buffer_start=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        egold_first_buffer_last_busy=-1;egold_first_buffer_polls=0;
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-first-buffer-start words=%u planned_ns=%" PRId64 "\\n",
+            words,p->operation_end_ns-egold_first_buffer_start);
+    }''',1)
+    a="            value = cfi_intel_status(ip);"
+    assert s.count(a)==1
+    s=s.replace(a,a+'''
+            if(egold_first_buffer_part==p && !(value&CFI_INTEL_STATUS_READY)){
+                egold_first_buffer_polls++;
+                egold_first_buffer_last_busy=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+            }''',1)
+    p.write_text(s)
+if __name__=="__main__":
+    apply(Path(sys.argv[1]))
