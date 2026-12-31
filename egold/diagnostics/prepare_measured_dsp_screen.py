@@ -1012,5 +1012,32 @@ s=s.replace(a,'''                def dsp_response_summary(rows):
 a='"native_gea_crc":report.get("native_gea_crc",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_dsp_response_path":report.get("native_dsp_response_path",{}),',1)
+
+# Direct response flag conditions: last observed public ROM command class and slot category.
+a="gea_crc=[];dsp_response_path=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";dsp_response_direct=[]",1)
+a="                            if drp:dsp_response_path.append(tuple(map(int,drp.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            drc=re.fullmatch(r"egold-dsp-response-direct ns=(-?\d+) command=([0-7]) slot=([1-3]) form=(\d+) condition=(\d+) count=(\d+)\s*",line)
+                            if drc:dsp_response_direct.append(tuple(map(int,drc.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def dsp_response_direct_summary(rows):
+                    commands=("not_observed","pload","dload","branch","pread","dread","other","mixed")
+                    slots=("none","header","transfer_data","mixed")
+                    out={}
+                    for _,command,slot,form,condition,count in rows:
+                        key=(command,slot,form,condition)
+                        out[key]=max(out.get(key,0),count)
+                    return [{"last_observed_rom_command_class":commands[cmd],"shared_slot_class":slots[slot],"flag_form":form,"condition_class":condition,"lower_bound":n} for (cmd,slot,form,condition),n in out.items()]
+                drc_before=[row for row in dsp_response_direct if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_dsp_response_direct"]={"before_first_error_sample":dsp_response_direct_summary(drc_before),"all":dsp_response_direct_summary(dsp_response_direct)}
+'''+a,1)
+a='"native_dsp_response_path":report.get("native_dsp_response_path",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_dsp_response_direct":report.get("native_dsp_response_direct",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
