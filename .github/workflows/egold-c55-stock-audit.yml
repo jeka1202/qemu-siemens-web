@@ -11,48 +11,44 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Check public schematic listing links only
+      - name: Identify publicly advertised C55 schematic download
         shell: bash
         run: |
           python3 - <<'PY'
           from html.parser import HTMLParser
-          from urllib.parse import urljoin,urlsplit
+          from urllib.parse import urljoin,urlsplit,unquote
           from urllib.request import urlopen,Request
-          import re
+          import re, html
           urls=[
-              'https://www.eserviceinfo.com/downloadsm/16444/Siemens_C55.html',
-              'https://www.eserviceinfo.com/downloadsm/239763/siemens_C55%203.html',
-              'https://www.eserviceinfo.com/downloadsm/234259/siemens_C55%202.html',
-              'https://en.ddrservice.info/GSM/Siemens/C55.rar.html',
-              'https://www.mobilephone-manualsonline.com/siemens/'
+              'https://www.mobilephone-manualsonline.com/siemens/',
+              'https://www.jabse.com/L3NpZW1lbnMvTW9iaWxlIFBob25lL1NJRU1FTlMgQzU1L1NJRU1FTlMgQzU1IDMucGRm',
+              'https://lims.web.id/download/schematics-and-service-manuals-siemens/'
           ]
           class Links(HTMLParser):
               def __init__(self):
-                  super().__init__(); self.links=[];self.href=None;self.txt=[]
+                  super().__init__();self.links=[];self.href=None;self.txt=[];self.recent=''
               def handle_starttag(self,tag,attrs):
                   if tag=='a':
-                      self.href=dict(attrs).get('href');self.txt=[]
+                      self.href=dict(attrs).get('href');self.txt=[];self.context=self.recent[-300:]
               def handle_data(self,data):
                   if self.href:self.txt.append(data)
+                  if data.strip():self.recent=(self.recent+' '+data.strip())[-500:]
               def handle_endtag(self,tag):
                   if tag=='a' and self.href:
-                      self.links.append((self.href,' '.join(self.txt)));self.href=None
+                      self.links.append((self.href,' '.join(self.txt),self.context));self.href=None
           for url in urls:
               try:
                   with urlopen(Request(url,headers={'User-Agent':'C55 schematic catalog audit'}),timeout=20) as resp:
-                      data=resp.read(1000000)
-                      print('catalog',urlsplit(url).hostname,urlsplit(url).path,'status',resp.status,'type',resp.headers.get_content_type())
+                      data=resp.read(2000000)
+                      print('catalog',urlsplit(url).hostname,'status',resp.status,'type',resp.headers.get_content_type())
                       parser=Links();parser.feed(data.decode('utf-8','replace'))
               except Exception as e:
-                  print('catalog unavailable',urlsplit(url).hostname,urlsplit(url).path,type(e).__name__);continue
-              # Only follow up on explicitly advertised public schematic links.
-              # Do not seek hidden access paths, credentials, or challenge workarounds.
-              if re.search(rb'captcha|access denied|not authorized',data,re.I):
-                  print('possible access challenge; no follow-up');continue
-              for href,label in parser.links:
+                  print('catalog unavailable',urlsplit(url).hostname,type(e).__name__);continue
+              for href,label,context in parser.links:
                   dest=urljoin(url,href);p=urlsplit(dest)
                   if p.scheme not in ('http','https') or p.username or p.password:continue
-                  if re.search(r'\bC55\b|download document|SPL_C55|\.pdf$',label+' '+p.path,re.I):
-                      if len(dest)<300 and not p.query and not p.fragment:
-                          print('public link candidate',p.scheme+'://'+p.netloc+p.path)
+                  path=unquote(p.path)
+                  if re.search(r'\bC55\b',path+' '+label,re.I) or (re.search(r'\bC55\b',context,re.I) and re.search(r'download|view|\.rar|\.pdf',label+' '+path,re.I)):
+                      if len(dest)<500 and not p.fragment and not re.search(r'token|session|auth|password|signature|key=',p.query,re.I):
+                          print('public link candidate',dest)
           PY
