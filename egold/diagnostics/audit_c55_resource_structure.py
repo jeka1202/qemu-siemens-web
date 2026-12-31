@@ -47,7 +47,7 @@ def analyze(data):
         ("flash_offset_u24_be",3,"big",pos,lambda n:n),
         ("within_segment_u16_le",2,"little",pos&0xffff,lambda n:bank+n),
         ("within_segment_u16_be",2,"big",pos&0xffff,lambda n:bank+n),
-        ("within_page_u16_le",2,"little",pos&0x3fff,lambda n:(pos&~0x3fff)+n),
+        ("within_page_u16_le",2,"little",pos&0x3fff,lambda n:(pos&~0x3fff)+n if n<0x4000 else -1),
     ]
     rows=[]
     for name,width,endian,needle,resolve in encodings:
@@ -63,7 +63,7 @@ def analyze(data):
                 if at<0 or at+width>len(data):continue
                 value=resolve(int.from_bytes(data[at:at+width],endian))
                 if looks_like_record(data,value,lo,hi):neighbors.append((k,value))
-            count=len(neighbors)
+            count=len({value for _,value in neighbors})
             best=max(best,count)
             if count>=4:
                 structural+=1
