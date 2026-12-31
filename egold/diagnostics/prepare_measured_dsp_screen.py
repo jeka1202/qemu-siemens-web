@@ -32,7 +32,7 @@ s=s.replace(a,a+'\n                    report["dsp_clock_origin_ns"]=hold_start'
 a='                report["unchanged_image"]=flash.read_bytes()==original\n            elif lcd_calls'
 assert s.count(a)==1
 s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halted":False}
-                snapshots=[];tpu_samples=[];cgu_samples=[];sim_samples=[];nor_upper=[];literal_samples=[];literal_ready=False;literal_context=[];literal_pointer=[];literal_origin=[];literal_lineage=[];literal_alu=[];literal_destination=[]
+                snapshots=[];tpu_samples=[];cgu_samples=[];sim_samples=[];nor_upper=[];literal_samples=[];literal_ready=False;literal_context=[];literal_pointer=[];literal_origin=[];literal_lineage=[];literal_alu=[];literal_destination=[];literal_consumer=[]
                 if debug.exists():
                     with debug.open("r",encoding="utf-8",errors="replace") as stream:
                         for line in stream:
@@ -51,6 +51,8 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                             if la:literal_alu.append(tuple(map(int,la.groups())))
                             ld=re.fullmatch(r"egold-public-literal-destination ns=(-?\\d+) event=(\\d+) stores=(\\d+) reads=(\\d+) other=(\\d+) written=(\\d+) consumed=(\\d+) current=(\\d+) contiguous=([01]) gap=(\\d+)\\s*",line)
                             if ld:literal_destination.append(tuple(map(int,ld.groups())))
+                            lu=re.fullmatch(r"egold-public-literal-consumer ns=(-?\\d+) class=(\\d+) form=(\\d+) sites=(\\d+) relation=(\\d+)\\s*",line)
+                            if lu:literal_consumer.append(tuple(map(int,lu.groups())))
                             if "mask-rom-dsp: startup complete" in line:report["native_dsp_model"]["startups"]+=1
                             stats=re.search(r"mask-rom-dsp: snapshot state=(active|wait|idle|fault) calls=(\\d+) instr=(\\d+) pram=(\\d+) pw=(\\d+) sw=(\\d+) pulses=(\\d+) irq=(\\d+) ns=(-?\\d+) enabled_groups=(\\d+)",line)
                             if stats:
@@ -147,6 +149,17 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                         "ever_contiguous_full_literal":any(x[8] for x in rows),
                         "first_read_gap_instructions":next((x[9] for x in rows if x[1]==2),0)}
                 report["native_literal_destination"]={"all":dest_summary(literal_destination),"before_first_error_sample":dest_summary(ld_before)}
+                lu_before=[x for x in literal_consumer if first_error is not None and origin is not None and x[0]<=origin+first_error]
+                def consumer_summary(rows):
+                    if not rows:return {"observations":0}
+                    kinds=("unknown","move_to_register","memory_to_memory_move","alu","other")
+                    relations=("no_observed_copy_call","same_copy_call","retained_copy_ancestor","copy_call_not_retained","nesting_changed")
+                    def category(names,n):return names[n] if n<len(names) else "other"
+                    return {"observations":len(rows),"consumer_instruction_classes":sorted(set(category(kinds,x[1]) for x in rows)),
+                        "consumer_forms":sorted(set(category(forms,x[2]) for x in rows)),
+                        "distinct_reader_sites_lower_bound":max(x[3] for x in rows),
+                        "observed_copy_call_relations":sorted(set(category(relations,x[4]) for x in rows))}
+                report["native_literal_consumer"]={"all":consumer_summary(literal_consumer),"before_first_error_sample":consumer_summary(lu_before)}
                 before_cgu=[x for x in cgu_samples if first_error is not None and origin is not None and x[0]<=origin+first_error]
                 report["native_cgu"]={"candidate_enabled":os.environ.get("EGOLD_CGU_PLL52")=="1",
                     "pll_enabled_before_error":any(x[1] for x in before_cgu),
@@ -187,6 +200,6 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
             elif lcd_calls''',1)
 a='    return {"unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,'
 assert s.count(a)==1
-s=s.replace(a,'    return {"native_dsp_model":report.get("native_dsp_model",{}),\n        "native_tpu":report.get("native_tpu",{}),\n        "native_cgu":report.get("native_cgu",{}),\n        "native_sim":report.get("native_sim",{}),\n        "native_nor_upper":report.get("native_nor_upper",{}),\n        "native_literal":report.get("native_literal",{}),\n        "native_literal_context":report.get("native_literal_context",{}),\n        "native_literal_pointer":report.get("native_literal_pointer",{}),\n        "native_literal_origin":report.get("native_literal_origin",{}),\n        "native_literal_lineage":report.get("native_literal_lineage",{}),\n        "native_literal_alu":report.get("native_literal_alu",{}),\n        "native_literal_destination":report.get("native_literal_destination",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
+s=s.replace(a,'    return {"native_dsp_model":report.get("native_dsp_model",{}),\n        "native_tpu":report.get("native_tpu",{}),\n        "native_cgu":report.get("native_cgu",{}),\n        "native_sim":report.get("native_sim",{}),\n        "native_nor_upper":report.get("native_nor_upper",{}),\n        "native_literal":report.get("native_literal",{}),\n        "native_literal_context":report.get("native_literal_context",{}),\n        "native_literal_pointer":report.get("native_literal_pointer",{}),\n        "native_literal_origin":report.get("native_literal_origin",{}),\n        "native_literal_lineage":report.get("native_literal_lineage",{}),\n        "native_literal_alu":report.get("native_literal_alu",{}),\n        "native_literal_destination":report.get("native_literal_destination",{}),\n        "native_literal_consumer":report.get("native_literal_consumer",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
