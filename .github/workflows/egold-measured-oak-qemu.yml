@@ -79,6 +79,7 @@ jobs:
           python3 egold/oakdsp/apply_measured_oak.py qemu-src
           python3 egold/hardware/apply_measured_tpu.py qemu-src
           python3 egold/hardware/apply_cgu_pll_candidate.py qemu-src
+          python3 egold/hardware/apply_no_card_sim.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/app" -w /app egold-win-cross bash -c '
@@ -180,7 +181,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify measured DSP register and arithmetic corrections after CAPCOM integration
+      - name: Verify measured SIM no-card reset and existing hardware integration
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -190,9 +191,10 @@ jobs:
           $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
           python egold/diagnostics/test_native_oak_bridge.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Legacy and synthetic bridge failed" }
+          $env:EGOLD_NO_CARD_SIM='1'
           python egold/diagnostics/test_measured_oak_qemu.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "Original Mask ROM live QEMU boot failed" }
-      - name: Observe original C55 with measured DSP arithmetic and CAPCOM
+      - name: Compare original C55 with optional SIM no-card hardware
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -206,9 +208,10 @@ jobs:
             $env:EGOLD_REAL_DSP_DATA=(Resolve-Path upstream-dsp/rom/dsp/1203-data-rom.bin).Path
             python egold/diagnostics/prepare_measured_dsp_screen.py
             if ($LASTEXITCODE -ne 0) { throw "Screen observer preparation failed" }
-            foreach ($mode in @('0')) {
-            $env:EGOLD_CGU_PLL52=$mode
-            Write-Output "PLL52 candidate=$mode"
+            $env:EGOLD_CGU_PLL52='0'
+            foreach ($mode in @('0','1')) {
+            $env:EGOLD_NO_CARD_SIM=$mode
+            Write-Output "No-card SIM candidate=$mode"
             python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
             if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
             $s=(Get-Content "measured-dsp-screen-$mode.json" -Raw|ConvertFrom-Json)[0]
@@ -218,6 +221,7 @@ jobs:
             Write-Output ($s.native_dsp_model|ConvertTo-Json -Compress)
             Write-Output ($s.native_tpu|ConvertTo-Json -Compress)
             Write-Output ($s.native_cgu|ConvertTo-Json -Compress)
+            Write-Output ($s.native_sim|ConvertTo-Json -Compress)
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
