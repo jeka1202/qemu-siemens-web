@@ -275,7 +275,7 @@ jobs:
           python egold/diagnostics/test_c55_p7_bit.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic P7 branch observer failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Identify direct P7 pin tests with compatible CPU diagnostics
+      - name: Classify C55 P7.3 RX and conditionally compare idle serial peer
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -308,8 +308,11 @@ jobs:
             $env:EGOLD_NOR_SIGNATURE_TRACE='1'
             $env:EGOLD_ST_LW064D_T192='0'
             $env:EGOLD_C55_BOARD_OBSERVE='1'
-            foreach ($mode in @('st-x16')) {
-            $env:EGOLD_ST_X16_SIGNATURE=if ($mode -eq 'st-x16') {'1'} else {'0'}
+            $floatingRx=$false
+            foreach ($mode in @('st-x16','st-x16-rx-idle')) {
+            if ($mode -eq 'st-x16-rx-idle' -and !$floatingRx) { Write-Output 'Idle peer comparison skipped: dominant RX not observed floating'; continue }
+            $env:EGOLD_C55_RX_IDLE_PEER=if ($mode -eq 'st-x16-rx-idle') {'1'} else {'0'}
+            $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
             $env:EGOLD_ST_LW064D_LOCK='0'
@@ -330,6 +333,11 @@ jobs:
             Write-Output ($nor|ConvertTo-Json -Depth 5 -Compress)
             if (!$s.native_c55_board_access.enabled) { throw 'Board observer missing' }
             Write-Output ($s.native_c55_board_access|ConvertTo-Json -Depth 5 -Compress)
+            if ($mode -eq 'st-x16') {
+              $bounds=$s.native_c55_board_access.before_first_error_sample_lower_bounds
+              $floatingRx=@($bounds.PSObject.Properties | Where-Object { $_.Name -like 'P73_input_mux*_floating' -and $_.Value -ge 262144 }).Count -gt 0
+              Write-Output "DominantFloatingRx=$floatingRx"
+            }
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
