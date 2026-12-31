@@ -35,7 +35,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
                     q=QMP(qs);t=qtest(ts)
                     def write(a,v):t(f"writew 0x{a:x} 0x{v:x}")
                     def read(a):return int(t(f"readw 0x{a:x}").split()[1],16)
-                    def step(ns):t(f"clock_step {ns}")
+                    def step(ns):return int(t(f"clock_step {ns}").split()[1])
                     base=0x400000;write(0xff0c,0xc480)
                     a,b=base+0x20000,base+0x40000
                     def locked(addr):
@@ -58,14 +58,19 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
                     write(base,0x50);write(base,0xff)
                     out["ordinary_locked_array_unchanged"]=read(a+0x100)==0xffff
                     # Global legacy clear is invoked only by the synthetic guest.
+                    start_ns=step(1)
                     write(a,0x60);write(a,0xd0)
                     before=not bool(read(a)&0x80)
                     if st:
                         write(a,0xff)
                         before=before and not bool(read(a)&0x80)
                         write(a,0x70)
-                    step(749999999 if st else 499999999);early=not bool(read(a)&0x80)
-                    step(1);ready=bool(read(a)&0x80)
+                    early_ns=step(749999999 if st else 499999999);early=not bool(read(a)&0x80)
+                    exact_ns=step(1);ready=bool(read(a)&0x80)
+                    if st:
+                        late_ns=step(1000);late=bool(read(a)&0x80)
+                        later_ns=step(1000000);later=bool(read(a)&0x80)
+                        print(json.dumps({"synthetic_elapsed_early":early_ns-start_ns,"synthetic_elapsed_exact":exact_ns-start_ns,"synthetic_elapsed_late":late_ns-start_ns,"synthetic_elapsed_later":later_ns-start_ns,"synthetic_late_ready":late,"synthetic_later_ready":later}))
                     write(base,0xff)
                     if st:print(json.dumps({"synthetic_clear_busy_before":before,"synthetic_clear_busy_at_deadline_minus_one":early,"synthetic_clear_ready_at_deadline":ready}))
                     out["clear_lock_wsm_timing"]=before and early and ready
