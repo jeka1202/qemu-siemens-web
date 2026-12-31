@@ -1,0 +1,41 @@
+name: Inspect public TRACE32 C166 demo metadata for PMB7850 documentation
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-lauterbach-index.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read official public C166 demo archive indexes without execution
+        shell: bash
+        run: |
+          set -eu
+          t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
+          for name in sim166 mon166; do
+            curl -fLsS --retry 1 --max-time 60 --max-filesize 52428800 -o "$t/$name.zip" "https://repo.lauterbach.com/cgi-bin/download.pl?file=$name.zip" || true
+          done
+          python - "$t" <<'PY'
+          import sys, pathlib, zipfile, re, json
+          root=pathlib.Path(sys.argv[1])
+          needles=(b'pmb7850',b'e-gold',b'egold')
+          for p in sorted(root.glob('*.zip')):
+              out={'package':p.name,'valid_zip':zipfile.is_zipfile(p)}
+              if not out['valid_zip']:
+                  print(json.dumps(out));continue
+              with zipfile.ZipFile(p) as z:
+                  files=z.infolist();out['member_count']=len(files)
+                  out['target_names']=[i.filename for i in files if re.search(r'pmb78|egold|e.gold|pmb68|pmb28',i.filename,re.I)][:50]
+                  out['definition_count']=sum(pathlib.PurePosixPath(i.filename).suffix.lower() in {'.per','.cmm','.def','.txt','.xml','.sfr','.inc','.h'} for i in files)
+                  matches=[]
+                  for i in files:
+                      if i.file_size>2_000_000 or i.is_dir() or pathlib.PurePosixPath(i.filename).suffix.lower() not in {'.per','.cmm','.def','.txt','.xml','.sfr','.inc','.h'}: continue
+                      data=z.read(i).lower()
+                      if any(s in data for s in needles):
+                          matches.append({'name':i.filename,'pmb7850':b'pmb7850' in data,'f1d4':b'f1d4' in data,'ffd8':b'ffd8' in data})
+                  out['matching_definition_names']=matches[:50]
+              print(json.dumps(out,ensure_ascii=False))
+          PY
