@@ -1,0 +1,39 @@
+name: C55 public WinSwup archive catalog (read only)
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-stock-package-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Look for manufacturer-era C55 payloads in archived WinSwup packages
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import io,zipfile,re
+          from urllib.request import Request,urlopen
+          root='https://git.siepatch.dev/siepatch/soft/media/branch/main/catalog/service/winswup/files/'
+          for v in ('1.44','1.40','3.05'):
+              try:
+                  with urlopen(Request(root+'winswup-'+v+'.zip',headers={'User-Agent':'C55 stock updater archive audit'}),timeout=40) as response:raw=response.read(12000000)
+              except Exception as e:
+                  print('archive unavailable',v,type(e).__name__);continue
+              if not raw.startswith(b'PK'):
+                  print('not a zip',v);continue
+              try:
+                  with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                      entries=z.infolist()
+                      print('archive',v,'entries',len(entries))
+                      for item in entries[:40]:
+                          if item.is_dir():continue
+                          # Public filename/size only; no executable is launched.
+                          name=item.filename.rsplit('/',1)[-1]
+                          print('member',name,'bytes',item.file_size)
+              except (ValueError,zipfile.BadZipFile):
+                  print('archive unreadable',v)
+          PY
