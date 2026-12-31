@@ -66,6 +66,7 @@ jobs:
           python3 egold/oakdsp/apply_native_oak.py qemu-src
           python3 egold/oakdsp/apply_measured_oak.py qemu-src
           python3 egold/hardware/apply_measured_tpu.py qemu-src
+          python3 egold/hardware/apply_cgu_pll_candidate.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/app" -w /app egold-win-cross bash -c '
@@ -179,7 +180,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Legacy and synthetic bridge failed" }
           python egold/diagnostics/test_measured_oak_qemu.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "Original Mask ROM live QEMU boot failed" }
-      - name: Observe original C55 with scheduled TPU DSP events
+      - name: Compare original C55 MCU PLL off and optional 52 MHz clock
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -193,14 +194,19 @@ jobs:
             $env:EGOLD_REAL_DSP_DATA=(Resolve-Path upstream-dsp/rom/dsp/1203-data-rom.bin).Path
             python egold/diagnostics/prepare_measured_dsp_screen.py
             if ($LASTEXITCODE -ne 0) { throw "Screen observer preparation failed" }
-            python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --capcom2-start-reload --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report measured-dsp-screen.json
+            foreach ($mode in @('0','1')) {
+            $env:EGOLD_CGU_PLL52=$mode
+            Write-Output "PLL52 candidate=$mode"
+            python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --capcom2-start-reload --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
             if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
-            $s=(Get-Content measured-dsp-screen.json -Raw|ConvertFrom-Json)[0]
+            $s=(Get-Content "measured-dsp-screen-$mode.json" -Raw|ConvertFrom-Json)[0]
             if (!$s.unchanged_image -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Original changed" }
             if ($s.observation_host_error) { throw "Host error" }
             Write-Output "KnownWrongSoftware=$($s.known_error_frame_seen) AcceptedBytes=$($s.native_display_accepted_bytes)"
             Write-Output ($s.native_dsp_model|ConvertTo-Json -Compress)
             Write-Output ($s.native_tpu|ConvertTo-Json -Compress)
+            Write-Output ($s.native_cgu|ConvertTo-Json -Compress)
+            }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
           }
@@ -208,5 +214,5 @@ jobs:
         if: always()
         with:
           name: EGold-measured-dsp-screen-summary
-          path: measured-dsp-screen.json
+          path: measured-dsp-screen-*.json
           retention-days: 7
