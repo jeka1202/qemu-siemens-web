@@ -67,8 +67,8 @@ edit(bridge+"pmb7850_oak_bridge.c","void pmb7850_oak_reset(Pmb7850OakBridge *s)\
     if(s->shared==startup_region){memset(startup_marks,0,sizeof(startup_marks));startup_region=NULL;}""")
 edit("hw/ifx16/soc/soc.c","    hwaddr word_offset = offset & ~1;",
      "    hwaddr word_offset = offset & ~1;\n    egold_dsp_startup_overwrite(ram,word_offset);")
-edit("target/c166/op_helper.c",'#include "system/address-spaces.h"',
-     '#include "system/address-spaces.h"\nunsigned egold_dsp_startup_origin(MemoryRegion *,hwaddr);')
+edit("target/c166/op_helper.c","static void literal_branch_memory(uint32_t addr,uint32_t width)",
+     "unsigned egold_dsp_startup_origin(MemoryRegion *,hwaddr);\nstatic void literal_branch_memory(uint32_t addr,uint32_t width)")
 edit("target/c166/op_helper.c","    if(a==5||b==5)return 5;",
      """    if(a>=6&&a<=8&&b>=6&&b<=8)return a==b?a:8;
     if(a>=6&&a<=8)return a;
