@@ -221,7 +221,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal pointer observer failed" }
           python egold/diagnostics/test_public_literal_destination.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal destination observer failed" }
-      - name: Observe exact C55 text-copy destination and subsequent reads
+      - name: Classify C55 RAM text consumer and copy-call relation
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -263,6 +263,7 @@ jobs:
             Write-Output ($s.native_literal_lineage|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_alu|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_destination|ConvertTo-Json -Compress)
+            Write-Output ($s.native_literal_consumer|ConvertTo-Json -Compress)
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
