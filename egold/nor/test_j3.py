@@ -255,10 +255,27 @@ pins = {{
                         for line in category_log.read_text(errors="replace").splitlines():
                             m=re.fullmatch(r"egold-display-nor ns=(-?\d+) event=(setup|submit|complete) failed=([01])",line)
                             if m:events.append((int(m[1]),m[2],int(m[3])))
-                    valid=([x[1] for x in events]==["setup","submit","complete"] and
+                    # The fixed setup/submit hooks describe buffered programming;
+                    # the completion hook covers both buffer and single-word operations.
+                    expected=["setup","submit","complete"]+(
+                        ["complete"] if ordinary_wide else [])
+                    valid=([x[1] for x in events]==expected and
                            all(x[2]==0 for x in events) and
                            all(x[0]<=y[0] for x,y in zip(events,events[1:])))
                     report["fixed_ordinary_nor_categories_verified"]=valid
+                    report["fixed_ordinary_nor_categories"]=[x[1] for x in events]
+                    if ordinary_wide:
+                        phases=[]
+                        if category_log.exists():
+                            for line in category_log.read_text(errors="replace").splitlines():
+                                m=re.fullmatch(r"egold-j3-upper: ns=(-?\d+) phase=([123])",line)
+                                if m:phases.append((int(m[1]),int(m[2])))
+                        # E8 setup, D0 confirm, FF during busy (if tested),
+                        # then 40 word setup. No count/data may be decoded.
+                        expected_phases=[1,2]+([3] if busy_array_reject else [])+[1]
+                        report["ordinary_wide_phases"]=[x[1] for x in phases]
+                        valid=valid and report["ordinary_wide_phases"]==expected_phases and all(
+                            x[0]<=y[0] for x,y in zip(phases,phases[1:]))
                     report["pass"]=report.get("pass") is True and valid
     return report
 
