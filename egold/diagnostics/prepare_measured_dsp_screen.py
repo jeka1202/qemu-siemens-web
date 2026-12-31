@@ -32,7 +32,7 @@ s=s.replace(a,a+'\n                    report["dsp_clock_origin_ns"]=hold_start'
 a='                report["unchanged_image"]=flash.read_bytes()==original\n            elif lcd_calls'
 assert s.count(a)==1
 s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halted":False}
-                snapshots=[];tpu_samples=[];cgu_samples=[];sim_samples=[];nor_upper=[];nor_lock=[];division_samples=[];scu_ident_samples=[];idchip_path_samples=[];literal_samples=[];literal_ready=False;literal_context=[];literal_pointer=[];literal_origin=[];literal_lineage=[];literal_alu=[];literal_destination=[];literal_consumer=[];literal_second=[];literal_branches=[];literal_branch_operands=[];literal_branch_ram=[]
+                snapshots=[];tpu_samples=[];cgu_samples=[];sim_samples=[];nor_upper=[];nor_lock=[];division_samples=[];scu_ident_samples=[];idchip_path_samples=[];idchip_shapes=[];idchip_follow_stores=[];literal_samples=[];literal_ready=False;literal_context=[];literal_pointer=[];literal_origin=[];literal_lineage=[];literal_alu=[];literal_destination=[];literal_consumer=[];literal_second=[];literal_branches=[];literal_branch_operands=[];literal_branch_ram=[]
                 if debug.exists():
                     with debug.open("r",encoding="utf-8",errors="replace") as stream:
                         for line in stream:
@@ -76,6 +76,10 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                             if si:scu_ident_samples.append(tuple(map(int,si.groups())))
                             icp=re.fullmatch(r"egold-idchip-path ns=(-?\\d+) group=([012]) count=(\\d+)\\s*",line)
                             if icp:idchip_path_samples.append(tuple(map(int,icp.groups())))
+                            ish=re.fullmatch(r"egold-idchip-shape ns=(-?\\d+) op=(\\d+) left=(\\d+) right=(\\d+) la=(\\d+) ra=(\\d+) gap=(\\d+)\\s*",line)
+                            if ish:idchip_shapes.append(tuple(map(int,ish.groups())))
+                            ifs=re.fullmatch(r"egold-idchip-follow-store ns=(-?\\d+) group=([0123]) count=(\\d+)\\s*",line)
+                            if ifs:idchip_follow_stores.append(tuple(map(int,ifs.groups())))
                             sim=re.search(r"egold-sim: ns=(-?\\d+) group=([0123]) write=([01]) count=(\\d+)",line)
                             if sim:sim_samples.append(tuple(map(int,sim.groups())))
                             cgu=re.search(r"egold-cgu: ns=(-?\\d+) pll=([01]) dsp_pll=([01]) divider=([012]) core_hz=(\\d+)",line)
@@ -262,6 +266,34 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                     if first_error is not None and origin is not None and ns<=origin+first_error:
                         idchip_path_before[key]=max(count,idchip_path_before.get(key,0))
                 report["native_idchip_path"]={"observed_branch_counts_lower_bounds":idchip_path_total,"before_first_error_sample_lower_bounds":idchip_path_before}
+                idchip_shape_ops=("unknown","add","addc","sub","subc","xor","and","or","compare")
+                idchip_shape_origins=("unknown","immediate","register_copy","direct_memory","indirect_memory","postincrement_memory","displaced_memory","memory_to_memory","alu","bit","shift","pointer_increment","direct_sfr")
+                def idchip_time_bucket(ns):
+                    if origin is None:return "unknown"
+                    dt=ns-origin
+                    if dt<0:return "before_key_hold"
+                    if dt<10000000:return "first_10ms"
+                    if dt<100000000:return "10_to_100ms"
+                    if dt<500000000:return "100_to_500ms"
+                    return "after_500ms"
+                shape_rows=[]
+                for ns,op,left,right,la,ra,gap in idchip_shapes[:8]:
+                    shape_rows.append({"time_bucket":idchip_time_bucket(ns),
+                        "before_first_error":first_error is not None and origin is not None and ns<=origin+first_error,
+                        "flag_operation":category(idchip_shape_ops,op),
+                        "left_origin":category(idchip_shape_origins,left),"right_origin":category(idchip_shape_origins,right),
+                        "left_possible_prior_alu":category(idchip_shape_ops,la),"right_possible_prior_alu":category(idchip_shape_ops,ra),
+                        "flag_instruction_gap_capped64":gap})
+                follow_names=("ram","nor","mapped_io_or_unassigned","untranslated")
+                follow_total={};follow_before={}
+                for ns,group,count in idchip_follow_stores:
+                    key=follow_names[group];follow_total[key]=max(count,follow_total.get(key,0))
+                    if first_error is not None and origin is not None and ns<=origin+first_error:
+                        follow_before[key]=max(count,follow_before.get(key,0))
+                report["native_idchip_branch_shape"]={"retained_shapes":shape_rows,
+                    "nearby_same_frame_store_counts_lower_bounds":follow_total,
+                    "before_first_error_store_counts_lower_bounds":follow_before}
+
 
 
                 sim_totals={};sim_before={}
@@ -290,6 +322,6 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
             elif lcd_calls''',1)
 a='    return {"unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,'
 assert s.count(a)==1
-s=s.replace(a,'    return {"native_dsp_model":report.get("native_dsp_model",{}),\n        "native_tpu":report.get("native_tpu",{}),\n        "native_cgu":report.get("native_cgu",{}),\n        "native_sim":report.get("native_sim",{}),\n        "native_nor_upper":report.get("native_nor_upper",{}),\n        "native_nor_legacy_lock":report.get("native_nor_legacy_lock",{}),\n        "native_c166_divisions":report.get("native_c166_divisions",{}),\n        "native_scu_identification":report.get("native_scu_identification",{}),\n        "native_idchip_path":report.get("native_idchip_path",{}),\n        "native_literal":report.get("native_literal",{}),\n        "native_literal_context":report.get("native_literal_context",{}),\n        "native_literal_pointer":report.get("native_literal_pointer",{}),\n        "native_literal_origin":report.get("native_literal_origin",{}),\n        "native_literal_lineage":report.get("native_literal_lineage",{}),\n        "native_literal_alu":report.get("native_literal_alu",{}),\n        "native_literal_destination":report.get("native_literal_destination",{}),\n        "native_literal_consumer":report.get("native_literal_consumer",{}),\n        "native_literal_second":report.get("native_literal_second",{}),\n        "native_literal_branches":report.get("native_literal_branches",{}),\n        "native_literal_branch_operands":report.get("native_literal_branch_operands",{}),\n        "native_literal_branch_ram":report.get("native_literal_branch_ram",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
+s=s.replace(a,'    return {"native_dsp_model":report.get("native_dsp_model",{}),\n        "native_tpu":report.get("native_tpu",{}),\n        "native_cgu":report.get("native_cgu",{}),\n        "native_sim":report.get("native_sim",{}),\n        "native_nor_upper":report.get("native_nor_upper",{}),\n        "native_nor_legacy_lock":report.get("native_nor_legacy_lock",{}),\n        "native_c166_divisions":report.get("native_c166_divisions",{}),\n        "native_scu_identification":report.get("native_scu_identification",{}),\n        "native_idchip_path":report.get("native_idchip_path",{}),\n        "native_idchip_branch_shape":report.get("native_idchip_branch_shape",{}),\n        "native_literal":report.get("native_literal",{}),\n        "native_literal_context":report.get("native_literal_context",{}),\n        "native_literal_pointer":report.get("native_literal_pointer",{}),\n        "native_literal_origin":report.get("native_literal_origin",{}),\n        "native_literal_lineage":report.get("native_literal_lineage",{}),\n        "native_literal_alu":report.get("native_literal_alu",{}),\n        "native_literal_destination":report.get("native_literal_destination",{}),\n        "native_literal_consumer":report.get("native_literal_consumer",{}),\n        "native_literal_second":report.get("native_literal_second",{}),\n        "native_literal_branches":report.get("native_literal_branches",{}),\n        "native_literal_branch_operands":report.get("native_literal_branch_operands",{}),\n        "native_literal_branch_ram":report.get("native_literal_branch_ram",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
