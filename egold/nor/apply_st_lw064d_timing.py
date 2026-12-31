@@ -86,18 +86,37 @@ static void egold_before_buffer_event(CFIFlashPart *p,unsigned category){
             case CFI_INTEL_CMD_READ_ARRAY:category=3;break;
             case CFI_INTEL_CMD_READ_STATUS_REGISTER:category=4;break;
             case CFI_INTEL_CMD_CLEAR_STATUS_REGISTER:category=5;break;
-            case CFI_INTEL_CMD_READ_DEVICE_IDENTIFIER:
-            case CFI_INTEL_CMD_CFI_QUERY:category=6;break;
+            case CFI_INTEL_CMD_READ_DEVICE_IDENTIFIER:category=6;break;
+            case CFI_INTEL_CMD_CFI_QUERY:category=10;break;
+            case CFI_INTEL_CMD_BLOCK_LOCK_SETUP:category=11;break;
+            case 0xb8:category=13;break; /* documented STS configuration */
+            case CFI_INTEL_CMD_PROGRAM_ERASE_SUSPEND:category=14;break;
+            case CFI_INTEL_CMD_CONFIRM:category=15;break;
+            case 0xf0:category=16;break; /* AMD-style reset request */
+            case 0:category=17;break;
+            case CFI_INTEL_CMD_BLOCK_ERASE_SETUP:category=18;break;
             case CFI_INTEL_CMD_BUFFERED_PROGRAM:
             case CFI_INTEL_CMD_WORD_PROGRAM_SETUP:
             case CFI_INTEL_CMD_WORD_PROGRAM_SETUP_ALTERNATE:category=7;break;
             default:category=8;break;
             }
+        } else if(ip->wcycle==1 && ip->cmd==CFI_INTEL_CMD_BLOCK_LOCK_SETUP &&
+                  value==CFI_INTEL_CMD_SET_CONFIGURATION_REGISTER_CONFIRM){
+            category=12; /* public burst/configuration confirm, no address */
         }
         egold_after_buffer_event(p,category);
         egold_before_buffer_event(p,category);
     }
 ''',1)
+    a="    if (cfi_flash_query_read(p, index, &value)) {"
+    assert s.count(a)==1
+    s=s.replace(a,a+"\n        egold_before_buffer_event(p,19);",1)
+    a="    if (index >= flash->otp0.addr"
+    assert s.count(a)==1
+    # Count only broad other query-register access, never index or returned value.
+    s=s.replace(a,'''    egold_before_buffer_event(p,
+        (index==CFI_INTEL_ID_MANUFACTURER_CODE || index==CFI_INTEL_ID_DEVICE_CODE)?19:20);
+'''+a,1)
     p.write_text(s)
 if __name__=="__main__":
     apply(Path(sys.argv[1]))
