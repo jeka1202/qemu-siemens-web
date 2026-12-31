@@ -65,6 +65,7 @@ jobs:
           python3 egold/nor/apply_st_x16_signature.py qemu-src
           # Native EBU A22/A23 are now present in the pinned source.
           python3 egold/capcom/apply_upstream_capcom.py qemu-src upstream-capcom
+          python3 egold/hardware/apply_capcom_stopped_compare_delay.py qemu-src
           # Native CPU now handles measured SCXT SP after push.
           # Native SCU external interrupt routing is already implemented upstream.
           # Native AMD PRI 1.3 LV128ML supersedes the local chip and read-alias hypotheses.
@@ -292,6 +293,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Observed DSP transaction boundary fixture failed" }
           python egold/diagnostics/test_oak_resident_dispatch.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "Isolated actual public DSP dispatcher fixture failed" }
+          python egold/hardware/test_capcom_stopped_compare_delay.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "CAPCOM stopped compare timing fixture failed" }
           python egold/diagnostics/test_public_literal_observer.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --signatures
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal observer failed" }
           python egold/diagnostics/test_public_literal_context.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
@@ -341,7 +344,7 @@ jobs:
           python egold/hardware/test_tpu_normal_frame.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic normal TPU frame timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Identify public resident DSP handler families in original C55 execution
+      - name: Test physically bounded CAPCOM software timer compare timing in original C55
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -407,6 +410,8 @@ jobs:
             $env:EGOLD_NATIVE_SHARED_RAM='1'
             $env:EGOLD_DSP_TX_BOUNDARY='1'
             $env:EGOLD_DSP_SERVICE_CLASS='1'
+            $env:EGOLD_CAPCOM_STOPPED_DELAY='1'
+            $env:EGOLD_CAPCOM_STOPPED_OBSERVE='1'
             $env:EGOLD_LPSA_STORAGE='0'
             $env:EGOLD_SCCU_REFIN_STORAGE='0'
             $mode='st-x16'
@@ -441,6 +446,8 @@ jobs:
             Write-Output ("DSP-Tx-Fields="+($s.native_dsp_tx_fields|ConvertTo-Json -Depth 6 -Compress))
             if (!$s.native_dsp_public_service.enabled) { throw "Public service classification disabled" }
             Write-Output ("DSP-Public-Service="+($s.native_dsp_public_service|ConvertTo-Json -Depth 6 -Compress))
+            if (!$s.native_capcom_stopped.candidate_enabled) { throw "CAPCOM timing candidate disabled" }
+            Write-Output ("CAPCOM-Stopped="+($s.native_capcom_stopped|ConvertTo-Json -Depth 6 -Compress))
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
             Remove-Item 'measured-dsp-screen-*.json' -Force -ErrorAction SilentlyContinue
