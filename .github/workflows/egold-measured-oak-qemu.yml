@@ -265,7 +265,7 @@ jobs:
           python egold/nor/test_st_lw064d_timing.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Exact ST timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Compare documented ST buffer typical time against existing interpolation
+      - name: Observe first status and command classes after completed first NOR operation
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
