@@ -49,17 +49,17 @@ def reference(golden):
 def run(binary, board, golden):
     cases = reference(golden)
     report = {"synthetic": True, "physical_reference": "C60 adjacent D624F291",
-              "scope": "JMPR immediately after MOV PSW,R6, all captured flag combinations",
+              "scope": "JMPR immediately after MOV PSW,R6, C166S test machine PMB7850 peripherals",
               "selected": len(cases), "executed": 0, "failed": 0, "groups": {}}
     ps = set()
     while len(ps) < 3:
         ps.add(port())
     qp, tp, gp = ps
-    cmd = [str(binary.resolve()), "-M", "generic-board,board=" + str(board.resolve()),
+    cmd = [str(binary.resolve()), "-M", "c166-test,peripheral-profile=pmb7850", "-cpu", "c166s",
            "-display", "none", "-monitor", "none", "-serial", "none", "-S", "-nic", "none",
            "-qmp", f"tcp:127.0.0.1:{qp},server=on,wait=off",
            "-qtest", f"tcp:127.0.0.1:{tp},server=on,wait=off", "-qtest-log", "NUL",
-           "-gdb", f"tcp:127.0.0.1:{gp}", "-icount", "shift=7,align=off,sleep=off"]
+           "-gdb", f"tcp:127.0.0.1:{gp}", "-icount", "shift=0,align=off,sleep=off"]
     with tempfile.TemporaryDirectory() as d, (pathlib.Path(d) / "log").open("w+b") as log:
         p = subprocess.Popen(cmd, cwd=binary.resolve().parent, stdout=log, stderr=log)
         try:
