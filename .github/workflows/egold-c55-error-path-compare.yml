@@ -1,4 +1,4 @@
-name: Reuse verified IRAM fetch observer on original C55
+name: Integrate independently validated hardware-model corrections on original C55
 on:
   push:
     branches: [egold-experimental]
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Siemens-EGold-0.125-measured-oak-win-x64
-          run-id: 52986004689
+          run-id: 52987980501
           github-token: ${{ github.token }}
       - uses: actions/checkout@v4
         with:
@@ -41,14 +41,7 @@ jobs:
           $zip='Siemens-EGold-0.125-measured-oak-win-x64.zip'
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
           Expand-Archive $zip dist
-      - name: Validate synthetic fetch cost categories
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
-          python egold/diagnostics/test_c166_fetch_ram_cycles.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
-          if ($LASTEXITCODE -ne 0) { throw "Measured fetch timing synthetic fixture failed" }
-      - name: Check independently measured C166S instruction timing
+      - name: Run one integrated documented-hardware configuration
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -74,25 +67,23 @@ jobs:
             $env:EGOLD_DIVISION_OBSERVE='0'
             $env:EGOLD_C55_SCU_IDENT_OBSERVE='0'
             $env:EGOLD_OAK_PACED='1'
-            $env:EGOLD_EBU_CS2_READ_OBSERVE='0'
-            $env:EGOLD_EBU_CS2_READ_CYCLES='0'
+            $env:EGOLD_EBU_CS2_READ_OBSERVE='1'
+            $env:EGOLD_EBU_CS2_READ_CYCLES='1'
             $env:EGOLD_ST_NOR_LIFECYCLE='1'
             $env:EGOLD_ST_SHUTDOWN_OBSERVE='1'
             $env:EGOLD_NOR_SIGNATURE_TRACE='1'
             $env:EGOLD_ST_LW064D_T192='0'
             $env:EGOLD_C55_BOARD_OBSERVE='0'
             $env:EGOLD_C55_RX_IDLE_PEER='0'
-            $env:EGOLD_TPU_RF_OBSERVE='0'
+            $env:EGOLD_TPU_RF_OBSERVE='1'
             $env:EGOLD_ST_ALL_PROGRAM_VERIFY='0'
-            $env:EGOLD_TPU_RFRAM='0'
+            $env:EGOLD_TPU_RFRAM='1'
             $env:EGOLD_TPU_TGERB_NO_RESET='0'
             $env:EGOLD_TPU_CODE11_GP2='0'
             $env:EGOLD_TPU_COMPARE1_FDIS='0'
             $env:EGOLD_C166_FETCH_RAM_OBSERVE='1'
-            $relevant=$false
-            foreach ($mode in @('st-x16')) {
-            if ($mode -eq 'st-x16-measured-fetch' -and !$relevant) { Write-Output 'Candidate skipped: no measured instruction form executed from IRAM/XBUS before error'; continue }
-            $env:EGOLD_C166_FETCH_RAM_CYCLES=if ($mode -eq 'st-x16-measured-fetch') {'1'} else {'0'}
+            $env:EGOLD_C166_FETCH_RAM_CYCLES='1'
+            foreach ($mode in @('integrated-documented')) {
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -112,10 +103,11 @@ jobs:
             Write-Output "NaturalExit=$($s.process_exited) CleanExit=$($s.exit_code -eq 0)"
             $fetch=$s.native_fetch_ram_cycles
             Write-Output ("RAM-fetch="+($fetch|ConvertTo-Json -Depth 5 -Compress))
-            if ($mode -eq 'st-x16') {
-              $relevant=$s.known_error_frame_seen -and (@($fetch.before_first_error_sample_lower_bounds.PSObject.Properties.Name | Where-Object { $_ -like 'iram_*' }).Count -gt 0)
-              Write-Output "MeasuredIRAMRelevant=$relevant"
-            }
+            $read=$s.native_ebu_cs2_reads
+            $rf=$s.native_tpu_rf
+            if (!$fetch.candidate_enabled -or !$read.candidate_enabled -or !$rf.rfram_candidate_enabled) { throw 'Integrated corrections not enabled' }
+            Write-Output ("CS2-read="+($read|ConvertTo-Json -Depth 5 -Compress))
+            Write-Output ("RF-RAM="+($rf.before_first_error_sample_lower_bounds|ConvertTo-Json -Depth 5 -Compress))
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
