@@ -1,0 +1,59 @@
+name: Read-only C55 public graphics-layout catalog metadata
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-public-resource-map.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  catalog:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect public author-supplied text configurations only
+        shell: python
+        run: |
+          import io,json,re,urllib.request,zipfile
+          from pathlib import PurePosixPath
+          archives={
+              "PicPac 0.82":"https://git.siepatch.dev/siepatch/soft/media/branch/main/catalog/modding/picpac/files/picpac-0.82.zip",
+              "C55 Pictures Editor 0.7.10.40":"https://git.siepatch.dev/siepatch/soft/media/branch/main/catalog/modding/c55-pictures-editor/files/c55-pictures-editor-0.7.10.40.zip",
+          }
+          # Do not run or extract old binaries, patches, images, firmware,
+          # device data, or unknown archive members. Print scalar metadata only.
+          endings={".ini",".cfg",".txt",".htm",".html",".xml",".inf",".md"}
+          for name,url in archives.items():
+              req=urllib.request.Request(url,headers={"User-Agent":"C55 ordinary layout documentation research"})
+              with urllib.request.urlopen(req,timeout=45) as response:
+                  data=response.read(2_000_001)
+              if len(data)>2_000_000:raise ValueError("archive exceeds bound")
+              with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                  stats={"members":len(archive.infolist()),"text_candidates":0,
+                         "c55_mentions":0,"c55_and_fw24_mentions":0,
+                         "c55_graphics_layout_terms":0,"c55_fw24_graphics_layout_terms":0,
+                         "c55_named_config_files":0}
+                  for info in archive.infolist():
+                      path=PurePosixPath(info.filename.replace("\\","/"))
+                      if info.is_dir() or path.suffix.lower() not in endings or info.file_size>262144:
+                          continue
+                      stats["text_candidates"]+=1
+                      raw=archive.read(info)
+                      text=None
+                      for encoding in ("utf-8-sig","cp1251","cp1252"):
+                          try:text=raw.decode(encoding);break
+                          except UnicodeDecodeError:pass
+                      if text is None:continue
+                      c55=bool(re.search(r"(?i)\bC55\b",text) or re.search(r"(?i)c55",path.name))
+                      # Only count a version designation, not arbitrary number 24.
+                      fw24=bool(re.search(r"(?i)\b(?:fw|sw|v|version|ver)[ ._-]*24\b|\bc55[ ._-]*24\b",text+" "+path.name))
+                      graphic=bool(re.search(r"(?i)\b(?:PIT|graphics|picture|image|bitmap)\b",text))
+                      layout=bool(re.search(r"(?i)\b(?:offset|address|start|end|size|range)\b",text))
+                      if c55: stats["c55_mentions"]+=1
+                      if c55 and fw24:stats["c55_and_fw24_mentions"]+=1
+                      if c55 and graphic and layout:stats["c55_graphics_layout_terms"]+=1
+                      if c55 and fw24 and graphic and layout:stats["c55_fw24_graphics_layout_terms"]+=1
+                      if re.search(r"(?i)c55",path.name) and path.suffix.lower() in {".ini",".cfg",".xml"}:
+                          stats["c55_named_config_files"]+=1
+                  print("Public ordinary graphics catalog:",name,json.dumps(stats,sort_keys=True))
