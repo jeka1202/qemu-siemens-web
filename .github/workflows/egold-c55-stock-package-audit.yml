@@ -1,4 +1,4 @@
-name: C55 Joker historical source metadata audit (read only)
+name: C55 historical Joker hardware metadata parser audit (read only)
 on:
   push:
     branches: [egold-experimental]
@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Identify source unit for ordinary fullflash hardware metadata
+      - name: Identify ordinary hardware FlashID metadata path without executing source
         shell: bash
         run: |
           python3 - <<'PY'
@@ -20,16 +20,17 @@ jobs:
           url='https://git.siepatch.dev/siepatch/soft/media/branch/main/catalog/service/joker/files/JokerSorceV0341.zip'
           with urlopen(Request(url,headers={'User-Agent':'C55 source format audit'}),timeout=45) as response:raw=response.read(2000000)
           with zipfile.ZipFile(io.BytesIO(raw)) as z:
-              print('archive member count',len(z.infolist()))
-              terms={'fullflash_info':r'fullflash file info','software_flash_id':r'(?:soft|sw)\s*flash\s*id','flash_id':r'\bflashid\b','c55':r'\bc55\b','fullflash':r'\bfullflash\b'}
-              for item in z.infolist():
-                  if item.is_dir() or item.file_size>2000000:continue
-                  name=item.filename.rsplit('/',1)[-1]
-                  if not re.fullmatch(r'[\w .()_-]{1,100}',name):continue
-                  if not re.search(r'\.(pas|dpr|dfm|inc|txt|h|cpp)$',name,re.I):continue
-                  data=z.read(item)
-                  if b'\x00' in data[:1000]:continue
-                  value=data.decode('cp1251','replace')
-                  counts={k:len(re.findall(v,value,re.I)) for k,v in terms.items()}
-                  if any(counts.values()):print('source metadata',name,'bytes',item.file_size,'matches',counts)
+              for name in ('JMain.pas','L55Boots.pas'):
+                  item=next(i for i in z.infolist() if i.filename.rsplit('/',1)[-1]==name)
+                  lines=z.read(item).decode('cp1251','replace').splitlines()
+                  proc=''
+                  for n,line in enumerate(lines,1):
+                      m=re.match(r'\s*(?:procedure|function)\s+([\w.]+)',line,re.I)
+                      if m:proc=m.group(1)
+                      if not re.search(r'FullFlash file info|(?:Soft|SW)\s*Flash\s*ID|\bFlashID\b',line,re.I):continue
+                      # Strictly metadata expressions only; no provisioning or security-related expressions.
+                      if re.search(r'IMEI|HASH|SKEY|BOOTKEY|password|unlock|secret|crypt|OTP|FSN',line,re.I):continue
+                      identifiers=re.findall(r'\b[A-Za-z_][A-Za-z_0-9.]{1,55}\b',line)
+                      numeric=re.findall(r'\$[0-9A-Fa-f]+|\b[0-9]+\b',line)
+                      print('hardware metadata path',name,n,'routine',proc,'identifiers',identifiers[:18],'numeric literals',numeric[:12])
           PY
