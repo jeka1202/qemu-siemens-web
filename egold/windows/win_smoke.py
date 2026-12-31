@@ -21,6 +21,7 @@ def connect_tcp(n,process):
 class QMP:
     def __init__(self,sock):
         self.io=sock.makefile("rwb")
+        self.shutdown_causes=set()
         assert "QMP" in json.loads(self.io.readline())
         self.call("qmp_capabilities")
     def call(self,name,args=None):
@@ -31,6 +32,10 @@ class QMP:
             line=self.io.readline()
             if not line: raise EOFError("QMP disconnected")
             r=json.loads(line)
+            if r.get("event")=="SHUTDOWN":
+                cause=r.get("data",{}).get("reason")
+                allowed=("host-error","host-qmp-quit","host-qmp-system-reset","host-signal","host-ui","guest-shutdown","guest-reset","guest-panic","subsystem-reset")
+                self.shutdown_causes.add(cause if cause in allowed else "other")
             if r.get("id")!="q":continue
             if "error" in r:raise RuntimeError(str(r["error"]))
             return r["return"]
