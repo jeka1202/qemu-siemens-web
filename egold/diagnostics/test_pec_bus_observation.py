@@ -55,15 +55,18 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     for addr,word in [(0xf3d0,0x1102),(0xf3d2,0xffff),
                                       (0xfce0,0xf3d0),(0xfce2,0xf3d2),
                                       (0xfed0,0),(0xfec0,2),
-                                      (0xf300,0x00cc),(0xf302,0x00cc),(0xf304,0x00cc)]:
+                                      (0xf300,0xb2e6),(0xf302,0x00f8)]:
                         t(f"writew 0x{addr:x} 0x{word:x}")
+                    for addr in range(0xf304,0xf344,2):t(f"writew 0x{addr:x} 0x00cc")
+                    out["pec_pointer_and_control_setup"]=(int(t("readw 0xfce0").split()[1],16)==0xf3d0 and int(t("readw 0xfce2").split()[1],16)==0xf3d2 and int(t("readw 0xfec0").split()[1],16)==2)
                     reg(0x19,0xfc00);reg(0x1a,0xfb00)
                     reg(0x1b,0xf800);reg(0x1c,0xfd00)
                     reg(0x11,0x0800)
                     reg(0x10,0xf300,4)
-                    if rsp(gs,"Z0,f304,2")!="OK":raise RuntimeError("fixture breakpoint")
-                    t("writew 0xff64 0x00f8")
+                    out["core_interrupt_enabled"]=(int.from_bytes(bytes.fromhex(rsp(gs,"g"))[36:38],"little")&0x0800)!=0
+                    if rsp(gs,"Z0,f342,2")!="OK":raise RuntimeError("fixture breakpoint")
                     rsp(gs,"c")
+                    out["reached_bounded_nop_end"]=struct.unpack("<I",bytes.fromhex(rsp(gs,"g"))[32:36])[0]==0xf342
                     out["single_native_pec_word"]=int(t("readw 0xf3d2").split()[1],16)==0x1102
                     out["count_decreased_once"]=int(t("readw 0xfec0").split()[1],16)&255==1
                     q.call("quit")
