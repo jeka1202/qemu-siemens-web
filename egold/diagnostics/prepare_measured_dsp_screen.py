@@ -388,12 +388,12 @@ s=s.replace(a,a+'''
                             br_evt=re.fullmatch(r"egold-first-buffer-array-read category=([01]) coverage=(\\d+)\\s*",line)
                             if br_evt and len(buffer_reads)<64:
                                 buffer_reads.append(tuple(map(int,br_evt.groups())))
-                            bb_evt=re.fullmatch(r"egold-before-first-buffer category=([0-9])\\s*",line)
+                            bb_evt=re.fullmatch(r"egold-before-first-buffer category=(20|1[0-9]|[0-9])\\s*",line)
                             if bb_evt and len(before_buffer)<64:
-                                before_buffer.append(("status_ready","status_busy","status_error","read_array_command","read_status_command","clear_status_command","public_query_command","program_setup_command","other_idle_command","other_phase")[int(bb_evt.group(1))])
-                            ab_evt=re.fullmatch(r"egold-after-first-buffer category=([0-9])\\s*",line)
+                                before_buffer.append(("status_ready","status_busy","status_error","read_array_command","read_status_command","clear_status_command","electronic_signature_command","program_setup_command","other_idle_command","other_phase","cfi_query_command","control_setup_command","configuration_confirm","sts_configuration_command","suspend_command","resume_command","amd_reset_command","zero_idle_command","erase_setup_command","public_query_read","other_query_read")[int(bb_evt.group(1))])
+                            ab_evt=re.fullmatch(r"egold-after-first-buffer category=(20|1[0-9]|[0-9])\\s*",line)
                             if ab_evt and len(after_buffer)<32:
-                                after_buffer.append(("status_ready","status_busy","status_error","read_array_command","read_status_command","clear_status_command","public_query_command","program_setup_command","other_idle_command","other_phase")[int(ab_evt.group(1))])
+                                after_buffer.append(("status_ready","status_busy","status_error","read_array_command","read_status_command","clear_status_command","electronic_signature_command","program_setup_command","other_idle_command","other_phase","cfi_query_command","control_setup_command","configuration_confirm","sts_configuration_command","suspend_command","resume_command","amd_reset_command","zero_idle_command","erase_setup_command","public_query_read","other_query_read")[int(ab_evt.group(1))])
                             fb_start=re.fullmatch(r"egold-first-buffer-start words=(\\d+) planned_ns=(\\d+)\\s*",line)
                             if fb_start:
                                 first_buffer.update(zip(("words","planned_ns"),map(int,fb_start.groups())))
