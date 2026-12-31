@@ -16,6 +16,13 @@ s=s.replace(a,a+r'''
 typedef struct {
     uint32_t pc,kind,nesting;
     uint64_t seq;
+    bool valid;
+} LiteralOrigin;
+typedef struct {
+    uint32_t pc,kind,nesting;
+    uint64_t seq;
+    LiteralOrigin origin,previous_origin;
+    uint64_t increments,previous_increments;
 } LiteralWriter;
 static GHashTable *literal_writers;
 static unsigned literal_form_kind,literal_form_ext,literal_source_reg=16;
@@ -34,13 +41,27 @@ static void literal_writer_store(void *bank,uint32_t reg,uint32_t kind){
         if(g_hash_table_size(literal_writers)>=4096)return;
         w=g_new0(LiteralWriter,1);g_hash_table_insert(literal_writers,key,w);
     }
-    *w=(LiteralWriter){literal_current_pc,kind,literal_nesting,literal_seq};
+    LiteralOrigin previous=w->origin;
+    uint64_t previous_increments=w->increments;
+    *w=(LiteralWriter){
+        .pc=literal_current_pc,.kind=kind,.nesting=literal_nesting,.seq=literal_seq,
+        .origin={literal_current_pc,kind,literal_nesting,literal_seq,true},
+        .previous_origin=previous,.previous_increments=previous_increments
+    };
 }
 void HELPER(egold_literal_gpr_write)(void *bank,uint32_t reg){
     literal_writer_store(bank,reg,literal_form_kind);
 }
 void HELPER(egold_literal_pointer_step)(void *bank,uint32_t reg){
-    literal_writer_store(bank,reg,11);
+    /* The immediately preceding generic GPR store already recorded
+     * this executed update. Restore its prior semantic writer rather
+     * than replacing the chain with the auto-increment itself. */
+    if(!bank||reg>=16||!literal_writers)return;
+    LiteralWriter *w=g_hash_table_lookup(literal_writers,(uint8_t *)bank+reg*2);
+    if(!w||w->seq!=literal_seq)return;
+    w->kind=11;
+    w->origin=w->previous_origin;
+    w->increments=w->previous_increments+1;
 }
 static void literal_pointer_observe(void){
     LiteralWriter *w=NULL;
@@ -56,6 +77,12 @@ static void literal_pointer_observe(void){
         "egold-public-literal-pointer ns=%" PRId64 " form=%u ext=%u writer_seen=%u writer=%u gap=%" PRIu64 " writer_sites=%u same_nesting=%u\n",
         qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),literal_form_kind,literal_form_ext,(unsigned)(w!=NULL),
         w?w->kind:0,w?literal_seq-w->seq:0,literal_writer_count,(unsigned)(w&&w->nesting==literal_nesting));
+    bool origin=w&&w->origin.valid;
+    qemu_log_mask(LOG_GUEST_ERROR,
+        "egold-public-literal-origin ns=%" PRId64 " seen=%u kind=%u gap=%" PRIu64 " increments=%" PRIu64 " same_nesting=%u\n",
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),(unsigned)origin,
+        origin?w->origin.kind:0,origin?literal_seq-w->origin.seq:0,
+        w?w->increments:0,(unsigned)(origin&&w->origin.nesting==literal_nesting));
 }
 ''',1)
 a="    literal_current_pc=pc;literal_seq++;"
