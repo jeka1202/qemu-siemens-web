@@ -27,7 +27,7 @@ def run(binary,board,prom,drom):
          "-global","pmb7850-mailbox.egold-oak-paced=on",
          "-global","pmb7850-mailbox.egold-oak-program="+str(prom.resolve()),
          "-global","pmb7850-mailbox.egold-oak-data="+str(drom.resolve())]
-    env=os.environ.copy();env["EGOLD_NATIVE_SHARED_RAM"]="1"
+    env=os.environ.copy();env["EGOLD_NATIVE_SHARED_RAM"]="1";env["EGOLD_DSP_SERVICE_CLASS"]="1"
     out={}
     # CALL actual public dispatcher; then test-only completion marker and
     # hardware idle. The caller does not inspect or modify the ROM result.
@@ -68,6 +68,7 @@ def run(binary,board,prom,drom):
                 service("config_valid",1,args,0xffff)
                 service("block_invalid",4,[5]+[0]*8,0)
                 service("block_valid",4,[0]+[0x20]*8,0xfffc)
+                service("unavailable_stub",5,[],0)
                 q.call("quit")
         except Exception as e:out["harness_error"]=type(e).__name__
         finally:
@@ -78,10 +79,15 @@ def run(binary,board,prom,drom):
             if trace.exists():
                 import re
                 rows=trace.read_text(errors="replace").splitlines()
-                faults=[]
+                faults=[];classes={}
                 for line in rows:
                     m=re.fullmatch(r"Mask ROM DSP halted pc=[0-9a-f]+ result=(\d+) op=(\S+) form=(\S+) a0=(\S+) a1=(\S+) a2=(\S+)",line)
                     if m:faults.append(m.groups())
+                    m=re.fullmatch(r"egold-dsp-public-service ns=-?\d+ category=([0-7]) count=(\d+)",line)
+                    if m:
+                        n,c=map(int,m.groups());classes[n]=max(c,classes.get(n,0))
+                print("Synthetic public service classes:",json.dumps(classes))
+                out["known_public_service_classification"]=classes.get(1,0)>=2 and classes.get(3,0)>=2 and classes.get(4,0)>=1 and not classes.get(0,0)
                 print("Synthetic dispatcher faults:",json.dumps(faults[:4]))
     print(json.dumps(out,indent=2))
     assert out and all(v is True for v in out.values()),"Resident DSP isolated fixture failed"
