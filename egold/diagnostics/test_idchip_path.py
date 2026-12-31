@@ -123,6 +123,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
             m=re.fullmatch(r"egold-public-literal-ram-forms ns=(-?\d+) rank=(\d+) left=(\d+) lefttype=(\d+) right=(\d+) righttype=(\d+)",line)
             if m:forms.append(tuple(map(int,m.groups()[1:])))
         out["ram_writer_source_form"]=forms==[(1,3,1,0,0)]
+        scans=[]
+        for line in logpath.read_text(errors="replace").splitlines():
+            m=re.fullmatch(r"egold-public-literal-ram-scan ns=(-?\d+) rank=(\d+) all=(\d+) mem=(\d+) nor=(\d+) ram=(\d+) io=(\d+) idchip=(\d+) mixed=(\d+) immediate_ram=(\d+) nearest=(\d+)",line)
+            if m:scans.append(tuple(map(int,m.groups()[1:])))
+        out["wider_scan_retains_idchip_class"]=any(row[0]==1 and row[2]>=1 and row[6]>=1 for row in scans)
         path_events=[]
         for line in logpath.read_text(errors="replace").splitlines():
             m=re.fullmatch(r"egold-idchip-path ns=(-?\d+) group=(\d+) count=(\d+)",line)
