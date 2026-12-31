@@ -276,13 +276,14 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                     if dt<100000000:return "10_to_100ms"
                     if dt<500000000:return "100_to_500ms"
                     return "after_500ms"
+                def idchip_shape_category(names,n):return names[n] if n<len(names) else 'other'
                 shape_rows=[]
                 for ns,op,left,right,la,ra,gap in idchip_shapes[:8]:
                     shape_rows.append({"time_bucket":idchip_time_bucket(ns),
                         "before_first_error":first_error is not None and origin is not None and ns<=origin+first_error,
-                        "flag_operation":category(idchip_shape_ops,op),
-                        "left_origin":category(idchip_shape_origins,left),"right_origin":category(idchip_shape_origins,right),
-                        "left_possible_prior_alu":category(idchip_shape_ops,la),"right_possible_prior_alu":category(idchip_shape_ops,ra),
+                        "flag_operation":idchip_shape_category(idchip_shape_ops,op),
+                        "left_origin":idchip_shape_category(idchip_shape_origins,left),"right_origin":idchip_shape_category(idchip_shape_origins,right),
+                        "left_possible_prior_alu":idchip_shape_category(idchip_shape_ops,la),"right_possible_prior_alu":idchip_shape_category(idchip_shape_ops,ra),
                         "flag_instruction_gap_capped64":gap})
                 follow_names=("ram","nor","mapped_io_or_unassigned","untranslated")
                 follow_total={};follow_before={}
