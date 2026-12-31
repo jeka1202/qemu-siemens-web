@@ -35,7 +35,12 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
                     q=QMP(qs);t=qtest(ts)
                     for a in (0xffc4,0xffc8,0xffcc,0xffd0,0xffd4,0xffd2,0xffd6):
                         t(f"readw 0x{a:x}")
-                    # The PMB7850 XBUS window resets disabled. Map public 256-byte\n                    # window zero at EF00 before testing its keypad MMIO.\n                    t("writew 0xf014 0x0ef0")\n                    t("writew 0xf114 0x048f")\n                    assert int(t("readw 0xef18").split()[1],16)==0xa801, "Synthetic XBUS keypad ID not mapped"\n                    path=keypad_path(q)
+                    # The PMB7850 XBUS window resets disabled. Map public 256-byte
+                    # window zero at EF00 before testing its keypad MMIO.
+                    t("writew 0xf014 0x0ef0")
+                    t("writew 0xf114 0x048f")
+                    assert int(t("readw 0xef18").split()[1],16)==0xa801, "Synthetic XBUS keypad ID not mapped"
+                    path=keypad_path(q)
                     for held in (True,False):
                         q.call("qom-set",{"path":path,"property":"power-key","value":held})
                         value=int(t("readw 0xef1a").split()[1],16)
