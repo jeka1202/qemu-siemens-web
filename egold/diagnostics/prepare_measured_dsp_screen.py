@@ -712,20 +712,20 @@ s=s.replace(a,a+";tpu_group_events=[]",1)
 a="                            if ch:cpuh_rates.append(tuple(map(int,ch.groups())))"
 assert s.count(a)==1
 s=s.replace(a,a+r'''
-                            tg=re.fullmatch(r"egold-tpu-group ns=(-?\d+) category=([0-7]) count=(\d+) filtered=([01])\s*",line)
+                            tg=re.fullmatch(r"egold-tpu-group ns=(-?\d+) category=([0-9]|1[01]) count=(\d+) filtered=([01])\s*",line)
                             if tg:tpu_group_events.append(tuple(map(int,tg.groups())))
 ''',1)
 a='                report["native_literal_ram_scan"]='
 assert s.count(a)==1
 s=s.replace(a,'''                def tpu_group_summary(rows):
                     out={}
-                    names=("prefetched_enabled","prefetched_disabled","skipped_disabled","due_disabled","entry_type_0","entry_type_1","entry_type_2","entry_type_3")
+                    names=("prefetched_enabled","prefetched_disabled","skipped_disabled","due_disabled","entry_type_0","entry_type_1","entry_type_2","entry_type_3","live_enabled_latched_disabled","live_disabled_latched_enabled","lower_group_mask_changed_running","upper_group_mask_changed_running")
                     for _,cat,count,filtered in rows:
                         name=names[cat]
                         out[name]=max(out.get(name,0),count)
                     return out
                 tg_before=[row for row in tpu_group_events if first_error is not None and origin is not None and row[0]<=origin+first_error]
-                report["native_tpu_group"]={"candidate_enabled":os.environ.get("EGOLD_TPU_GROUP_FILTER")=="1","all_lower_bounds":tpu_group_summary(tpu_group_events),"before_first_error_sample_lower_bounds":tpu_group_summary(tg_before)}
+                report["native_tpu_group"]={"frame_latch_enabled":os.environ.get("EGOLD_TPU_GROUP_FRAME_LATCH")=="1","candidate_enabled":os.environ.get("EGOLD_TPU_GROUP_FILTER")=="1","all_lower_bounds":tpu_group_summary(tpu_group_events),"before_first_error_sample_lower_bounds":tpu_group_summary(tg_before)}
 '''+a,1)
 a='"native_cpuh_rates":report.get("native_cpuh_rates",{}),'
 assert s.count(a)==1
