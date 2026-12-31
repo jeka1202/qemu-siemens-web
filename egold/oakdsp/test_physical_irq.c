@@ -110,6 +110,34 @@ static bool run_idle(PMB7850DSP *s,Host *h){
     printf("PHYS_IDLE parked=%u wakes_and_irq=%u\n",parked,woke);
     return parked&&woke;
 }
+/* Physical baseband.c event/window behavior, with no RF signal attached. */
+static bool run_tpu_events(PMB7850DSP *s){
+    OakBus *b=&s->cpu.bus;
+    s->clock_requests=2;
+    if(!b->data_write(s,0xe583,0x1000)||!b->data_write(s,0xe584,0x1050)||
+       !b->data_write(s,0xe585,0x1100)||!b->data_write(s,0xe58b,0x1600)||
+       !b->data_write(s,0xe58c,0x1650)||!b->data_write(s,0xe581,1))return false;
+    pmb7850_dsp_tpu_event(s,1,true);
+    pmb7850_dsp_advance_modules(s,384*50);
+    bool eq=s->bb_regs[0]==3&&s->bb_regs[1]==0x1064&&(s->irq_flags[0]&0x40)&&(s->irq_flags[2]&1);
+    pmb7850_dsp_advance_modules(s,384*50);
+    pmb7850_dsp_tpu_event(s,6,false);
+    eq=eq&&s->bb_regs[0]==0&&s->bb_regs[1]==0x10c8&&(s->irq_flags[0]&0x800)&&(s->irq_flags[2]&0x10);
+    uint16_t ptr=s->bb_regs[1];
+    pmb7850_dsp_tpu_event(s,1,false);pmb7850_dsp_advance_modules(s,384*50);
+    bool no_rx=s->bb_regs[0]==2&&s->bb_regs[1]==ptr;
+    pmb7850_dsp_tpu_event(s,6,false);
+    s->xram[0x1600]=0x5a5a;s->xram[0x1650]=0x5a5a;
+    pmb7850_dsp_tpu_event(s,3,true);pmb7850_dsp_advance_modules(s,384*100);
+    bool sc=s->bb_regs[0]==16&&s->bb_regs[1]==0x1650&&(s->irq_flags[2]&8)&&s->xram[0x1600]==0&&s->xram[0x1650]==0x5a5a;
+    pmb7850_dsp_tpu_event(s,6,false);
+    pmb7850_dsp_tpu_event(s,7,false);bool tx=s->mod_regs[1]==1&&(s->irq_flags[0]&0x20);
+    pmb7850_dsp_tpu_event(s,8,false);tx=tx&&s->mod_regs[1]==0&&(s->irq_flags[0]&0x400);
+    pmb7850_dsp_tpu_event(s,14,false);bool events=(s->irq_flags[1]&0x10)!=0;
+    pmb7850_dsp_tpu_event(s,15,false);events=events&&(s->irq_flags[1]&0x210)==0x210;
+    printf("PHYS_TPU_WINDOW eq=%u no_rx=%u sc=%u tx=%u events=%u\n",eq,no_rx,sc,tx,events);
+    return eq&&no_rx&&sc&&tx&&events;
+}
 int main(int argc,char**argv){
     if(argc!=3)return 2;
     size_t np,nd;uint16_t *prom=load(argv[1],&np),*drom=load(argv[2],&nd);
@@ -122,6 +150,7 @@ int main(int argc,char**argv){
     pmb7850_dsp_init(s,prom,drom,0xa030,shared_read,shared_write,&h);
     bool idle=run_idle(s,&h);
     printf("PHYS_IRQ_IDLE irq=%u idle=%u\n",irq,idle);
+    pmb7850_dsp_reset(s);bool tpu=run_tpu_events(s);
     free(s);free(prom);free(drom);
-    return irq&&idle?0:1;
+    return irq&&idle&&tpu?0:1;
 }
