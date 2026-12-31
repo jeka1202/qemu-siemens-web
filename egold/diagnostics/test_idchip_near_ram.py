@@ -140,6 +140,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
             m=re.fullmatch(r"egold-idchip-near-ram ns=(-?\d+) group=(\d+) count=(\d+)",line)
             if m:near.append((int(m[2]),int(m[3])))
         out["both_marked_ram_bytes_written_and_consumed"]=(0,2) in near and (1,2) in near
+        out["explicit_register_store_class"]=(4,2) in near and (8,2) in near and not any(g in (5,9) for g,n in near)
 
 
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
