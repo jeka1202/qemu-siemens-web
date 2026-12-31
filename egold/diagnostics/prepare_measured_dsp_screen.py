@@ -24,7 +24,7 @@ s=s.replace(a,a+'\n                    report["dsp_clock_origin_ns"]=hold_start'
 a='                report["unchanged_image"]=flash.read_bytes()==original\n            elif lcd_calls'
 assert s.count(a)==1
 s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halted":False}
-                snapshots=[];tpu_samples=[];cgu_samples=[];sim_samples=[]
+                snapshots=[];tpu_samples=[];cgu_samples=[];sim_samples=[];nor_upper=[]
                 if debug.exists():
                     with debug.open("r",encoding="utf-8",errors="replace") as stream:
                         for line in stream:
@@ -33,6 +33,8 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                             if stats:
                                 report["native_dsp_model"]["latest_snapshot"]={"state":stats[1],**dict(zip(("calls","executed","pram","pram_writes","shared_writes","host_pulses","irq_entries","absolute_ns","enabled_groups"),map(int,stats.groups()[1:])))}
                                 snapshots.append(report["native_dsp_model"]["latest_snapshot"])
+                            nup=re.search(r"egold-j3-upper: ns=(-?\\d+) phase=([123])",line)
+                            if nup:nor_upper.append(tuple(map(int,nup.groups())))
                             sim=re.search(r"egold-sim: ns=(-?\\d+) group=([0123]) write=([01]) count=(\\d+)",line)
                             if sim:sim_samples.append(tuple(map(int,sim.groups())))
                             cgu=re.search(r"egold-cgu: ns=(-?\\d+) pll=([01]) dsp_pll=([01]) divider=([012]) core_hz=(\\d+)",line)
@@ -53,6 +55,14 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                     "dsp_pll_selected_before_error":any(x[2] for x in before_cgu),
                     "observed_core_hz_before_error":sorted(set(x[4] for x in before_cgu)),
                     "config_samples_before_error":len(before_cgu)}
+                names=("none","setup","confirm","busy")
+                totals_upper={};before_upper={}
+                for ns,phase in nor_upper:
+                    key=names[phase]
+                    totals_upper[key]=totals_upper.get(key,0)+1
+                    if first_error is not None and origin is not None and ns<=origin+first_error:
+                        before_upper[key]=before_upper.get(key,0)+1
+                report["native_nor_upper"]={"observed_counts":totals_upper,"before_first_error_sample":before_upper}
                 sim_totals={};sim_before={}
                 sim_keys=("control","status","config","data")
                 for ns,group,write,count in sim_samples:
@@ -79,6 +89,6 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
             elif lcd_calls''',1)
 a='    return {"unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,'
 assert s.count(a)==1
-s=s.replace(a,'    return {"native_dsp_model":report.get("native_dsp_model",{}),\n        "native_tpu":report.get("native_tpu",{}),\n        "native_cgu":report.get("native_cgu",{}),\n        "native_sim":report.get("native_sim",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
+s=s.replace(a,'    return {"native_dsp_model":report.get("native_dsp_model",{}),\n        "native_tpu":report.get("native_tpu",{}),\n        "native_cgu":report.get("native_cgu",{}),\n        "native_sim":report.get("native_sim",{}),\n        "native_nor_upper":report.get("native_nor_upper",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
