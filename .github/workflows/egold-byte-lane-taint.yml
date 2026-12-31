@@ -77,6 +77,7 @@ jobs:
           # Native PMB7850 I2C and D0950 replace the experimental TWI shadow.
           python3 egold/keypad/apply_keypad.py qemu-src
           python3 egold/diagnostics/apply_c55_board_observe.py qemu-src
+          python3 egold/keypad/apply_c55_key_matrix.py qemu-src
           python3 egold/lcd/apply_lcd.py qemu-src cross/siemens-c60.toml
           python3 egold/lcd/apply_pcf8812.py qemu-src cross/siemens-c60.toml
           python3 egold/hardware/apply_upstream_asc_gate.py qemu-src
@@ -183,7 +184,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify ordinary NOR origin and FFS geometry categories
+      - name: Verify prior diagnostics and documented physical keyboard matrix
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -213,5 +214,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic inside FFS origin fixture failed" }
           python egold/diagnostics/test_byte_lane_nor_origins.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --ffs-geometry outside
           if ($LASTEXITCODE -ne 0) { throw "Synthetic outside FFS origin fixture failed" }
+          python egold/keypad/test_c55_key_matrix.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "C55 physical keyboard matrix fixture failed" }
           # The independent TRAP/RETI fixture remains unverified; it reached the vector
           # but not the expected synthetic handler. Do not conflate it with this scope.
