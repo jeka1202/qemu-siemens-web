@@ -21,7 +21,11 @@ typedef struct {
     unsigned nesting;
     bool valid;
 } LiteralDestination;
-static LiteralDestination literal_destination[LITERAL_DEST_SIZE];
+static LiteralDestination literal_destination[LITERAL_DEST_SIZE],literal_second[LITERAL_DEST_SIZE];
+static uint64_t second_pending_seq,second_store_count,second_read_count,second_nonram_count;
+static uint32_t second_pending_width,second_pending_indices[2],second_written,second_consumed;
+static uint32_t second_reader_sites[64];
+static unsigned second_site_count;
 static uint64_t dest_pending_seq,dest_store_count,dest_read_count,dest_nonram_count;
 static uint32_t dest_pending_bits,dest_pending_offset,dest_pending_width;
 static uint32_t dest_write_coverage,dest_read_coverage;
@@ -60,11 +64,30 @@ static void literal_destination_report(unsigned event,uint64_t gap)
         qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),event,dest_store_count,dest_read_count,dest_nonram_count,
         ctpop32(dest_write_coverage),ctpop32(dest_read_coverage),current,(unsigned)(current==LITERAL_DEST_SIZE&&contiguous),gap);
 }
+static void literal_second_report(unsigned event,uint64_t gap)
+{
+    unsigned current=0;
+    bool contiguous=true;
+    MemoryRegion *region=NULL;
+    hwaddr base=0;
+    for(unsigned i=0;i<LITERAL_DEST_SIZE;i++){
+        LiteralDestination *d=&literal_second[i];
+        if(!d->valid)continue;
+        current++;
+        if(!region){region=d->region;base=d->offset-i;}
+        else if(region!=d->region||d->offset!=base+i)contiguous=false;
+    }
+    qemu_log_mask(LOG_GUEST_ERROR,
+        "egold-public-literal-second ns=%" PRId64 " event=%u stores=%" PRIu64 " reads=%" PRIu64 " other=%" PRIu64 " written=%u consumed=%u current=%u contiguous=%u gap=%" PRIu64 " class=%u form=%u sites=%u\n",
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),event,second_store_count,second_read_count,second_nonram_count,
+        ctpop32(second_written),ctpop32(second_consumed),current,(unsigned)(current==LITERAL_DEST_SIZE&&contiguous),gap,
+        literal_form_class,literal_form_kind,second_site_count);
+}
 static void literal_destination_load(uint32_t address,uint32_t width,uint32_t data)
 {
     if(!dest_active||!dest_write_coverage)return;
-    uint32_t bits=0;
-    uint64_t gap=0;
+    uint32_t bits=0,bits2=0,indices[2]={LITERAL_DEST_SIZE,LITERAL_DEST_SIZE};
+    uint64_t gap=0,gap2=0;
     unsigned relation=0;
     {
         RCU_READ_LOCK_GUARD();
@@ -79,12 +102,33 @@ static void literal_destination_load(uint32_t address,uint32_t width,uint32_t da
                     d->valid=false;continue;
                 }
                 if(!bits)relation=dest_call_relation(d);
+                indices[n]=i;
                 bits|=1u<<i;
                 if(!gap||literal_seq-d->seq<gap)gap=literal_seq-d->seq;
             }
+            if(second_written)for(unsigned i=0;i<LITERAL_DEST_SIZE;i++){
+                LiteralDestination *d=&literal_second[i];
+                if(!d->valid||d->region!=mr||d->offset!=xlat||d->seq==literal_seq)continue;
+                if(((data>>(8*n))&255)!=(uint8_t)dest_marker[i]){d->valid=false;continue;}
+                bits2|=1u<<i;
+                if(!gap2||literal_seq-d->seq<gap2)gap2=literal_seq-d->seq;
+            }
         }
     }
+    if(bits2){
+        uint32_t old=second_consumed;
+        second_consumed|=bits2;
+        uint64_t count=++second_read_count;
+        bool seen=false;
+        for(unsigned i=0;i<second_site_count;i++)seen|=second_reader_sites[i]==literal_current_pc;
+        if(!seen&&second_site_count<ARRAY_SIZE(second_reader_sites))second_reader_sites[second_site_count++]=literal_current_pc;
+        if(count<=8||(count&(count-1))==0||old!=second_consumed)literal_second_report(2,gap2);
+    }
     if(bits){
+        if(literal_form_class==2){
+            second_pending_seq=literal_seq;second_pending_width=width;
+            second_pending_indices[0]=indices[0];second_pending_indices[1]=indices[1];
+        }
         uint32_t old=dest_read_coverage;
         dest_read_coverage|=bits;
         uint64_t count=++dest_read_count;
@@ -105,9 +149,10 @@ void HELPER(egold_public_literal_store)(uint32_t address,uint32_t width,uint32_t
 {
     if(!dest_active||(width!=1&&width!=2))return;
     bool pending=dest_pending_seq==literal_seq&&dest_pending_width==width&&literal_form_kind==7;
-    if(!pending&&!dest_write_coverage)return;
-    uint32_t stored=0;
-    bool other=false;
+    bool pending2=second_pending_seq==literal_seq&&second_pending_width==width&&literal_form_class==2;
+    if(!pending&&!pending2&&!dest_write_coverage)return;
+    uint32_t stored=0,stored2=0;
+    bool other=false,other2=false;
     {
         RCU_READ_LOCK_GUARD();
         for(unsigned n=0;n<width;n++){
@@ -117,6 +162,16 @@ void HELPER(egold_public_literal_store)(uint32_t address,uint32_t width,uint32_t
             for(unsigned i=0;i<LITERAL_DEST_SIZE;i++){
                 LiteralDestination *d=&literal_destination[i];
                 if(d->valid&&d->region==mr&&d->offset==xlat)d->valid=false;
+                d=&literal_second[i];
+                if(d->valid&&d->region==mr&&d->offset==xlat)d->valid=false;
+            }
+            unsigned j=second_pending_indices[n];
+            if(pending2&&j<LITERAL_DEST_SIZE&&((data>>(8*n))&255)==(uint8_t)dest_marker[j]){
+                if(!mr||!memory_region_is_ram(mr)||memory_region_is_romd(mr))other2=true;
+                else{
+                    literal_second[j]=(LiteralDestination){mr,xlat,literal_seq,dest_current_call(),literal_nesting,true};
+                    stored2|=1u<<j;
+                }
             }
             unsigned i=dest_pending_offset+n;
             if(!pending||i>=LITERAL_DEST_SIZE||!(dest_pending_bits&(1u<<i)))continue;
@@ -131,6 +186,8 @@ void HELPER(egold_public_literal_store)(uint32_t address,uint32_t width,uint32_t
         literal_destination_report(1,0);
     }
     if(other){dest_nonram_count++;literal_destination_report(3,0);}
+    if(stored2){second_written|=stored2;second_store_count++;literal_second_report(1,0);}
+    if(other2){second_nonram_count++;literal_second_report(3,0);}
 }
 '''+a,1)
 a="    if(!enabled||(width!=1&&width!=2)||address>=0x1000000)return;"
