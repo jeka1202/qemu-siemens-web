@@ -28,6 +28,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
              "-d","guest_errors","-D",str(logpath)]
         env=os.environ.copy();env["EGOLD_ST_LW064D_T192"]="1" if candidate else "0"
         env["EGOLD_ST_SHUTDOWN_OBSERVE"]="1";env["EGOLD_ST_LW064D_LOCK"]="0"
+        # A word ending in the signature opcode must remain ordinary data.
+        env["EGOLD_ST_X16_SIGNATURE"]="1"
         duration=192000 if candidate else 256000
         with (root/"qemu.log").open("w+b") as log:
             proc=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log,env=env)
@@ -41,7 +43,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
                     write(base,0x98);out["coarse_cfi_unchanged"]=read(base+2*0x20)==8
                     write(base,0xff)
                     a=base+0x200;write(a,0xe8);write(a,15)
-                    pattern=[0x1200+i for i in range(16)]
+                    pattern=[0x1290+i for i in range(16)]
                     for i,value in enumerate(pattern):write(a+2*i,value)
                     write(a,0xd0);out["initial_busy"]=not bool(read(a)&0x80)
                     step(duration-1);out["busy_at_minus_one"]=not bool(read(a)&0x80)
