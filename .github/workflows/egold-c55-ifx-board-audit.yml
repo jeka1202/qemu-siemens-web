@@ -1,0 +1,64 @@
+name: C55 IFX board wiring label audit
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-ifx-board-audit.yml']
+permissions:
+  contents: read
+jobs:
+  catalog:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Install standard document inspection tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils tesseract-ocr python3-pil
+      - name: Read public C55 IFX schematic only, no document export
+        run: |
+          /usr/bin/python3 - <<'PY'
+          from urllib.request import urlopen,Request
+          from urllib.parse import urlencode
+          import pathlib,subprocess,re,tempfile,shutil,csv,io
+          from PIL import Image
+          fid='1ciPpO_Tz9DNpWT2UpjxAUYg7F-SLCkOi'
+          url='https://drive.google.com/uc?'+urlencode({'export':'download','id':fid})
+          with urlopen(Request(url,headers={'User-Agent':'C55 IFX public schematic audit'}),timeout=35) as r:
+              raw=r.read(12000000)
+          if not raw.startswith((b'Rar!',b'PK')):raise SystemExit('Public archive unavailable; no access workaround')
+          seven=shutil.which('7z') or shutil.which('7zz')
+          if not seven:raise SystemExit('Standard archive reader unavailable')
+          pattern=re.compile(r'^(?:KB[0-9]|P[2-8][_.-]?[0-9]{1,2}|P[2-8]|DP[2-8]|HW[_-]?(?:CODING|CODE)[0-9]*|CS[0-3]|CS[_-]?(?:SRAM|FLASH)[0-9_]*|LCD[_-]?(?:CLK|DAT|RS|CS|RESET)|I2C[_-]?(?:CLK|DAT|IRQ)|TWI[_-]?(?:CLK|DAT|INT)|WA[_-]?DOG|WDOG|RESET[_-]?(?:IN|UC|2V9)|PMB7850|D0950|KBSET[0-9]|RF[_-]?(?:AFC|DATA|CLK|STR|ANT_DET)|SIM[_-]?(?:CLK|DAT|RST)|GND|VEBU[_-]?2[.,]9)$',re.I)
+          with tempfile.TemporaryDirectory() as d:
+              root=pathlib.Path(d);archive=root/'source.rar';archive.write_bytes(raw)
+              ls=subprocess.run([seven,'l','-slt',str(archive)],capture_output=True,text=True,check=True,timeout=20).stdout
+              names=[x for x in re.findall(r'^Path = (.+)$',ls,re.M) if pathlib.PurePath(x).name=='SIEMENS C55 2.pdf']
+              if len(names)!=1:raise SystemExit('Exact IFX PDF not uniquely found')
+              pdf=root/'ifx.pdf'
+              with pdf.open('wb') as out:
+                  subprocess.run([seven,'x','-so',str(archive),names[0]],stdout=out,stderr=subprocess.DEVNULL,check=True,timeout=20)
+              if not pdf.read_bytes().startswith(b'%PDF-'):raise SystemExit('Invalid document')
+              for page in (4,5,6,7):
+                  img=root/f'p{page}'
+                  subprocess.run(['pdftoppm','-f',str(page),'-l',str(page),'-singlefile','-r','500','-gray','-png',str(pdf),str(img)],check=True,timeout=40)
+                  im=Image.open(str(img)+'.png')
+                  best=None
+                  for rotation in (0,90,270):
+                      rot=im.rotate(rotation,expand=True)
+                      dst=root/'ocr.png';rot.save(dst)
+                      ocr=subprocess.run(['tesseract',str(dst),'stdout','--psm','11','tsv'],capture_output=True,text=True,timeout=60)
+                      terms=[]
+                      for row in csv.DictReader(io.StringIO(ocr.stdout),delimiter='\t'):
+                          token=(row.get('text') or '').strip().replace(' ','')
+                          if not pattern.fullmatch(token):continue
+                          try:box=tuple(int(row[k]) for k in ('left','top','width','height'));confidence=float(row['conf'])
+                          except (ValueError,KeyError):continue
+                          if confidence<30:continue
+                          terms.append((token.upper(),*box))
+                      score=sum(not t[0] in ('GND','P2','P3','P4','P5','P6','P7','P8') for t in terms)
+                      if best is None or score>best[0]:best=(score,rotation,rot.size,terms)
+                  score,rotation,size,terms=best
+                  print('IFX page',page,'rotation',rotation,'size',size,'matched',score)
+                  # Public labels/geometry only, no OCR of arbitrary text or PDF output.
+                  for t in sorted(terms,key=lambda r:(r[2],r[1])):
+                      if t[0]!='GND':print('label',*t)
+          PY
