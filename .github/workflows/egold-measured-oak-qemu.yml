@@ -108,6 +108,7 @@ jobs:
           python3 egold/hardware/apply_measured_tpu.py qemu-src
           python3 egold/hardware/apply_cgu_pll_candidate.py qemu-src
           python3 egold/oakdsp/apply_oak_cgu_sync.py qemu-src
+          python3 egold/oakdsp/apply_oak_documented_pll.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
@@ -238,6 +239,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Paced original ROM timing fixture failed" }
           python egold/diagnostics/test_oak_cgu_edge.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "CGU source clock edge timing fixture failed" }
+          python egold/diagnostics/test_oak_documented_pll.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          if ($LASTEXITCODE -ne 0) { throw "Documented PLL core clock fixture failed" }
           python egold/diagnostics/test_public_literal_observer.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --signatures
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal observer failed" }
           python egold/diagnostics/test_public_literal_context.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
@@ -281,7 +284,7 @@ jobs:
           python egold/hardware/test_tpu_rfram.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU RF RAM fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Check independently measured C166S instruction timing
+      - name: Compare documented PLL-connected DSP core rates
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -321,11 +324,13 @@ jobs:
             $env:EGOLD_TPU_TGERB_NO_RESET='0'
             $env:EGOLD_TPU_CODE11_GP2='0'
             $env:EGOLD_TPU_COMPARE1_FDIS='0'
-            $env:EGOLD_C166_FETCH_RAM_OBSERVE='1'
+            $env:EGOLD_C166_FETCH_RAM_OBSERVE='0'
+            $env:EGOLD_C166_FETCH_RAM_CYCLES='0'
+            $env:EGOLD_DSP_PLL_OBSERVE='1'
             $relevant=$false
-            foreach ($mode in @('st-x16','st-x16-measured-fetch')) {
-            if ($mode -eq 'st-x16-measured-fetch' -and !$relevant) { Write-Output 'Candidate skipped: no measured instruction form executed from IRAM before error'; continue }
-            $env:EGOLD_C166_FETCH_RAM_CYCLES=if ($mode -eq 'st-x16-measured-fetch') {'1'} else {'0'}
+            foreach ($mode in @('st-x16','st-x16-documented-pll')) {
+            if ($mode -eq 'st-x16-documented-pll' -and !$relevant) { Write-Output 'PLL correction skipped: no active PLL rate observed before error'; continue }
+            $env:EGOLD_DSP_PLL_DOCUMENTED=if ($mode -eq 'st-x16-documented-pll') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -343,11 +348,13 @@ jobs:
                 !$nor.shutdown_observer_enabled -or $nor.ordinary_candidate_enabled -or $nor.lock_candidate_enabled -or
                 $nor.t192_candidate_enabled -or !$s.signature_trace.windows.Count) { throw 'Incomplete diagnostic setup' }
             Write-Output "NaturalExit=$($s.process_exited) CleanExit=$($s.exit_code -eq 0)"
-            $fetch=$s.native_fetch_ram_cycles
-            Write-Output ("RAM-fetch="+($fetch|ConvertTo-Json -Depth 5 -Compress))
+            $pll=$s.native_dsp_pll_rates
+            Write-Output ("DSP-PLL="+($pll|ConvertTo-Json -Depth 5 -Compress))
+            Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed) DSPExecutedTotal=$($s.native_dsp_model.latest_snapshot.executed)"
             if ($mode -eq 'st-x16') {
-              $relevant=$s.known_error_frame_seen -and (@($fetch.before_first_error_sample_lower_bounds.PSObject.Properties.Name | Where-Object { $_ -like 'iram_*' }).Count -gt 0)
-              Write-Output "MeasuredIRAMRelevant=$relevant"
+              $rates=$pll.before_first_error_sample
+              $relevant=$s.known_error_frame_seen -and ($null -ne $rates.pll_normal -or $null -ne $rates.pll_slow)
+              Write-Output "DocumentedPLLRelevant=$relevant"
             }
             }
           } finally {
