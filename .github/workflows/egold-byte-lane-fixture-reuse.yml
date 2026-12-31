@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify exact archive and bounded synthetic post-PEC execution
+      - name: Verify exact archive and isolated post-PEC test after one native transfer
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
