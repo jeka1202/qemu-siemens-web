@@ -1,4 +1,4 @@
-name: E-Gold ST lock virtual clock diagnosis retry
+name: E-Gold first NOR program interval comparison
 on:
   push:
     branches: [egold-experimental]
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Siemens-EGold-0.125-measured-oak-win-x64
-          run-id: 52938033074
+          run-id: 52945097455
           github-token: ${{ github.token }}
       - uses: actions/checkout@v4
         with:
@@ -30,7 +30,7 @@ jobs:
           path: upstream-dsp
           persist-credentials: false
           sparse-checkout: rom/dsp
-      - name: Verify ST lock lifecycle on exact artifact then compare original
+      - name: Reuse exact native artifact and compare first program operation timing
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -38,8 +38,8 @@ jobs:
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
           Expand-Archive $zip dist
           $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
-          python egold/nor/test_j3_legacy_lock.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --st
-          if ($LASTEXITCODE -ne 0) { throw "ST synthetic lock fixture failed" }
+          python egold/nor/test_st_lw064d.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --observe-upper
+          if ($LASTEXITCODE -ne 0) { throw "ST synthetic public status observer fixture failed" }
           $img='c55-test.bin'
           $expected='e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f'
           try {
@@ -63,9 +63,10 @@ jobs:
             $env:EGOLD_LITERAL_DESTINATION='0'
             $env:EGOLD_EBU_CS2_READ_CYCLES='0'
             $env:EGOLD_EBU_CS2_READ_OBSERVE='0'
-            foreach ($mode in @('0','1','2')) {
+            $env:EGOLD_ST_SHUTDOWN_OBSERVE='1'
+            foreach ($mode in @('0','1')) {
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq '0') {'0'} else {'1'}
-            $env:EGOLD_ST_LW064D_LOCK=if ($mode -eq '2') {'1'} else {'0'}
+            $env:EGOLD_ST_LW064D_LOCK='0'
             $env:EGOLD_ST_LW064D_ORDINARY='0'
             python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report measured-dsp-screen-nor-$mode.json
             if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
@@ -76,7 +77,7 @@ jobs:
             Write-Output "KnownWrongSoftware=$($s.known_error_frame_seen) AcceptedBytes=$($s.native_display_accepted_bytes)"
             if (!$s.native_st_nor_lifecycle.enabled) { throw "NOR observer missing" }
             Write-Output "Mode=$mode Profile=$($s.native_flash_profile) Exit=$($s.process_exited) Code=$($s.exit_code)"
-            Write-Output ($s.native_st_nor_lifecycle|ConvertTo-Json -Depth 4 -Compress)
+            Write-Output ($s.native_st_nor_lifecycle|ConvertTo-Json -Depth 8 -Compress)
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
