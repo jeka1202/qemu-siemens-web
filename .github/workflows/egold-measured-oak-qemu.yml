@@ -60,7 +60,6 @@ jobs:
           python3 egold/nor/apply_j3_legacy_lock.py qemu-src
           python3 egold/nor/apply_st_lw064d_lock.py qemu-src
           python3 egold/diagnostics/apply_st_shutdown_observation.py qemu-src
-          python3 egold/diagnostics/apply_c55_board_observe.py qemu-src
           python3 egold/nor/apply_st_lw064d_timing.py qemu-src
           python3 egold/nor/apply_first_buffer_verify.py qemu-src
           python3 egold/nor/apply_st_x16_signature.py qemu-src
@@ -76,6 +75,7 @@ jobs:
           python3 egold/mailbox/apply_mailbox.py qemu-src
           # Native PMB7850 I2C and D0950 replace the experimental TWI shadow.
           python3 egold/keypad/apply_keypad.py qemu-src
+          python3 egold/diagnostics/apply_c55_board_observe.py qemu-src
           python3 egold/lcd/apply_lcd.py qemu-src cross/siemens-c60.toml
           python3 egold/lcd/apply_pcf8812.py qemu-src cross/siemens-c60.toml
           python3 egold/hardware/apply_upstream_asc_gate.py qemu-src
