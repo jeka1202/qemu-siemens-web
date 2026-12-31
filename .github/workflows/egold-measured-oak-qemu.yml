@@ -277,7 +277,7 @@ jobs:
           python egold/hardware/test_tpu_rfram.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU RF RAM fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Verify all ordinary ST flash programs before the original error
+      - name: Check physical FDIS semantics against guest-enabled compare1 matches
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -315,10 +315,11 @@ jobs:
             $env:EGOLD_ST_ALL_PROGRAM_VERIFY='1'
             $env:EGOLD_TPU_RFRAM='0'
             $env:EGOLD_TPU_TGERB_NO_RESET='0'
-            $gp2Selected=$false
-            foreach ($mode in @('st-x16')) {
-            if ($mode -eq 'st-x16-gp2' -and !$gp2Selected) { Write-Output 'GP2 comparison skipped: direct SCU EXI6 B edge not enabled'; continue }
-            $env:EGOLD_TPU_CODE11_GP2=if ($mode -eq 'st-x16-gp2') {'1'} else {'0'}
+            $env:EGOLD_TPU_CODE11_GP2='0'
+            $compare1Relevant=$false
+            foreach ($mode in @('st-x16','st-x16-fdis')) {
+            if ($mode -eq 'st-x16-fdis' -and !$compare1Relevant) { Write-Output 'FDIS comparison skipped: no guest-enabled suppressed comparator1 match'; continue }
+            $env:EGOLD_TPU_COMPARE1_FDIS=if ($mode -eq 'st-x16-fdis') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -346,8 +347,8 @@ jobs:
             Write-Output ("All-ordinary-programs="+($s.native_st_all_programs|ConvertTo-Json -Depth 5 -Compress))
             if ($mode -eq 'st-x16') {
               $bounds=$s.native_tpu_rf.before_first_error_sample_lower_bounds
-              $gp2Selected=($s.known_error_frame_seen -and $bounds.code11_exi6_direct_b_enabled -ge 1)
-              Write-Output "GP2Selected=$gp2Selected"
+              $compare1Relevant=($s.known_error_frame_seen -and $bounds.compare1_fdis_clear_ic65_enabled -ge 1)
+              Write-Output "Compare1Relevant=$compare1Relevant"
             }
             }
           } finally {
