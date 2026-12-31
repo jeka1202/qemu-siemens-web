@@ -8,7 +8,9 @@ from win_smoke import QMP,connect_tcp,port
 from test_j3 import qtest
 from c60_identity_boot import rsp
 
-def run(binary,board,runtime_touch=False):
+def run(binary,board,runtime_touch=False,ffs_geometry=None):
+    if runtime_touch and ffs_geometry:
+        raise ValueError('Mutually exclusive provenance modes')
     out={}
     with tempfile.TemporaryDirectory() as tmp:
         root=pathlib.Path(tmp)
@@ -36,6 +38,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         env=os.environ.copy()
         env["EGOLD_BYTE_TAINT"]="1"
         env["EGOLD_LANE_RUNTIME_TOUCH"]="1" if runtime_touch else "0"
+        env.pop("EGOLD_LANE_FFS_RANGES",None)
+        if ffs_geometry:
+            env["EGOLD_LANE_FFS_RANGES"]="0:32768" if ffs_geometry=="inside" else "32768:65536"
         env["EGOLD_LANE_CONTROL"]="1"
         env["EGOLD_LITERAL_TRACE"]="1";env["EGOLD_LITERAL_CONTEXT"]="1";env["EGOLD_LITERAL_OFFSET"]=str(0x100)
         cmd=[str(binary.resolve()),"-M","generic-board,board="+str(cfg)+",fullflash=nor-disk",
@@ -130,7 +135,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         print("Synthetic control scope detail:",detail,capacity)
         out["candidate_shape_real_gpr_and_immediate"]=sorted(shapes)==[(1,0,1,65,2,2,2,1,0,0),(1,1,0,65,2,2,2,1,0,1)]
         print("Synthetic candidate forms:",candidates,candidate_capacity)
-        origin=98|(128 if runtime_touch else 0)
+        origin=98|(128 if runtime_touch or ffs_geometry=='inside' else 0)
         out["ordinary_origin_survives_ram_and_alu"]=sorted(origins)==[(1,0,1,65,origin,0),(1,1,0,65,origin,0)]
         print("Synthetic candidate shapes:",shapes)
         print("Synthetic ordinary NOR origins:",origins)
@@ -142,4 +147,5 @@ if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path)
     p.add_argument("--runtime-touch",action="store_true")
-    a=p.parse_args();run(a.qemu,a.board,a.runtime_touch)
+    p.add_argument('--ffs-geometry',choices=('inside','outside'))
+    a=p.parse_args();run(a.qemu,a.board,a.runtime_touch,a.ffs_geometry)
