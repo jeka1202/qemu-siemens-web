@@ -8,7 +8,7 @@ from pathlib import Path
 import re,sys
 root=Path(sys.argv[1])
 p=root/"target/c166/helper.h";s=p.read_text()
-p.write_text(s+"\nDEF_HELPER_4(egold_literal_form, void, i32, ptr, i32, i32)\nDEF_HELPER_2(egold_literal_gpr_write, void, ptr, i32)\nDEF_HELPER_2(egold_literal_pointer_step, void, ptr, i32)\nDEF_HELPER_3(egold_literal_alu_form, void, i32, i32, i32)\n")
+p.write_text(s+"\nDEF_HELPER_5(egold_literal_form, void, i32, ptr, i32, i32, i32)\nDEF_HELPER_2(egold_literal_gpr_write, void, ptr, i32)\nDEF_HELPER_2(egold_literal_pointer_step, void, ptr, i32)\nDEF_HELPER_3(egold_literal_alu_form, void, i32, i32, i32)\n")
 p=root/"target/c166/op_helper.c";s=p.read_text()
 a="static uint64_t literal_seq;"
 assert s.count(a)==1
@@ -29,13 +29,13 @@ typedef struct {
     uint64_t increments,previous_increments;
 } LiteralWriter;
 static GHashTable *literal_writers;
-static unsigned literal_form_kind,literal_form_ext,literal_source_reg=16;
+static unsigned literal_form_kind,literal_form_ext,literal_form_class,literal_source_reg=16;
 static uint8_t *literal_source_bank;
 static unsigned literal_alu_op,literal_alu_form,literal_alu_reg=16;
 static uint32_t literal_writer_sites[64];
 static unsigned literal_writer_count;
-void HELPER(egold_literal_form)(uint32_t kind,void *bank,uint32_t reg,uint32_t mode){
-    literal_form_kind=kind;literal_form_ext=mode;literal_source_bank=bank;literal_source_reg=reg;
+void HELPER(egold_literal_form)(uint32_t kind,void *bank,uint32_t reg,uint32_t mode,uint32_t opclass){
+    literal_form_kind=kind;literal_form_ext=mode;literal_form_class=opclass;literal_source_bank=bank;literal_source_reg=reg;
 }
 void HELPER(egold_literal_alu_form)(uint32_t op,uint32_t form,uint32_t reg){
     literal_alu_op=op;literal_alu_form=form;literal_alu_reg=reg;
@@ -136,7 +136,7 @@ static void literal_pointer_observe(void){
 ''',1)
 a="    literal_current_pc=pc;literal_seq++;"
 assert s.count(a)==1
-s=s.replace(a,a+"\n    literal_form_kind=literal_form_ext=0;literal_source_reg=16;literal_source_bank=NULL;literal_alu_op=literal_alu_form=0;literal_alu_reg=16;",1)
+s=s.replace(a,a+"\n    literal_form_kind=literal_form_ext=literal_form_class=0;literal_source_reg=16;literal_source_bank=NULL;literal_alu_op=literal_alu_form=0;literal_alu_reg=16;",1)
 a="    if(bits&&g_strcmp0(g_getenv(\"EGOLD_LITERAL_CONTEXT\"),\"1\")==0)literal_context_observe();"
 assert s.count(a)==1
 s=s.replace(a,a+'\n    if(bits&&g_strcmp0(g_getenv("EGOLD_LITERAL_POINTER"),"1")==0)literal_pointer_observe();',1)
@@ -170,6 +170,7 @@ def form(m):
     elif name in ("BSET","BCLR","BFLDL","BFLDH","BCMP","BMOV","BMOVN","BAND","BOR","BXOR"):k,n=9,"16"
     elif name.startswith(("SHL_","SHR_","ASHR_","ROL_","ROR_")):k,n=10,"16"
     else:return m.group(0)
+    opclass=2 if name in ("MOV_ii","MOV_posti","MOV_ipost","MOV_memi","MOV_imem") else 1 if name.startswith("MOV") else 3 if name.startswith(("ALU_","CMPX_")) else 4
     alu=""
     if name in ("ALU_rr","ALU_rd","ALU_ri"):
         src="a->m" if name=="ALU_rr" else "16"
@@ -182,6 +183,6 @@ def form(m):
     return m.group(0)+f'''
     if(g_strcmp0(g_getenv("EGOLD_LITERAL_POINTER"),"1")==0)
         gen_helper_egold_literal_form(tcg_constant_i32({k}),ctx->read_bank,
-            tcg_constant_i32({n}),tcg_constant_i32(ext_mode(ctx)));'''+alu
+            tcg_constant_i32({n}),tcg_constant_i32(ext_mode(ctx)),tcg_constant_i32({opclass}));'''+alu
 s=re.sub(r"static bool trans_([A-Z][A-Za-z0-9_]*)\(DisasContext \*ctx, arg_[A-Za-z0-9_]+ \*[A-Za-z_][A-Za-z0-9_]*\) \{",form,s)
 p.write_text(s)
