@@ -1039,5 +1039,31 @@ s=s.replace(a,'''                def dsp_response_direct_summary(rows):
 a='"native_dsp_response_path":report.get("native_dsp_response_path",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_dsp_response_direct":report.get("native_dsp_response_direct",{}),',1)
+
+# Strict observed command flag/pulse/DSP clear boundaries, aggregate only.
+a="dsp_response_path=[];dsp_response_direct=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";dsp_tx_boundary=[]",1)
+a="                            if drc:dsp_response_direct.append(tuple(map(int,drc.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            txb=re.fullmatch(r"egold-dsp-tx-boundary ns=(-?\d+) phase=([0-2]) executions=(\d+) sites=(\d+) transactions=(\d+) capped=([01])\s*",line)
+                            if txb:dsp_tx_boundary.append(tuple(map(int,txb.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def dsp_tx_summary(rows):
+                    out={}
+                    names=("unpaired","before_matching_clear","after_matching_clear")
+                    for _,phase,runs,sites,tx,capped in rows:
+                        out[names[phase]]={"executions_lower_bound":runs,"distinct_sites_lower_bound":sites,"distinct_transactions_lower_bound":tx,"capped":bool(capped)}
+                    return out
+                txb_before=[row for row in dsp_tx_boundary if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_dsp_tx_boundary"]={"enabled":os.environ.get("EGOLD_DSP_TX_BOUNDARY")=="1","before_first_error_sample":dsp_tx_summary(txb_before),"all":dsp_tx_summary(dsp_tx_boundary)}
+'''+a,1)
+a='"native_dsp_response_direct":report.get("native_dsp_response_direct",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_dsp_tx_boundary":report.get("native_dsp_tx_boundary",{}),',1)
+
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
