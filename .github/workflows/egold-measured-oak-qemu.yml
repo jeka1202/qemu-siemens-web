@@ -273,7 +273,7 @@ jobs:
           python egold/diagnostics/test_c55_board_observe.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Exact board access fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Observe actual C55 board inputs with corrected ST signature decoder
+      - name: Compare actual C55 P7 read and write categories with corrected ST decoder
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
