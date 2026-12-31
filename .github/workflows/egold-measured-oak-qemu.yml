@@ -78,6 +78,7 @@ jobs:
           python3 egold/diagnostics/apply_public_literal_pointer.py qemu-src
           python3 egold/diagnostics/apply_public_literal_destination.py qemu-src
           python3 egold/diagnostics/apply_public_literal_branch.py qemu-src
+          python3 egold/diagnostics/apply_c166_division_observation.py qemu-src
           python3 egold/hardware/apply_pcl.py qemu-src
           python3 egold/diagnostics/apply_display_control_category.py qemu-src
           python3 egold/diagnostics/apply_display_nor_category.py qemu-src
@@ -229,7 +230,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic second literal copy observer failed" }
           python egold/diagnostics/test_public_literal_branch.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic conditional predecessor observer failed" }
-      - name: Classify prior RAM producer of earlier C55 comparison (declaration-order retry)
+          python egold/diagnostics/test_c166_division_observation.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
+      - name: Check whether known unresolved physical CPU division cases occur in original C55
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -249,7 +252,8 @@ jobs:
             $env:EGOLD_LITERAL_CONTEXT='1'
             $env:EGOLD_LITERAL_POINTER='1'
             $env:EGOLD_LITERAL_DESTINATION='0'
-            $env:EGOLD_LITERAL_BRANCH='1'
+            $env:EGOLD_LITERAL_BRANCH='0'
+            $env:EGOLD_DIVISION_OBSERVE='1'
             foreach ($mode in @('1')) {
             $env:EGOLD_OAK_PACED=$mode
             Write-Output "Paced native DSP candidate=$mode"
@@ -265,6 +269,7 @@ jobs:
             Write-Output ($s.native_sim|ConvertTo-Json -Compress)
             Write-Output ($s.native_nor_upper|ConvertTo-Json -Compress)
             Write-Output ($s.native_nor_legacy_lock|ConvertTo-Json -Compress)
+            Write-Output ($s.native_c166_divisions|ConvertTo-Json -Compress)
             if (!$s.native_literal.probe_ready) { throw "Fixed literal probe not active" }
             Write-Output ($s.native_literal|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_context|ConvertTo-Json -Compress)
