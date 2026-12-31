@@ -1,0 +1,43 @@
+name: E-Gold physical AFE clock gate audit
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-afe-clock-audit.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  afe-clock:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.125-measured-oak-win-x64
+          run-id: 52879738924
+          github-token: ${{ github.token }}
+      - uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/egold-dev
+          ref: f9381964e53715fa596cb05ae04a21f261b9f3a0
+          path: upstream-dsp
+          persist-credentials: false
+          sparse-checkout: rom/dsp
+      - name: Compare AFE enable edge against physical sample period
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = "Siemens-EGold-0.125-measured-oak-win-x64.zip"
+          $expected = (Get-Content "$zip.sha256").Split(' ')[0]
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Artifact checksum mismatch" }
+          Expand-Archive $zip dist
+          $root = "dist/Siemens-EGold-0.125-measured-oak-win-x64"
+          python egold/diagnostics/test_oak_afe_clock_gate.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          if ($LASTEXITCODE -ne 0) { throw "AFE clock timing check failed" }
