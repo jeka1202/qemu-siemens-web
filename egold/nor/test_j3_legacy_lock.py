@@ -6,7 +6,7 @@ sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent.parent/"windows"))
 from win_smoke import QMP,connect_tcp,port
 from test_j3 import qtest
 
-def run(binary,board):
+def run(binary,board,st=False):
     out={}
     with tempfile.TemporaryDirectory() as tmp:
         root=pathlib.Path(tmp);cfg=root/"board.toml"
@@ -15,7 +15,7 @@ def run(binary,board):
 type = "cfi-flash"
 props = { vid = 0x0089, pid = 0x0017 }
 pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 = "GND", "DQ[0..15]" = "D[0..15]" }
-""",encoding="utf-8")
+""".replace("vid = 0x0089","vid = 0x0020" if st else "vid = 0x0089"),encoding="utf-8")
         flash=root/"synthetic.bin";image=b"\xff"*(8*1024*1024);flash.write_bytes(image)
         qp,tp=port(),port()
         while qp==tp:tp=port()
@@ -28,7 +28,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
              "-qtest-log","NUL" if os.name=="nt" else "/dev/null",
              "-d","guest_errors","-D",str(logpath)]
         with (root/"qemu.log").open("w+b") as log:
-            proc=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log)
+            env=os.environ.copy();env["EGOLD_ST_LW064D_LOCK"]="1" if st else "0"
+            proc=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log,env=env)
             try:
                 with connect_tcp(qp,proc) as qs,connect_tcp(tp,proc) as ts:
                     q=QMP(qs);t=qtest(ts)
@@ -40,9 +41,13 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
                     def locked(addr):
                         write(base,0x90);yes=bool(read(addr+4)&1);write(base,0xff);return yes
                     def setlock(addr):
-                        write(addr,0xab60);write(addr,0xcd01)
+                        write(addr,0x60 if st else 0xab60);write(addr,0x01 if st else 0xcd01)
                         before=not bool(read(addr)&0x80)
-                        step(63999);early=not bool(read(addr)&0x80)
+                        if st:
+                            write(addr,0xff)
+                            before=before and not bool(read(addr)&0x80)
+                            write(addr,0x70)
+                        step(17999 if st else 63999);early=not bool(read(addr)&0x80)
                         step(1);ready=bool(read(addr)&0x80)
                         write(addr,0xff)
                         return before and early and ready
@@ -55,7 +60,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
                     # Global legacy clear is invoked only by the synthetic guest.
                     write(a,0x60);write(a,0xd0)
                     before=not bool(read(a)&0x80)
-                    step(499999999);early=not bool(read(a)&0x80)
+                    if st:
+                        write(a,0xff)
+                        before=before and not bool(read(a)&0x80)
+                        write(a,0x70)
+                    step(749999999 if st else 499999999);early=not bool(read(a)&0x80)
                     step(1);ready=bool(read(a)&0x80)
                     write(base,0xff)
                     out["clear_lock_wsm_timing"]=before and early and ready
@@ -71,10 +80,14 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..20]" = "A[1..21]", A21 =
         observed=[]
         for line in logpath.read_text(errors="replace").splitlines():
             m=re.fullmatch(r"egold-j3-lock ns=(-?\d+) category=(\d+)",line)
-            if m:observed.append(tuple(map(int,m.groups())))
-        out["exact_lock_lifecycle"]=[x[1] for x in observed]==[1,3,1,3,2,4]
+            if m and not st:observed.append(tuple(map(int,m.groups())))
+            if st:
+                m=re.fullmatch(r"egold-st-lock category=([0-7])",line)
+                if m:observed.append((0,int(m[1])))
+        out["exact_lock_lifecycle"]=[x[1] for x in observed]==([0,1,7,3,0,1,7,3,6,2,7,4] if st else [1,3,1,3,2,4])
     print(json.dumps(out,indent=2));assert out and all(v is True for v in out.values()),"J3A ordinary block lock test failed"
 
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path)
-    a=p.parse_args();run(a.qemu,a.board)
+    p.add_argument("--st",action="store_true")
+    a=p.parse_args();run(a.qemu,a.board,a.st)
