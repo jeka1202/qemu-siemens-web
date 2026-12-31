@@ -12,6 +12,22 @@ from pathlib import Path
 import sys
 
 root = Path(sys.argv[1])
+# Probe only the documented native CFI read-array flag, not any command
+# operand, contents, protected data or chip identity.
+p = root / "hw/block/cfi-flash/cfi-flash.c"
+p.write_text(p.read_text()+r'''
+int egold_cfi_observed_array_mode(const MemoryRegion *mr)
+{
+    Object *owner=memory_region_owner(mr);
+    if(!owner || !object_dynamic_cast(owner,TYPE_CFI_FLASH))return -1;
+    CFIFlashState *flash=CFI_FLASH(owner);
+    for(uint32_t i=0;i<flash->parts_n;i++) {
+        CFIFlashPart *part=flash->parts[i];
+        if(&part->mem==mr)return part->read_array?1:0;
+    }
+    return -1;
+}
+''')
 p = root / "target/c166/helper.h"
 p.write_text(p.read_text()+"""
 DEF_HELPER_3(egold_lane_reg_read, i32, ptr, i32, i32)
@@ -28,8 +44,9 @@ s = p.read_text()
 s += r'''
 /* Each byte lane holds a set of source classes. Never store payloads.
  * Byte provenance is orthogonal to source class. */
+int egold_cfi_observed_array_mode(const MemoryRegion *mr);
 enum { LANE_NOR=1, LANE_RAM=2, LANE_MMIO=4, LANE_IDCHIP=8,
-       LANE_DSP=16, LANE_UNKNOWN=32, LANE_BYTE=64, LANE_NOR_CALLBACK=128 };
+       LANE_DSP=16, LANE_UNKNOWN=32, LANE_BYTE=64, LANE_NOR_NONARRAY=128 };
 enum { LANE_N=1, LANE_Z=2, LANE_V=4, LANE_C=8, LANE_E=16 };
 static GHashTable *lane_cells;
 static unsigned lane_cells_high_water,lane_cells_dropped;
@@ -84,8 +101,10 @@ uint32_t HELPER(egold_lane_mem_read)(uint32_t addr, uint32_t width)
             if (egold_dsp_startup_origin(mr,off) ||
                 egold_dsp_response_origin(mr,off)) tag=LANE_DSP;
             else if (g_strcmp0(memory_region_name(mr),"SCU.IDCHIP")==0) tag=LANE_IDCHIP;
-            else if (g_str_has_prefix(memory_region_name(mr),"cfi-flash["))
-                tag=LANE_NOR|(memory_region_is_romd(mr)?0:LANE_NOR_CALLBACK);
+            else if (g_str_has_prefix(memory_region_name(mr),"cfi-flash[")) {
+                int mode=egold_cfi_observed_array_mode(mr);
+                tag=LANE_NOR|(mode==0?LANE_NOR_NONARRAY:mode<0?LANE_UNKNOWN:0);
+            }
             else if (memory_region_is_ram(mr) && !memory_region_is_romd(mr))
                 tag=lane_get((uint8_t *)memory_region_get_ram_ptr(mr)+off);
             else tag=LANE_MMIO;
