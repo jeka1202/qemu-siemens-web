@@ -372,7 +372,7 @@ assert s.count(a)==1
 s=s.replace(a,a+'\n        if screen_acceptance and os.environ.get("EGOLD_ST_NOR_LIFECYCLE")=="1":env["EGOLD_DISPLAY_NOR_CATEGORIES"]="1"',1)
 a='                snapshots=[];tpu_samples=[];'
 assert s.count(a)==1
-s=s.replace(a,'                lifecycle={};st_ordinary={};st_lock={};st_phases={};pmic_off={};wdog_edges=[];snapshots=[];tpu_samples=[];',1)
+s=s.replace(a,'                lifecycle={};st_ordinary={};st_lock={};st_phases={};pmic_off={};wdog_edges=[];wdog_gpio=[];snapshots=[];tpu_samples=[];',1)
 a='                            if line.strip()=="egold-public-literal-ready":literal_ready=True'
 assert s.count(a)==1
 s=s.replace(a,a+'''
@@ -380,6 +380,9 @@ s=s.replace(a,a+'''
                             if st_phase:
                                 key=("idle_read_command","busy_read_command","program_setup","program_confirm")[int(st_phase.group(1))-1]
                                 st_phases[key]=st_phases.get(key,0)+1
+                            wg_evt=re.fullmatch(r"egold-pmic-wdog-gpio ns=(-?\\d+) category=([1-4])\\s*",line)
+                            if wg_evt and len(wdog_gpio)<128:
+                                wdog_gpio.append(tuple(map(int,wg_evt.groups())))
                             wd_evt=re.fullmatch(r"egold-pmic-wdog-edge ns=(-?\\d+) interval_ns=(-?\\d+)\\s*",line)
                             if wd_evt and len(wdog_edges)<64:
                                 wdog_edges.append(tuple(map(int,wd_evt.groups())))
@@ -403,7 +406,7 @@ a='                report["native_dsp_model"]={"startups":0,"halted":False}'
 # Store only fixed totals after the scan.
 a='                report["native_ebu_cs2_reads"]={"candidate_enabled"'
 assert s.count(a)==1
-s=s.replace(a,'                report["native_st_nor_lifecycle"]={"enabled":os.environ.get("EGOLD_ST_NOR_LIFECYCLE")=="1","counts":lifecycle,"ordinary_candidate_enabled":os.environ.get("EGOLD_ST_LW064D_ORDINARY")=="1","ordinary_corrections":st_ordinary,"lock_candidate_enabled":os.environ.get("EGOLD_ST_LW064D_LOCK")=="1","ordinary_lock_events":st_lock,"shutdown_observer_enabled":os.environ.get("EGOLD_ST_SHUTDOWN_OBSERVE")=="1","upper_command_phase_counts":st_phases,"pmic_power_off_counts":pmic_off,"wdog_intervals_ns":[interval for _,interval in wdog_edges if interval>=0],"wdog_edge_count_lower_bound":len(wdog_edges)}\n'+a,1)
+s=s.replace(a,'                report["native_st_nor_lifecycle"]={"enabled":os.environ.get("EGOLD_ST_NOR_LIFECYCLE")=="1","counts":lifecycle,"ordinary_candidate_enabled":os.environ.get("EGOLD_ST_LW064D_ORDINARY")=="1","ordinary_corrections":st_ordinary,"lock_candidate_enabled":os.environ.get("EGOLD_ST_LW064D_LOCK")=="1","ordinary_lock_events":st_lock,"shutdown_observer_enabled":os.environ.get("EGOLD_ST_SHUTDOWN_OBSERVE")=="1","upper_command_phase_counts":st_phases,"pmic_power_off_counts":pmic_off,"wdog_intervals_ns":[interval for _,interval in wdog_edges if interval>=0],"wdog_edge_count_lower_bound":len(wdog_edges),"wdog_edge_origins":[("unmatched","port_data","port_direction","port_data_and_direction","port_reset")[next((cat for stamp,cat in reversed(wdog_gpio) if stamp==ns),0)] for ns,_ in wdog_edges]}\n'+a,1)
 a='        "native_ebu_cs2_reads":report.get("native_ebu_cs2_reads",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_st_nor_lifecycle":report.get("native_st_nor_lifecycle",{}),',1)
