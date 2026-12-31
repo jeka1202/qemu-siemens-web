@@ -583,6 +583,6 @@ s=s.replace(a,'''                def ram_forms_summary(rows):
 '''+a,1)
 a='"native_literal_branch_ram":report.get("native_literal_branch_ram",{}),'
 assert s.count(a)==1
-s=s.replace(a,a+'\\n        "native_literal_ram_forms":report.get("native_literal_ram_forms",{}),',1)
+s=s.replace(a,a+'\n        "native_literal_ram_forms":report.get("native_literal_ram_forms",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
