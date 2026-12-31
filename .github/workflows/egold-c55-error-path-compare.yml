@@ -1,4 +1,4 @@
-name: Reuse documented DSP PLL binary with paced synthetic clock validation
+name: Reuse compiled DSP startup-origin binary with corrected synthetic reset count
 on:
   push:
     branches: [egold-experimental]
@@ -10,7 +10,7 @@ jobs:
   screen:
     if: github.ref == 'refs/heads/egold-experimental'
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Siemens-EGold-0.125-measured-oak-win-x64
-          run-id: 52990507952
+          run-id: 53010966082
           github-token: ${{ github.token }}
       - uses: actions/checkout@v4
         with:
@@ -34,25 +34,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify and extract previously tested binary
+      - name: Verify archive and corrected synthetic reset count
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           $zip='Siemens-EGold-0.125-measured-oak-win-x64.zip'
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
           Expand-Archive $zip dist
-      - name: Verify paced original DSP commands at each rate
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
           $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
-          python egold/diagnostics/test_oak_documented_pll.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
-          if ($LASTEXITCODE -ne 0) { throw "Documented paced PLL core rate fixture failed" }
-          $env:EGOLD_DSP_PLL_DOCUMENTED='1'
-          python egold/diagnostics/test_oak_cgu_edge.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
-          if ($LASTEXITCODE -ne 0) { throw "Existing AFE module timing changed unexpectedly" }
-          Remove-Item Env:EGOLD_DSP_PLL_DOCUMENTED
-      - name: Compare documented PLL-connected DSP core rates
+          python egold/diagnostics/test_dsp_startup_path.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          if ($LASTEXITCODE -ne 0) { throw "Corrected synthetic startup provenance fixture failed" }
+      - name: Trace genuine public DSP startup word use on original C55
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -68,11 +60,11 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Screen observer preparation failed" }
             $env:EGOLD_CGU_PLL52='0'
             $env:EGOLD_NO_CARD_SIM='0'
-            $env:EGOLD_LITERAL_TRACE='0'
-            $env:EGOLD_LITERAL_CONTEXT='0'
-            $env:EGOLD_LITERAL_POINTER='0'
-            $env:EGOLD_LITERAL_DESTINATION='0'
-            $env:EGOLD_LITERAL_BRANCH='0'
+            $env:EGOLD_LITERAL_TRACE='1'
+            $env:EGOLD_LITERAL_CONTEXT='1'
+            $env:EGOLD_LITERAL_POINTER='1'
+            $env:EGOLD_LITERAL_DESTINATION='1'
+            $env:EGOLD_LITERAL_BRANCH='1'
             $env:EGOLD_IDCHIP_PATH='0'
             $env:EGOLD_PEC_BUS_OBSERVE='0'
             $env:EGOLD_DIVISION_OBSERVE='0'
@@ -89,16 +81,33 @@ jobs:
             $env:EGOLD_TPU_RF_OBSERVE='0'
             $env:EGOLD_ST_ALL_PROGRAM_VERIFY='0'
             $env:EGOLD_TPU_RFRAM='0'
-            $env:EGOLD_TPU_TGERB_NO_RESET='0'
+            $env:EGOLD_TPU_TGERB_NO_RESET='1'
             $env:EGOLD_TPU_CODE11_GP2='0'
             $env:EGOLD_TPU_COMPARE1_FDIS='0'
             $env:EGOLD_C166_FETCH_RAM_OBSERVE='0'
             $env:EGOLD_C166_FETCH_RAM_CYCLES='0'
             $env:EGOLD_DSP_PLL_OBSERVE='1'
-            $relevant=$false
-            foreach ($mode in @('st-x16','st-x16-documented-pll')) {
-            if ($mode -eq 'st-x16-documented-pll' -and !$relevant) { Write-Output 'PLL correction skipped: no active PLL rate observed before error'; continue }
-            $env:EGOLD_DSP_PLL_DOCUMENTED=if ($mode -eq 'st-x16-documented-pll') {'1'} else {'0'}
+            $env:EGOLD_DSP_PLL_DOCUMENTED='1'
+            $env:EGOLD_CGU_CPUH_OBSERVE='0'
+            $env:EGOLD_CGU_DOCUMENTED_CPUH='0'
+            $env:EGOLD_TPU_GROUP_OBSERVE='1'
+            $env:EGOLD_TPU_GROUP_FILTER='1'
+            $env:EGOLD_TPU_GROUP_FRAME_LATCH='0'
+            $env:EGOLD_TPU_FRAME_OBSERVE='0'
+            $env:EGOLD_TPU_NORMAL_FRAME='0'
+            $env:EGOLD_CGURST_OBSERVE='0'
+            $env:EGOLD_CGURST_RTC_RESET='0'
+            $env:EGOLD_TPU_CONTROL_GAP='0'
+            $env:EGOLD_DSP_ANALOG_OBSERVE='0'
+            $env:EGOLD_AFC_OBSERVE='0'
+            $env:EGOLD_AFC_LATCH='0'
+            $env:EGOLD_LPSA_SCCU_OBSERVE='0'
+            $env:EGOLD_LPSA_AFC_ENABLE_OBSERVE='0'
+            $env:EGOLD_LITERAL_INVOCATION_DIFF='0'
+            $env:EGOLD_DSP_STARTUP_PATH='1'
+            $env:EGOLD_LPSA_STORAGE='0'
+            $env:EGOLD_SCCU_REFIN_STORAGE='0'
+            $mode='st-x16'
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -119,12 +128,11 @@ jobs:
             $pll=$s.native_dsp_pll_rates
             Write-Output ("DSP-PLL="+($pll|ConvertTo-Json -Depth 5 -Compress))
             Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed) DSPExecutedTotal=$($s.native_dsp_model.latest_snapshot.executed)"
-            if ($mode -eq 'st-x16') {
-              $rates=$pll.before_first_error_sample
-              $relevant=$s.known_error_frame_seen -and ($null -ne $rates.pll_normal -or $null -ne $rates.pll_slow)
-              Write-Output "DocumentedPLLRelevant=$relevant"
-            }
-            }
+            $groups=$s.native_tpu_group
+            Write-Output ("TPU-Groups="+($groups|ConvertTo-Json -Depth 5 -Compress))
+            $startup=$s.native_dsp_startup_path
+            if (!$startup.enabled) { throw "DSP startup word observer disabled" }
+            Write-Output ("DSP-Startup-Path="+($startup|ConvertTo-Json -Depth 5 -Compress))
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
             Remove-Item 'measured-dsp-screen-*.json' -Force -ErrorAction SilentlyContinue
