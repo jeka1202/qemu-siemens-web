@@ -128,6 +128,7 @@ jobs:
           python3 egold/diagnostics/apply_dsp_response_class.py qemu-src
           python3 egold/hardware/apply_native_shared_ram.py qemu-src
           python3 egold/diagnostics/apply_dsp_transaction_boundary.py qemu-src
+          python3 egold/diagnostics/apply_dsp_transaction_fields.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
@@ -337,7 +338,7 @@ jobs:
           python egold/hardware/test_tpu_normal_frame.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic normal TPU frame timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Classify C55 DSP response consumers using observed transaction boundaries
+      - name: Compare paired C55 host and ROM shared field access roles
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -433,6 +434,7 @@ jobs:
             Write-Output ("DSP-Response-Direct="+($s.native_dsp_response_direct|ConvertTo-Json -Depth 6 -Compress))
             if (!$s.native_dsp_tx_boundary.enabled) { throw "DSP transaction observer disabled" }
             Write-Output ("DSP-Tx-Boundary="+($s.native_dsp_tx_boundary|ConvertTo-Json -Depth 6 -Compress))
+            Write-Output ("DSP-Tx-Fields="+($s.native_dsp_tx_fields|ConvertTo-Json -Depth 6 -Compress))
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
             Remove-Item 'measured-dsp-screen-*.json' -Force -ErrorAction SilentlyContinue
