@@ -123,6 +123,7 @@ jobs:
           # Startup origin declaration anchored after all existing diagnostic includes.
           python3 egold/diagnostics/apply_dsp_startup_path.py qemu-src
           python3 egold/diagnostics/apply_gea_crc_observation.py qemu-src
+          # Include the native mailbox alias to shared word 3 in the provenance observer.
           python3 egold/diagnostics/apply_dsp_response_path.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
