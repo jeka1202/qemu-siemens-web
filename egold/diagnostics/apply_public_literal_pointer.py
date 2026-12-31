@@ -8,7 +8,7 @@ from pathlib import Path
 import re,sys
 root=Path(sys.argv[1])
 p=root/"target/c166/helper.h";s=p.read_text()
-p.write_text(s+"\nDEF_HELPER_4(egold_literal_form, void, i32, ptr, i32, i32)\nDEF_HELPER_2(egold_literal_gpr_write, void, ptr, i32)\nDEF_HELPER_2(egold_literal_pointer_step, void, ptr, i32)\n")
+p.write_text(s+"\nDEF_HELPER_4(egold_literal_form, void, i32, ptr, i32, i32)\nDEF_HELPER_2(egold_literal_gpr_write, void, ptr, i32)\nDEF_HELPER_2(egold_literal_pointer_step, void, ptr, i32)\nDEF_HELPER_3(egold_literal_alu_form, void, i32, i32, i32)\n")
 p=root/"target/c166/op_helper.c";s=p.read_text()
 a="static uint64_t literal_seq;"
 assert s.count(a)==1
@@ -18,6 +18,7 @@ typedef struct {
     uint64_t seq;
     bool valid;
     uint32_t root_kind,root_nesting,copy_depth;
+    uint32_t root_alu_op,root_alu_form,root_left_kind,root_right_kind;
     uint64_t root_seq,root_steps;
     bool root_valid;
 } LiteralOrigin;
@@ -30,10 +31,14 @@ typedef struct {
 static GHashTable *literal_writers;
 static unsigned literal_form_kind,literal_form_ext,literal_source_reg=16;
 static uint8_t *literal_source_bank;
+static unsigned literal_alu_op,literal_alu_form,literal_alu_reg=16;
 static uint32_t literal_writer_sites[64];
 static unsigned literal_writer_count;
 void HELPER(egold_literal_form)(uint32_t kind,void *bank,uint32_t reg,uint32_t mode){
     literal_form_kind=kind;literal_form_ext=mode;literal_source_bank=bank;literal_source_reg=reg;
+}
+void HELPER(egold_literal_alu_form)(uint32_t op,uint32_t form,uint32_t reg){
+    literal_alu_op=op;literal_alu_form=form;literal_alu_reg=reg;
 }
 static void literal_writer_store(void *bank,uint32_t reg,uint32_t kind){
     if(!bank||reg>=16)return;
@@ -48,6 +53,16 @@ static void literal_writer_store(void *bank,uint32_t reg,uint32_t kind){
     uint64_t previous_increments=w->increments;
     LiteralOrigin lineage={.pc=literal_current_pc,.kind=kind,.nesting=literal_nesting,.seq=literal_seq,.valid=true,
         .root_kind=kind,.root_nesting=literal_nesting,.root_seq=literal_seq,.root_valid=kind!=0};
+    if(kind==8&&literal_alu_form){
+        lineage.root_alu_op=literal_alu_op;
+        lineage.root_alu_form=literal_alu_form;
+        lineage.root_left_kind=previous.root_valid?previous.root_kind:0;
+        if(literal_alu_form==1)lineage.root_right_kind=1;
+        else if(literal_alu_form==2&&literal_source_bank&&literal_alu_reg<16){
+            LiteralWriter *src=g_hash_table_lookup(literal_writers,literal_source_bank+literal_alu_reg*2);
+            if(src&&src->origin.root_valid)lineage.root_right_kind=src->origin.root_kind;
+        }
+    }
     if(kind==2){
         LiteralWriter *src=NULL;
         if(literal_source_bank&&literal_source_reg<16)
@@ -60,6 +75,10 @@ static void literal_writer_store(void *bank,uint32_t reg,uint32_t kind){
             lineage.root_seq=src->origin.root_seq;
             lineage.copy_depth=src->origin.copy_depth+1;
             lineage.root_steps=src->origin.root_steps+src->increments;
+            lineage.root_alu_op=src->origin.root_alu_op;
+            lineage.root_alu_form=src->origin.root_alu_form;
+            lineage.root_left_kind=src->origin.root_left_kind;
+            lineage.root_right_kind=src->origin.root_right_kind;
         }
     }
     *w=(LiteralWriter){
@@ -108,11 +127,16 @@ static void literal_pointer_observe(void){
         qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),(unsigned)root,root?w->origin.root_kind:0,
         root?literal_seq-w->origin.root_seq:0,origin?w->origin.copy_depth:0,
         origin?w->origin.root_steps+w->increments:0,(unsigned)(root&&w->origin.root_nesting==literal_nesting));
+    if(root&&w->origin.root_kind==8)
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-public-literal-alu ns=%" PRId64 " op=%u form=%u left=%u right=%u\n",
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),w->origin.root_alu_op,w->origin.root_alu_form,
+            w->origin.root_left_kind,w->origin.root_right_kind);
 }
 ''',1)
 a="    literal_current_pc=pc;literal_seq++;"
 assert s.count(a)==1
-s=s.replace(a,a+"\n    literal_form_kind=literal_form_ext=0;literal_source_reg=16;literal_source_bank=NULL;",1)
+s=s.replace(a,a+"\n    literal_form_kind=literal_form_ext=0;literal_source_reg=16;literal_source_bank=NULL;literal_alu_op=literal_alu_form=0;literal_alu_reg=16;",1)
 a="    if(bits&&g_strcmp0(g_getenv(\"EGOLD_LITERAL_CONTEXT\"),\"1\")==0)literal_context_observe();"
 assert s.count(a)==1
 s=s.replace(a,a+'\n    if(bits&&g_strcmp0(g_getenv("EGOLD_LITERAL_POINTER"),"1")==0)literal_pointer_observe();',1)
@@ -146,9 +170,18 @@ def form(m):
     elif name in ("BSET","BCLR","BFLDL","BFLDH","BCMP","BMOV","BMOVN","BAND","BOR","BXOR"):k,n=9,"16"
     elif name.startswith(("SHL_","SHR_","ASHR_","ROL_","ROR_")):k,n=10,"16"
     else:return m.group(0)
+    alu=""
+    if name in ("ALU_rr","ALU_rd","ALU_ri"):
+        src="a->m" if name=="ALU_rr" else "16"
+        form_kind=2 if name=="ALU_rr" else 1
+        alu=f'''
+    if(!a->byte&&g_strcmp0(g_getenv("EGOLD_LITERAL_POINTER"),"1")==0)
+        gen_helper_egold_literal_alu_form(tcg_constant_i32(a->op==ALU_ADD?1:a->op==ALU_ADDC?2:
+            a->op==ALU_SUB?3:a->op==ALU_SUBC?4:a->op==ALU_XOR?5:a->op==ALU_AND?6:
+            a->op==ALU_OR?7:8),tcg_constant_i32({form_kind}),tcg_constant_i32({src}));'''
     return m.group(0)+f'''
     if(g_strcmp0(g_getenv("EGOLD_LITERAL_POINTER"),"1")==0)
         gen_helper_egold_literal_form(tcg_constant_i32({k}),ctx->read_bank,
-            tcg_constant_i32({n}),tcg_constant_i32(ext_mode(ctx)));'''
+            tcg_constant_i32({n}),tcg_constant_i32(ext_mode(ctx)));'''+alu
 s=re.sub(r"static bool trans_([A-Z][A-Za-z0-9_]*)\(DisasContext \*ctx, arg_[A-Za-z0-9_]+ \*[A-Za-z_][A-Za-z0-9_]*\) \{",form,s)
 p.write_text(s)
