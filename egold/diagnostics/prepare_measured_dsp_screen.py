@@ -561,5 +561,28 @@ s=s.replace(a,'''                def ordinary_summary(items):
 a='        "native_tpu_rf":report.get("native_tpu_rf",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_st_all_programs":report.get("native_st_all_programs",{}),',1)
+# Fixed source-form categories for earlier RAM writers on literal-path branches.
+a="literal_branch_operands=[];literal_branch_ram=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";literal_ram_forms=[]",1)
+a="                            if lbr:literal_branch_ram.append(tuple(map(int,lbr.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            lrf=re.fullmatch(r"egold-public-literal-ram-forms ns=(-?\d+) rank=(\d+) left=(\d+) lefttype=(\d+) right=(\d+) righttype=(\d+)\s*",line)
+                            if lrf:literal_ram_forms.append(tuple(map(int,lrf.groups())))
+''',1)
+a='                report["native_literal_branch_ram"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def ram_forms_summary(rows):
+                    kinds=forms+("direct_sfr",)
+                    types=("unobserved","explicit_register_store","explicit_push","memory_copy","other_store","implicit_stack")
+                    def cat(names,n):return "mixed" if n==15 else names[n] if n<len(names) else "other"
+                    return {"observations":len(rows),"ranked_inputs":[{"frame_rank":rank,"left_source_form":cat(kinds,left),"left_store_type":cat(types,lt),"right_source_form":cat(kinds,right),"right_store_type":cat(types,rt)} for _,rank,left,lt,right,rt in rows]}
+                rf_before=[row for row in literal_ram_forms if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_literal_ram_forms"]={"all":ram_forms_summary(literal_ram_forms),"before_first_error_sample":ram_forms_summary(rf_before)}
+'''+a,1)
+a='"native_literal_branch_ram":report.get("native_literal_branch_ram",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\\n        "native_literal_ram_forms":report.get("native_literal_ram_forms",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
