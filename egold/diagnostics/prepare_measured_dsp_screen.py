@@ -630,5 +630,29 @@ s=s.replace(a,'''                def nor_shape_summary(rows):
 a='"native_literal_ram_scan":report.get("native_literal_ram_scan",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_literal_nor_shape":report.get("native_literal_nor_shape",{}),',1)
+# Fixed measured instruction classes: no code addresses or operand values.
+a="literal_ram_scan=[];literal_nor_shape=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";fetch_ram_cycles=[]",1)
+a="                            if lns:literal_nor_shape.append(tuple(map(int,lns.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            frc=re.fullmatch(r"egold-c166-fetch-ram ns=(-?\d+) region=([12]) kind=([01]) extra=([12]) charged=([01]) count=(\d+)\s*",line)
+                            if frc:fetch_ram_cycles.append(tuple(map(int,frc.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def fetch_ram_bounds(rows):
+                    out={}
+                    for _,region,kind,extra,charged,count in rows:
+                        key=("iram" if region==1 else "xbus")+"_"+("add_rr" if kind==0 else "mov_immediate")+("_charged" if charged else "_observed")
+                        out[key]=max(out.get(key,0),count)
+                    return out
+                fetch_before=[row for row in fetch_ram_cycles if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_fetch_ram_cycles"]={"candidate_enabled":os.environ.get("EGOLD_C166_FETCH_RAM_CYCLES")=="1","observed_counts_lower_bounds":fetch_ram_bounds(fetch_ram_cycles),"before_first_error_sample_lower_bounds":fetch_ram_bounds(fetch_before)}
+'''+a,1)
+a='"native_literal_nor_shape":report.get("native_literal_nor_shape",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_fetch_ram_cycles":report.get("native_fetch_ram_cycles",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
