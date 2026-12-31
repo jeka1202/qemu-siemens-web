@@ -1,4 +1,4 @@
-name: Diagnose actual ROM resident initialization using existing Windows binary
+name: Verify isolated original DSP resident dispatcher using existing Windows binary
 on:
   push:
     branches: [egold-experimental]
@@ -42,5 +42,5 @@ jobs:
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
           Expand-Archive $zip dist
           $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
-          python egold/diagnostics/test_oak_resident_service.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
-          if ($LASTEXITCODE -ne 0) { throw "Resident DSP configuration fixture failed" }
+          python egold/diagnostics/test_oak_resident_dispatch.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          if ($LASTEXITCODE -ne 0) { throw "Isolated resident DSP dispatcher fixture failed" }
