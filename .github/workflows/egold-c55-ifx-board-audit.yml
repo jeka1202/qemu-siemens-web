@@ -1,4 +1,4 @@
-name: C55 IFX board wiring label audit
+name: C55 IFX CPU row label audit
 on:
   push:
     branches: [egold-experimental]
@@ -37,28 +37,21 @@ jobs:
               with pdf.open('wb') as out:
                   subprocess.run([seven,'x','-so',str(archive),names[0]],stdout=out,stderr=subprocess.DEVNULL,check=True,timeout=20)
               if not pdf.read_bytes().startswith(b'%PDF-'):raise SystemExit('Invalid document')
-              for page in (4,5,6,7):
-                  img=root/f'p{page}'
-                  subprocess.run(['pdftoppm','-f',str(page),'-l',str(page),'-singlefile','-r','500','-gray','-png',str(pdf),str(img)],check=True,timeout=40)
-                  im=Image.open(str(img)+'.png')
-                  best=None
-                  for rotation in (0,90,270):
-                      rot=im.rotate(rotation,expand=True)
-                      dst=root/'ocr.png';rot.save(dst)
-                      ocr=subprocess.run(['tesseract',str(dst),'stdout','--psm','11','tsv'],capture_output=True,text=True,timeout=60)
-                      terms=[]
-                      for row in csv.DictReader(io.StringIO(ocr.stdout),delimiter='\t'):
-                          token=(row.get('text') or '').strip().replace(' ','')
-                          if not pattern.fullmatch(token):continue
-                          try:box=tuple(int(row[k]) for k in ('left','top','width','height'));confidence=float(row['conf'])
-                          except (ValueError,KeyError):continue
-                          if confidence<30:continue
-                          terms.append((token.upper(),*box))
-                      score=sum(not t[0] in ('GND','P2','P3','P4','P5','P6','P7','P8') for t in terms)
-                      if best is None or score>best[0]:best=(score,rotation,rot.size,terms)
-                  score,rotation,size,terms=best
-                  print('IFX page',page,'rotation',rotation,'size',size,'matched',score)
-                  # Public labels/geometry only, no OCR of arbitrary text or PDF output.
-                  for t in sorted(terms,key=lambda r:(r[2],r[1])):
-                      if t[0]!='GND':print('label',*t)
+              # Page 5 actual IFX CPU symbol orientation established by prior audit.
+              # Read only its pin rows and adjacent net labels; no diagrams exported.
+              img=root/'p5'
+              subprocess.run(['pdftoppm','-f','5','-l','5','-singlefile','-r','500','-gray','-png',str(pdf),str(img)],check=True,timeout=40)
+              im=Image.open(str(img)+'.png').rotate(270,expand=True)
+              if im.size!=(4132,5848):raise SystemExit('Unexpected page geometry')
+              for side,xt in (('left',(720,1460)),('right',(2180,3260))):
+                  for base in range(1900,4210,40):
+                      # One row around typical 39-pixel pitch; OCR broad enough to
+                      # capture adjacent pin name and public net, no raw drawing.
+                      crop=im.crop((xt[0],base,xt[1],base+50))
+                      dst=root/'row.png';crop.save(dst)
+                      txt=subprocess.run(['tesseract',str(dst),'stdout','--psm','7'],capture_output=True,text=True,timeout=12).stdout.strip()
+                      if not txt:continue
+                      # Restrict to hardware labels and short tokens, 80 chars max.
+                      if re.search(r'(?:P[2-8][._:-]?\s*[0-9]|HW.?COD|KB[0-9]|LCD|RF|CS[0-3]|SRAM|FLASH|WA.?DOG|RESET|TWI|I2C|SIM|MTSR|MRST|SSCCLK|GND)',txt,re.I):
+                          print('IFX CPU row',side,base,re.sub(r'[^A-Za-z0-9_./: +\\-]','?',txt)[:80])
           PY
