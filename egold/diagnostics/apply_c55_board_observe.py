@@ -61,5 +61,34 @@ def apply(root):
         egold_board_keypad_event(s->output==0?3:s->output==0x3f?4:5);
     }''',1)
     p.write_text(s)
+    # Fixed public P7 bit-branch categories, emitted only at execution.
+    p=root/"target/c166/helper.h";s=p.read_text()
+    p.write_text(s+"\nDEF_HELPER_1(egold_p7_bit_test, void, i32)\n")
+    p=root/"target/c166/op_helper.c";s=p.read_text()
+    for inc in ('#include "qemu/log.h"','#include "qemu/timer.h"'):
+        if inc not in s:s=s.replace('#include "qemu/osdep.h"','#include "qemu/osdep.h"\n'+inc,1)
+    s+=r'''
+void HELPER(egold_p7_bit_test)(uint32_t bit){
+    static uint64_t counts[16];
+    if(bit>=16 || g_strcmp0(g_getenv("EGOLD_C55_BOARD_OBSERVE"),"1")!=0)return;
+    uint64_t n=++counts[bit];
+    if((n&(n-1))==0)qemu_log_mask(LOG_GUEST_ERROR,
+        "egold-board-p7bit ns=%" PRId64 " category=%u count=%" PRIu64 "\n",
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),bit,n);
+}
+'''
+    p.write_text(s)
+    p=root/"target/c166/translate.c";s=p.read_text()
+    a='''static DisasCondition test_bit_operand(DisasContext *ctx, uint32_t bitoff, uint32_t bit, TCGCond cond) {
+    return test_flag(cond, extract_bit(load_short(ctx, decode_bitoff(ctx, bitoff)), bit));
+}'''
+    b='''static DisasCondition test_bit_operand(DisasContext *ctx, uint32_t bitoff, uint32_t bit, TCGCond cond) {
+    ShortOperand operand=decode_bitoff(ctx,bitoff);
+    if(!operand.is_gpr && operand.addr==0xffd0 && g_strcmp0(g_getenv("EGOLD_C55_BOARD_OBSERVE"),"1")==0)
+        gen_helper_egold_p7_bit_test(tcg_constant_i32(bit));
+    return test_flag(cond, extract_bit(load_short(ctx, operand), bit));
+}'''
+    assert s.count(a)==1
+    p.write_text(s.replace(a,b,1))
 if __name__=="__main__":
     apply(Path(sys.argv[1]))
