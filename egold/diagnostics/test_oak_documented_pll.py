@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Synthetic same-chip PLL core frequency table and unchanged module clock tests."""
+"""Exercise paced original ROM operations in each documented public clock mode."""
 from pathlib import Path
 import argparse,json,os,re,subprocess,tempfile
 from test_itc_physical import QMP,connect_tcp,port,qtest
 from test_measured_oak_qemu import check_rom
 
-def run(binary,board,prom,drom,documented):
+def run(binary,board,prom,drom,pwords,dwords,documented):
     ports=set()
     while len(ports)<2:ports.add(port())
     qp,tp=ports
@@ -16,6 +16,7 @@ def run(binary,board,prom,drom,documented):
          "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off",
          "-qtest-log","NUL" if os.name=="nt" else "/dev/null",
          "-global","pmb7850-mailbox.egold-oak-mask-rom=on",
+         "-global","pmb7850-mailbox.egold-oak-paced=on",
          "-global","pmb7850-mailbox.egold-oak-program="+str(prom.resolve()),
          "-global","pmb7850-mailbox.egold-oak-data="+str(drom.resolve())]
     out={}
@@ -28,47 +29,35 @@ def run(binary,board,prom,drom,documented):
                 q=QMP(qs);t=qtest(ts)
                 def rw(a):return int(t(f"readw 0x{a:x}").split()[1],16)
                 def ww(a,v):t(f"writew 0x{a:x} 0x{v:x}")
-                def advance(ns):
-                    word=t(f"clock_step {ns}").split()
-                    if len(word)!=2:raise RuntimeError("clock_step unavailable")
-                    return int(word[1],0)
+                def step(ns):return int(t(f"clock_step {ns}").split()[1],0)
                 ww(0xf018,0x0e82);ww(0xf118,0x14bf)
                 ww(0xf014,0x0ef0);ww(0xf114,0x14bf)
-                ww(0xefe0,1);ww(0xefe0,0)
-                out["original_rom_startup"]=rw(0xe800)==0x1203 and rw(0xe802)==0xa030
-                def submit(command,addr,value=None):
-                    ww(0xe800,command);ww(0xe802,addr);ww(0xe804,1)
-                    if value is not None:ww(0xe806,value)
-                    ww(0xef3a,1);ww(0xf1b2,1);ww(0xf1b2,0)
-                    if rw(0xef3e)&1:raise RuntimeError("ROM operation did not complete")
-                    return rw(0xe806)
-                def flag():return bool(submit(4,0xe505)&2)
-                ww(0xefd0,0);ww(0xefd4,0)
-                submit(1,0xe572,0)
-                submit(1,0xe506,0)
-                submit(1,0xe507,2)
-                out["clock_off_initial"]=not flag()
-                ww(0xefd4,1)
-                before=advance(50000) # 1300 clocks at 26 MHz
-                ww(0xefd0,3)
-                out["modeled_pll_selection"]=rw(0xefd0)&3==3
-                early=advance(130000) # +10140 at modeled 78 MHz
-                out["no_retroactive_pll_period"]=not flag()
-                late=advance(30000) # +2340, now passed 13056 total
-                out["period_after_new_clock"]=flag()
-                out["virtual_time_advanced"]=early-before==130000 and late-early==30000
-                submit(1,0xe507,2);ww(0xefd4,0)
-                advance(2000000)
-                out["no_sample_while_disabled"]=not flag()
-                # Controlled documented public clock fields on the synthetic board.
-                # PLL connected, then DSPSLOW set, then return to oscillator.
-                ww(0xefe0,0x8000)
-                out["slow_bit_readback"]=bool(rw(0xefe0)&0x8000)
-                ww(0xefd0,0)
+                ww(0xef3c,0xffff);ww(0xe800,0);ww(0xe802,0)
+                ww(0xefe0,1);step(10000)
+                out["held_reset_no_execution"]=rw(0xe800)==0 and rw(0xe802)==0
                 ww(0xefe0,0)
+                out["release_not_instant"]=rw(0xe800)==0
+                step(500000)
+                out["original_version_written"]=rw(0xe800)==0x1203 and rw(0xe802)==0xa030
+                def submit(command,addr,count):
+                    ww(0xe800,command);ww(0xe802,addr);ww(0xe804,count)
+                    ww(0xef3a,1);ww(0xf1b2,1);ww(0xf1b2,0)
+                    pending=bool(rw(0xef3e)&1)
+                    step(500000)
+                    completed=not bool(rw(0xef3e)&1)
+                    return pending,completed,[rw(0xe806+2*i) for i in range(count)]
+                for label,core,control in (
+                    ("osc_normal",0,0),("pll_normal",3,0),
+                    ("pll_slow",3,0x8000),("osc_slow",0,0x8000),
+                ):
+                    ww(0xefd0,core);ww(0xefe0,control)
+                    out[label+"_readback"]=rw(0xefd0)&3==core and rw(0xefe0)&0x8000==control
+                    pending,done,data=submit(3,0x1000,3)
+                    out[label+"_pread"]=pending and done and data==list(pwords[:3])
+                    pending,done,data=submit(4,0x4000,3)
+                    out[label+"_dread"]=pending and done and data==list(dwords[:3])
                 q.call("quit")
-        except Exception as e:
-            out["harness_error"]=repr(e)
+        except Exception as e:out["harness_error"]=repr(e)
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -87,12 +76,12 @@ def run(binary,board,prom,drom,documented):
         out["exact_core_rate_classes"]=seen==expected
         print("Synthetic DSP core rate classes:",json.dumps(sorted(seen)))
     print(json.dumps(out,indent=2))
-    assert out and all(v is True for v in out.values()),"Documented PLL core rate fixture failed"
+    assert out and all(v is True for v in out.values()),"Documented paced PLL core rate fixture failed"
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     for n in ("qemu","board","program","data"):p.add_argument(n,type=Path)
     a=p.parse_args()
-    check_rom(a.program,0xf000,"736ece25891fad222448a6f87a92d519e4ee12cb96ec16da35367aaa44247dff")
-    check_rom(a.data,0x9000,"f00567f7ce5b1400ea65d83c0fd74fe5562e8528a4a135ec27f34d532db05aa1")
-    for enabled in (False,True):run(a.qemu,a.board,a.program,a.data,enabled)
+    pw=check_rom(a.program,0xf000,"736ece25891fad222448a6f87a92d519e4ee12cb96ec16da35367aaa44247dff")
+    dw=check_rom(a.data,0x9000,"f00567f7ce5b1400ea65d83c0fd74fe5562e8528a4a135ec27f34d532db05aa1")
+    for enabled in (False,True):run(a.qemu,a.board,a.program,a.data,pw,dw,enabled)
