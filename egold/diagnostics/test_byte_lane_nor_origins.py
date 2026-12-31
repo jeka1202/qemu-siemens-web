@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Verify ordinary NOR origin metadata survives RAM and ALU transport."""
-import argparse,hashlib,json,os,pathlib,struct,subprocess,sys,tempfile
+import argparse,hashlib,json,os,pathlib,struct,subprocess,sys,tempfile,time
 root=pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(root/"windows"));sys.path.insert(0,str(root/"nor"))
 from win_smoke import QMP,connect_tcp,port
 from test_j3 import qtest
 from c60_identity_boot import rsp
 
-def run(binary,board):
+def run(binary,board,runtime_touch=False):
     out={}
     with tempfile.TemporaryDirectory() as tmp:
         root=pathlib.Path(tmp)
@@ -26,7 +26,7 @@ props = { vid = 0x0089, pid = 0x0017 }
 pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0..15]" = "D[0..15]" }
 """,encoding="utf-8")
         image=bytearray(b"\xff")*(8*1024*1024)
-        image[0x80:0x82]=b"\x02\x00"
+        image[0x80:0x82]=b"\x03\x00" if runtime_touch else b"\x02\x00"
         marker=b"Wrong Software";image[0x100:0x100+len(marker)]=marker
         flash=root/"synthetic.bin";flash.write_bytes(image)
         ps=set()
@@ -35,6 +35,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         logpath=root/"private-categories.log"
         env=os.environ.copy()
         env["EGOLD_BYTE_TAINT"]="1"
+        env["EGOLD_LANE_RUNTIME_TOUCH"]="1" if runtime_touch else "0"
         env["EGOLD_LANE_CONTROL"]="1"
         env["EGOLD_LITERAL_TRACE"]="1";env["EGOLD_LITERAL_CONTEXT"]="1";env["EGOLD_LITERAL_OFFSET"]=str(0x100)
         cmd=[str(binary.resolve()),"-M","generic-board,board="+str(cfg)+",fullflash=nor-disk",
@@ -55,6 +56,24 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     for _ in range(64):t("readw 0x800080")
                     reg(0x19,0xfc00);reg(0x1a,0xfb00);reg(0x12,0x200)
                     reg(0x1b,0xf800);reg(0x1c,0xfd00)
+                    if runtime_touch:
+                        # Program an independent ordinary dummy NOR word. While
+                        # the timer runs, execute only a local self-loop in RAM.
+                        t("writew 0xf300 0xff0d") # JMPR UC,-1
+                        reg(0x10,0xf300,4)
+                        t("writew 0x800080 0x40")
+                        t("writew 0x800080 0x0002")
+                        status=0
+                        for _ in range(10):
+                            q.call("cont")
+                            time.sleep(.05)
+                            q.call("stop")
+                            status=int(t("readw 0x800080").split()[1],16)
+                            if status&0x80:
+                                break
+                        out["ordinary_program_ready_without_error"]=bool(status&0x80) and not bool(status&0x30)
+                        t("writew 0x800080 0xff")
+                        out["ordinary_program_changes_dummy_word"]=int(t("readw 0x800080").split()[1],16)==2
                     # Same actual source gates a forward interval and a conditional call.
                     # Marker is then read outside both active regions.
                     for addr,word in [
@@ -111,7 +130,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         print("Synthetic control scope detail:",detail,capacity)
         out["candidate_shape_real_gpr_and_immediate"]=sorted(shapes)==[(1,0,1,65,2,2,2,1,0,0),(1,1,0,65,2,2,2,1,0,1)]
         print("Synthetic candidate forms:",candidates,candidate_capacity)
-        out["ordinary_origin_survives_ram_and_alu"]=sorted(origins)==[(1,0,1,65,98,0),(1,1,0,65,98,0)]
+        origin=98|(128 if runtime_touch else 0)
+        out["ordinary_origin_survives_ram_and_alu"]=sorted(origins)==[(1,0,1,65,origin,0),(1,1,0,65,origin,0)]
         print("Synthetic candidate shapes:",shapes)
         print("Synthetic ordinary NOR origins:",origins)
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
@@ -121,4 +141,5 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path)
-    a=p.parse_args();run(a.qemu,a.board)
+    p.add_argument("--runtime-touch",action="store_true")
+    a=p.parse_args();run(a.qemu,a.board,a.runtime_touch)
