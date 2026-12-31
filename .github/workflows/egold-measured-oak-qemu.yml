@@ -250,7 +250,7 @@ jobs:
           python egold/diagnostics/test_ebu_cs2_read_timing.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "CS2 timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Compare narrow measured external CS2 RAM read timing
+      - name: Compare documented external CS2 RAM read timing candidate
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
