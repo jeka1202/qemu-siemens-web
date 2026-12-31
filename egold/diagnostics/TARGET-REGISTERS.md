@@ -269,3 +269,7 @@ Windows Actions [52892631339](https://github.com/jeka1202/qemu-siemens-web/actio
 ### 2026-12-31 03:33 UTC — the first RAM consumer is another copy
 
 Windows Actions [52893819794](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52893819794) passed with the expected independent synthetic consumer classification. Actual C55: all 14 first-destination reads were the same executed memory-to-memory MOV site (one distinct observed site); the source copy's innermost observed call was no longer retained. A second copy is thus observed, not yet glyph rendering, and the shadow-call relation is not proof of an architectural return. Original image unchanged; known Wrong Software and 1632 accepted bytes. Next check is bounded to a single additional copy generation.
+
+### 2026-12-31 03:42 UTC — second copy completed; return upstream
+
+Windows Actions [52895067223](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52895067223) passed independent second-copy/readback fixtures. Actual C55: 14 RAM-to-RAM stores, full contiguous 14 bytes, at least 40 observed subsequent reads covering every byte, first such read 1741 executed instructions after the matching store. Consumers are indirect moves to registers at three distinct observed sites, before the first known error frame. No non-RAM destination, original unchanged, same Wrong Software and 1632 accepted bytes. This completes the bounded downstream text transport experiment; the decision must be sought upstream of the first copy, not by tracing further rendering copies.
