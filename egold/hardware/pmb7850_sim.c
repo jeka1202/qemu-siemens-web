@@ -46,7 +46,7 @@ static bool uart_running(Pmb7850Sim *s){
 static uint64_t etu_ns(Pmb7850Sim *s,uint32_t count){
     /* 3.25 MHz or 1.08 MHz card clock; ETU=4*BRF clock cycles. */
     uint64_t clocks=(uint64_t)count*4*s->brf*((s->con&CLKSEL)?3:1);
-    return (clocks*1000000000ULL+3249999)/3250000;
+    return (clocks/3250000)*1000000000ULL+((clocks%3250000)*1000000000ULL+3249999)/3250000;
 }
 static void raise_status(Pmb7850Sim *s,uint16_t flag){
     s->status|=flag;
