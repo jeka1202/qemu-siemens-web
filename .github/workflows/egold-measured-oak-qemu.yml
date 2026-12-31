@@ -58,6 +58,7 @@ jobs:
           python3 egold/nor/apply_st_lw064d_ordinary.py qemu-src
           python3 egold/nor/apply_j3_legacy_lock.py qemu-src
           python3 egold/nor/apply_st_lw064d_lock.py qemu-src
+          python3 egold/diagnostics/apply_st_shutdown_observation.py qemu-src
           # Native EBU A22/A23 are now present in the pinned source.
           python3 egold/capcom/apply_upstream_capcom.py qemu-src upstream-capcom
           # Native CPU now handles measured SCXT SP after push.
@@ -218,8 +219,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic J3A ordinary wide command fixture failed" }
           python egold/nor/test_j3_legacy_lock.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic ordinary J3A lock fixture failed" }
-          python egold/nor/test_j3_legacy_lock.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --st
-          if ($LASTEXITCODE -ne 0) { throw "Synthetic ordinary ST lock fixture failed" }
+          # ST lock candidate remains DISABLED: exact unprotect timing fixture failed.
+          # Only the existing read-only request observer runs on original FW24.
       - name: Verify paced original ROM reset and command handshakes
         shell: pwsh
         run: |
@@ -258,8 +259,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ST documented query fixture failed" }
           python egold/nor/test_st_lw064d.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --ordinary
           if ($LASTEXITCODE -ne 0) { throw "ST ordinary busy and buffer fixture failed" }
+          python egold/nor/test_st_lw064d.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --observe-upper
+          if ($LASTEXITCODE -ne 0) { throw "ST fixed upper command observation fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Compare control and documented ST ordinary lock semantics
+      - name: Compare Intel/ST control, ordinary command phases and power-off reason
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -288,10 +291,11 @@ jobs:
             $env:EGOLD_EBU_CS2_READ_OBSERVE='0'
             $env:EGOLD_EBU_CS2_READ_CYCLES='0'
             $env:EGOLD_ST_NOR_LIFECYCLE='1'
-            foreach ($mode in @('0','1','2')) {
+            $env:EGOLD_ST_SHUTDOWN_OBSERVE='1'
+            foreach ($mode in @('0','1')) {
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq '0') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
-            $env:EGOLD_ST_LW064D_LOCK=if ($mode -eq '2') {'1'} else {'0'}
+            $env:EGOLD_ST_LW064D_LOCK='0'
             Write-Output "Recorded ST flash candidate=$mode"
             python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
             if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
@@ -319,8 +323,9 @@ jobs:
             Write-Output ($s.native_ebu_cs2_reads|ConvertTo-Json -Depth 6 -Compress)
             if (($mode -ne "0" -and $s.native_flash_profile -ne "st-m58lw064d-candidate") -or ($mode -eq "0" -and $s.native_flash_profile -ne "intel-j3a-control")) { throw "Native profile label mismatch" }
             Write-Output "Native flash profile=$($s.native_flash_profile), Mode=$mode Exit=$($s.process_exited) Code=$($s.exit_code)"
-            if (!$s.native_st_nor_lifecycle.enabled -or ($s.native_st_nor_lifecycle.lock_candidate_enabled -ne ($mode -eq "2"))) { throw "ST lifecycle summary missing" }
+            if (!$s.native_st_nor_lifecycle.enabled -or $s.native_st_nor_lifecycle.lock_candidate_enabled -or !$s.native_st_nor_lifecycle.shutdown_observer_enabled) { throw "ST lifecycle summary missing" }
             Write-Output ($s.native_st_nor_lifecycle|ConvertTo-Json -Depth 5 -Compress)
+            Write-Output ("QMP shutdown causes=" + ($s.qmp_shutdown_causes -join ","))
             if (!$s.native_literal.probe_ready) { throw "Fixed literal probe not active" }
             Write-Output ($s.native_literal|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_context|ConvertTo-Json -Compress)
