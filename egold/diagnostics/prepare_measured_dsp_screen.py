@@ -986,5 +986,31 @@ s=s.replace(a,'''                def gea_crc_summary(rows):
 a='"native_dsp_startup_path":report.get("native_dsp_startup_path",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_gea_crc":report.get("native_gea_crc",{}),',1)
+
+# Later actual DSP shared-word origins and possible ordinary host branch ancestry.
+a="dsp_startup_path=[];gea_crc=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";dsp_response_path=[]",1)
+a="                            if gea:gea_crc.append(tuple(map(int,gea.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            drp=re.fullmatch(r"egold-dsp-response-path ns=(-?\d+) category=([0-9]|1[0-3]) count=(\d+)\s*",line)
+                            if drp:dsp_response_path.append(tuple(map(int,drp.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def dsp_response_summary(rows):
+                    out={}
+                    names=("rom_shared_words_written","pram_shared_words_written","rom_origin_byte_reads","pram_origin_byte_reads","rom_first_reads_after_write","pram_first_reads_after_write","marked_word_overwritten","conditional_direct_response_origin","conditional_possible_register_response_origin","conditional_possible_ram_response_origin","conditional_compare_response_origin","conditional_compare_with_immediate_response_origin","conditional_possible_rom_response_origin","conditional_possible_pram_response_origin")
+                    for _,cat,count in rows:
+                        key=names[cat]
+                        out[key]=max(out.get(key,0),count)
+                    return out
+                drp_before=[row for row in dsp_response_path if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_dsp_response_path"]={"enabled":os.environ.get("EGOLD_DSP_RESPONSE_PATH")=="1","before_first_error_sample_lower_bounds":dsp_response_summary(drp_before),"all_lower_bounds":dsp_response_summary(dsp_response_path)}
+'''+a,1)
+a='"native_gea_crc":report.get("native_gea_crc",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_dsp_response_path":report.get("native_dsp_response_path",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
