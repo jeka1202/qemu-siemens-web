@@ -1,4 +1,4 @@
-name: Verify public resident DSP configuration service using existing Windows binary
+name: Diagnose actual ROM resident initialization using existing Windows binary
 on:
   push:
     branches: [egold-experimental]
