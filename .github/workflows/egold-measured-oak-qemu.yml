@@ -262,7 +262,7 @@ jobs:
           python egold/nor/test_st_lw064d.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --observe-upper
           if ($LASTEXITCODE -ne 0) { throw "ST fixed upper command observation fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Compare Intel/ST watchdog intervals and P4.1 edge origin
+      - name: Compare public NOR electronic signature and status read classes
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
