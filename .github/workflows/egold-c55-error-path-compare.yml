@@ -1,4 +1,4 @@
-name: Integrate independently validated hardware-model corrections on original C55
+name: Reuse documented DSP PLL binary with paced synthetic clock validation
 on:
   push:
     branches: [egold-experimental]
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Siemens-EGold-0.125-measured-oak-win-x64
-          run-id: 52987980501
+          run-id: 52990507952
           github-token: ${{ github.token }}
       - uses: actions/checkout@v4
         with:
@@ -41,7 +41,18 @@ jobs:
           $zip='Siemens-EGold-0.125-measured-oak-win-x64.zip'
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
           Expand-Archive $zip dist
-      - name: Run one integrated documented-hardware configuration
+      - name: Verify paced original DSP commands at each rate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
+          python egold/diagnostics/test_oak_documented_pll.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          if ($LASTEXITCODE -ne 0) { throw "Documented paced PLL core rate fixture failed" }
+          $env:EGOLD_DSP_PLL_DOCUMENTED='1'
+          python egold/diagnostics/test_oak_cgu_edge.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          if ($LASTEXITCODE -ne 0) { throw "Existing AFE module timing changed unexpectedly" }
+          Remove-Item Env:EGOLD_DSP_PLL_DOCUMENTED
+      - name: Compare documented PLL-connected DSP core rates
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -67,23 +78,27 @@ jobs:
             $env:EGOLD_DIVISION_OBSERVE='0'
             $env:EGOLD_C55_SCU_IDENT_OBSERVE='0'
             $env:EGOLD_OAK_PACED='1'
-            $env:EGOLD_EBU_CS2_READ_OBSERVE='1'
-            $env:EGOLD_EBU_CS2_READ_CYCLES='1'
+            $env:EGOLD_EBU_CS2_READ_OBSERVE='0'
+            $env:EGOLD_EBU_CS2_READ_CYCLES='0'
             $env:EGOLD_ST_NOR_LIFECYCLE='1'
             $env:EGOLD_ST_SHUTDOWN_OBSERVE='1'
             $env:EGOLD_NOR_SIGNATURE_TRACE='1'
             $env:EGOLD_ST_LW064D_T192='0'
             $env:EGOLD_C55_BOARD_OBSERVE='0'
             $env:EGOLD_C55_RX_IDLE_PEER='0'
-            $env:EGOLD_TPU_RF_OBSERVE='1'
+            $env:EGOLD_TPU_RF_OBSERVE='0'
             $env:EGOLD_ST_ALL_PROGRAM_VERIFY='0'
-            $env:EGOLD_TPU_RFRAM='1'
+            $env:EGOLD_TPU_RFRAM='0'
             $env:EGOLD_TPU_TGERB_NO_RESET='0'
             $env:EGOLD_TPU_CODE11_GP2='0'
             $env:EGOLD_TPU_COMPARE1_FDIS='0'
-            $env:EGOLD_C166_FETCH_RAM_OBSERVE='1'
-            $env:EGOLD_C166_FETCH_RAM_CYCLES='1'
-            foreach ($mode in @('integrated-documented')) {
+            $env:EGOLD_C166_FETCH_RAM_OBSERVE='0'
+            $env:EGOLD_C166_FETCH_RAM_CYCLES='0'
+            $env:EGOLD_DSP_PLL_OBSERVE='1'
+            $relevant=$false
+            foreach ($mode in @('st-x16','st-x16-documented-pll')) {
+            if ($mode -eq 'st-x16-documented-pll' -and !$relevant) { Write-Output 'PLL correction skipped: no active PLL rate observed before error'; continue }
+            $env:EGOLD_DSP_PLL_DOCUMENTED=if ($mode -eq 'st-x16-documented-pll') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -101,13 +116,14 @@ jobs:
                 !$nor.shutdown_observer_enabled -or $nor.ordinary_candidate_enabled -or $nor.lock_candidate_enabled -or
                 $nor.t192_candidate_enabled -or !$s.signature_trace.windows.Count) { throw 'Incomplete diagnostic setup' }
             Write-Output "NaturalExit=$($s.process_exited) CleanExit=$($s.exit_code -eq 0)"
-            $fetch=$s.native_fetch_ram_cycles
-            Write-Output ("RAM-fetch="+($fetch|ConvertTo-Json -Depth 5 -Compress))
-            $read=$s.native_ebu_cs2_reads
-            $rf=$s.native_tpu_rf
-            if (!$fetch.candidate_enabled -or !$read.candidate_enabled -or !$rf.rfram_candidate_enabled) { throw 'Integrated corrections not enabled' }
-            Write-Output ("CS2-read="+($read|ConvertTo-Json -Depth 5 -Compress))
-            Write-Output ("RF-RAM="+($rf.before_first_error_sample_lower_bounds|ConvertTo-Json -Depth 5 -Compress))
+            $pll=$s.native_dsp_pll_rates
+            Write-Output ("DSP-PLL="+($pll|ConvertTo-Json -Depth 5 -Compress))
+            Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed) DSPExecutedTotal=$($s.native_dsp_model.latest_snapshot.executed)"
+            if ($mode -eq 'st-x16') {
+              $rates=$pll.before_first_error_sample
+              $relevant=$s.known_error_frame_seen -and ($null -ne $rates.pll_normal -or $null -ne $rates.pll_slow)
+              Write-Output "DocumentedPLLRelevant=$relevant"
+            }
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
