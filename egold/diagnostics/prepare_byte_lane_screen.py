@@ -40,7 +40,7 @@ once(a,a+r'''
                             lsh=re.fullmatch(r"egold-lane-shadow-capacity ns=(-?\d+) event=(\d+) high_water=(\d+) dropped=(\d+)\s*",line)
                             if lsh:
                                 row=tuple(map(int,lsh.groups()))
-                                if len(lane_shadow_capacity)<16 and 1<=row[1]<=16 and row[2]<=524288:
+                                if len(lane_shadow_capacity)<16 and 1<=row[1]<=16 and row[2]<=4194304:
                                     lane_shadow_capacity.append(row)
                             lcan=re.fullmatch(r"egold-lane-candidate ns=(-?\d+) event=(\d+) rank=(\d+) kind=([0-1]) classes=(\d+) flags=(\d+) forms=(\d+) left=(\d+) right=(\d+)\s*",line)
                             if lcan:
