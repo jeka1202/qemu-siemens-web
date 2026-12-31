@@ -730,5 +730,31 @@ s=s.replace(a,'''                def tpu_group_summary(rows):
 a='"native_cpuh_rates":report.get("native_cpuh_rates",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_tpu_group":report.get("native_tpu_group",{}),',1)
+# Completed TPU frame classes and selected rate, no raw event/guest data.
+a="cpuh_rates=[];tpu_group_events=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";tpu_frame_clocks=[]",1)
+a="                            if tg:tpu_group_events.append(tuple(map(int,tg.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            tfc=re.fullmatch(r"egold-tpu-frame-clock ns=(-?\d+) pll=([01]) period_class=([012]) rate=(13|26) count=(\d+)\s*",line)
+                            if tfc:tpu_frame_clocks.append(tuple(map(int,tfc.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def frame_clock_summary(rows):
+                    out={}
+                    periods=("10000","20000","other")
+                    for _,pll,period,rate,count in rows:
+                        key=("pll_connected" if pll else "oscillator")+"_"+periods[period]
+                        item=out.setdefault(key,{"rate_mhz_numerator":rate,"frames_lower_bound":0})
+                        item["frames_lower_bound"]=max(item["frames_lower_bound"],count)
+                    return out
+                tfc_before=[row for row in tpu_frame_clocks if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_tpu_frame_clock"]={"candidate_enabled":os.environ.get("EGOLD_TPU_NORMAL_FRAME")=="1","all":frame_clock_summary(tpu_frame_clocks),"before_first_error_sample":frame_clock_summary(tfc_before)}
+'''+a,1)
+a='"native_tpu_group":report.get("native_tpu_group",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_tpu_frame_clock":report.get("native_tpu_frame_clock",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
