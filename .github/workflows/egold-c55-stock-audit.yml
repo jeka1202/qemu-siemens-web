@@ -71,23 +71,25 @@ jobs:
                       if conv.returncode:continue
                       rotated=pathlib.Path(temp)/'rotated.png'
                       subprocess.run(['convert',str(image)+'.png','-rotate','90',str(rotated)],check=True,capture_output=True,timeout=30)
-                      import csv,io
-                      regions=[('full',None),('chip-select','2800x1050+0+2700'),('chip-select-right','2600x1050+1000+2700')]
-                      for label,geometry in regions:
-                          target=rotated
-                          if geometry:
-                              target=pathlib.Path(temp)/'crop.png'
-                              subprocess.run(['convert',str(rotated),'-crop',geometry,'+repage',str(target)],check=True,capture_output=True,timeout=20)
-                          for psm in ('11','6') if geometry else ('11',):
-                              ocr=subprocess.run(['tesseract',str(target),'stdout','--psm',psm,'tsv'],capture_output=True,text=True,timeout=45)
-                              words=[]
-                              for row in csv.DictReader(io.StringIO(ocr.stdout),delimiter='\t'):
-                                  t=(row.get('text') or '').strip().upper()
-                                  if not t:continue
-                                  try:w=(t,int(row['left']),int(row['top']),int(row['width']),int(row['height']),float(row['conf']))
-                                  except (ValueError,KeyError):continue
-                                  words.append(w)
-                              tags=re.compile(r'CS[ _.-]?[0-4]|CS[ _.-]*SRAM|CS[ _.-]*FLASH|SRAM|FLASH|P[0-9][._/:-][0-9]{1,2}|I[2Z]C|TWI|LCD|WA.?DOG|WDOG|HW.?COD|EGOLD|PMB7850',re.I)
-                              hits=[w for w in words if tags.search(w[0]) and w[5]>=15]
-                              print('focused chip-select labels',label,'psm',psm,[(w[0],w[1],w[2],round(w[5])) for w in hits[:60]])
+                      ocr=subprocess.run(['tesseract',str(rotated),'stdout','--psm','11','tsv'],capture_output=True,text=True,timeout=45)
+                      words=[]
+                      for ln in ocr.stdout.splitlines():
+                          # TSV fields are tab-separated, not CSV-quoted: never
+                          # treat merged multiline OCR text as a technical token.
+                          fields=ln.split('\t',11)
+                          if len(fields)!=12 or fields[0]!='5':continue
+                          t=fields[11].strip().upper()
+                          if not re.fullmatch(r'[A-Z0-9_.+/#-]{1,30}',t):continue
+                          try:w=(t,int(fields[6]),int(fields[7]),int(fields[8]),int(fields[9]),float(fields[10]))
+                          except ValueError:continue
+                          words.append(w)
+                      fixed=['CS_FLASH_1','CS_SRAM','SRAM','CS0','CS1','CS2','CS3','CS4','WA_DOG','LCD_RESET','LCD_CS','LCD_RS','LCD_DAT','LCD_CLK','I2C_CLK','I2C_DAT','I2C_IRQ','TWI_CLK','TWI_DATA','TWI_INT','RESET_2.9V','HW_CODING1','HW_CODING2','HW_CODING3','HW_CODING4']
+                      for name0 in fixed:
+                          for w in [q for q in words if q[0]==name0 and q[5]>=25][:3]:
+                              t,x,y,ww,h,conf=w
+                              # Match the left/right chip symbol's actual label columns
+                              # from public sheet geometry; position alone is not proof.
+                              cols=(1000,1350) if x<1400 else (2010,2290)
+                              cand=sorted((p for p in words if p!=w and cols[0]<=p[1]<=cols[1] and abs((p[2]+p[4]/2)-(y+h/2))<=19 and p[5]>=15),key=lambda p:abs((p[2]+p[4]/2)-(y+h/2)))[:4]
+                              print('C55 schematic row',t,'xy',x,y,'confidence',round(conf),'chip label candidates',[(p[0],p[1],p[2]-y,round(p[5])) for p in cand])
           PY
