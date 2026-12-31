@@ -1091,5 +1091,32 @@ a='"native_dsp_tx_boundary":report.get("native_dsp_tx_boundary",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_dsp_tx_fields":report.get("native_dsp_tx_fields",{}),',1)
 
+
+# Coarse families of actually executed public resident dispatcher targets.
+a="dsp_tx_boundary=[];dsp_tx_fields=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";dsp_public_service=[]",1)
+a="                            if txf:dsp_tx_fields.append(tuple(map(int,txf.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            psc=re.fullmatch(r"egold-dsp-public-service ns=(-?\d+) category=([0-7]) count=(\d+)\s*",line)
+                            if psc:dsp_public_service.append(tuple(map(int,psc.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def dsp_public_service_summary(rows):
+                    out={}
+                    names=("unmatched_public_target","bounded_internal_config","modulator_config","parameter_block_copy","explicit_unavailable_stub","reset_reinitialize","other_resident_handler","pram_extension_vector")
+                    for _,cat,n in rows:
+                        key=names[cat]
+                        out[key]=max(out.get(key,0),n)
+                    return out
+                psc_before=[row for row in dsp_public_service if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_dsp_public_service"]={"enabled":os.environ.get("EGOLD_DSP_SERVICE_CLASS")=="1","before_first_error_sample_lower_bounds":dsp_public_service_summary(psc_before),"all_lower_bounds":dsp_public_service_summary(dsp_public_service)}
+'''+a,1)
+a='"native_dsp_tx_fields":report.get("native_dsp_tx_fields",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_dsp_public_service":report.get("native_dsp_public_service",{}),',1)
+
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
