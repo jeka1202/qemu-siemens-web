@@ -11,7 +11,7 @@ from test_j3 import qtest
 from c60_identity_boot import rsp
 from test_measured_oak_qemu import check_rom
 
-def run(binary,board,prom,drom):
+def run(binary,board,prom,drom,native_shared=False):
     out={}
     with tempfile.TemporaryDirectory() as tmp:
         root=pathlib.Path(tmp)
@@ -38,6 +38,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         qp,tp,gp=ps
         logpath=root/"private-categories.log"
         env=os.environ.copy();env["EGOLD_LITERAL_TRACE"]="1";env["EGOLD_LITERAL_CONTEXT"]="1";env["EGOLD_LITERAL_OFFSET"]=str(offset);env["EGOLD_LITERAL_POINTER"]="1";env["EGOLD_LITERAL_BRANCH"]="1";env["EGOLD_LITERAL_INVOCATION_DIFF"]="0";env["EGOLD_DSP_STARTUP_PATH"]="0";env["EGOLD_DSP_RESPONSE_PATH"]="1";env["EGOLD_OAK_PACED"]="0"
+        env["EGOLD_NATIVE_SHARED_RAM"]="1" if native_shared else "0"
         cmd=[str(binary.resolve()),"-M","generic-board,board="+str(cfg)+",fullflash=nor-disk",
              "-blockdev","driver=raw,node-name=nor-disk,read-only=on,file.driver=file,file.filename="+str(flash),
              "-display","none","-monitor","none","-serial","none","-S",
@@ -64,6 +65,14 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     def rw(a):return int(t(f"readw {a:#x}").split()[1],16)
                     ww(0xf018,0x0e82);ww(0xf118,0x14bf)
                     ww(0xf014,0x0ef0);ww(0xf114,0x14bf)
+                    if native_shared:
+                        ww(0xe808,0x4b31)
+                        ww(0xe806,0x1234)
+                        t("writeb 0xe806 0x5a")
+                        out["shared_word3_low_byte_replicates"]=rw(0xe806)==0x5a5a
+                        t("writeb 0xe807 0x3c")
+                        out["shared_word3_high_byte_replicates"]=rw(0xe806)==0x3c3c
+                        out["shared_neighbor_preserved"]=rw(0xe808)==0x4b31
                     ww(0xefe0,1);ww(0xefe0,0)
                     out["authentic_rom_startup"]=rw(0xe800)==0x1203 and rw(0xe802)==0xa030
                     def submit(command,addr,value=None):
@@ -116,7 +125,8 @@ if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path)
     p.add_argument("program",type=pathlib.Path);p.add_argument("data",type=pathlib.Path)
+    p.add_argument("--native-shared",action="store_true")
     a=p.parse_args()
     check_rom(a.program,0xf000,"736ece25891fad222448a6f87a92d519e4ee12cb96ec16da35367aaa44247dff")
     check_rom(a.data,0x9000,"f00567f7ce5b1400ea65d83c0fd74fe5562e8528a4a135ec27f34d532db05aa1")
-    run(a.qemu,a.board,a.program,a.data)
+    run(a.qemu,a.board,a.program,a.data,a.native_shared)
