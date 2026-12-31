@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Identify ordinary hardware FlashID metadata path without executing source
+      - name: Locate offline fullflash ID parser call and assignments
         shell: bash
         run: |
           python3 - <<'PY'
@@ -20,14 +20,14 @@ jobs:
           url='https://git.siepatch.dev/siepatch/soft/media/branch/main/catalog/service/joker/files/JokerSorceV0341.zip'
           with urlopen(Request(url,headers={'User-Agent':'C55 source format audit'}),timeout=45) as response:raw=response.read(2000000)
           with zipfile.ZipFile(io.BytesIO(raw)) as z:
-              for name in ('JMain.pas','L55Boots.pas'):
+              for name in ('JMain.pas',):
                   item=next(i for i in z.infolist() if i.filename.rsplit('/',1)[-1]==name)
                   lines=z.read(item).decode('cp1251','replace').splitlines()
                   proc=''
                   for n,line in enumerate(lines,1):
                       m=re.match(r'\s*(?:procedure|function)\s+([\w.]+)',line,re.I)
                       if m:proc=m.group(1)
-                      if not re.search(r'FullFlash file info|(?:Soft|SW)\s*Flash\s*ID|\bFlashID\b',line,re.I):continue
+                      if not re.search(r'\bffflashid\b',line,re.I):continue
                       # Strictly metadata expressions only; no provisioning or security-related expressions.
                       if re.search(r'IMEI|HASH|SKEY|BOOTKEY|password|unlock|secret|crypt|OTP|FSN',line,re.I):continue
                       identifiers=re.findall(r'\b[A-Za-z_][A-Za-z_0-9.]{1,55}\b',line)
