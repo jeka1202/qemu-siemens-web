@@ -176,17 +176,17 @@ static void jump_if(DisasContext *ctx, DisasCondition condition, uint32_t target
     lane_control_jump(ctx,condition,target);''')
 after(p,"    if(lane_on())gen_helper_egold_lane_bit_cond(lane_tag(condition.value));",
       "\n    lane_control_jump(ctx,condition,target);")
-edit(p,"""static bool trans_CALLI(DisasContext *ctx, arg_CALLI *a) {
-    DisasCondition condition = test_condition(a->cond);""",
-     """static bool trans_CALLI(DisasContext *ctx, arg_CALLI *a) {
-    DisasCondition condition = test_condition(a->cond);
-    lane_control_call(condition);""")
-# CALLA condition preamble has a matching JMPA but the immediate skipped
-# block before begin_uncounted_jump is unique to CALLA.
-edit(p,"""    TCGLabel *skipped = skip_unless(ctx, condition, JUMP_CYCLES);
-    begin_uncounted_jump(ctx);
-    call_near(ctx, a->target);""",
-     """    lane_control_call(condition);
-    TCGLabel *skipped = skip_unless(ctx, condition, JUMP_CYCLES);
-    begin_uncounted_jump(ctx);
-    call_near(ctx, a->target);""")
+# Earlier diagnostics insert helpers between a translator's signature and
+# its first original statement. Match within the exact function, not a
+# presumed adjacent signature.
+def local_edit(name,a,b):
+    file=root/p;s=file.read_text()
+    start=s.index("static bool trans_"+name+"(")
+    end=s.index("\n}",start)
+    body=s[start:end]
+    assert body.count(a)==1,(name,a,body.count(a))
+    file.write_text(s[:start]+body.replace(a,b,1)+s[end:])
+local_edit("CALLI","    DisasCondition condition = test_condition(a->cond);",
+           "    DisasCondition condition = test_condition(a->cond);\n    lane_control_call(condition);")
+local_edit("CALLA","    TCGLabel *skipped = skip_unless(ctx, condition, JUMP_CYCLES);",
+           "    lane_control_call(condition);\n    TCGLabel *skipped = skip_unless(ctx, condition, JUMP_CYCLES);")
