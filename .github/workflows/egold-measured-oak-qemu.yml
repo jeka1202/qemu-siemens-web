@@ -229,7 +229,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic second literal copy observer failed" }
           python egold/diagnostics/test_public_literal_branch.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic conditional predecessor observer failed" }
-      - name: Check whether earlier comparison inputs inherit mapped source categories through arithmetic
+      - name: Classify prior RAM producer of earlier C55 comparison
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -277,6 +277,7 @@ jobs:
             Write-Output ($s.native_literal_second|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_branches|ConvertTo-Json -Depth 8 -Compress)
             Write-Output ($s.native_literal_branch_operands|ConvertTo-Json -Depth 8 -Compress)
+            Write-Output ($s.native_literal_branch_ram|ConvertTo-Json -Depth 8 -Compress)
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
