@@ -72,6 +72,7 @@ jobs:
           python3 egold/diagnostics/apply_cpu_status.py qemu-src
           python3 egold/diagnostics/apply_c55_observation.py qemu-src
           python3 egold/diagnostics/apply_mmio_provenance.py qemu-src
+          python3 egold/diagnostics/apply_public_literal_read.py qemu-src
           python3 egold/hardware/apply_pcl.py qemu-src
           python3 egold/diagnostics/apply_display_control_category.py qemu-src
           python3 egold/diagnostics/apply_display_nor_category.py qemu-src
@@ -209,7 +210,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Paced original ROM timing fixture failed" }
           python egold/diagnostics/test_oak_cgu_edge.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "CGU source clock edge timing fixture failed" }
-      - name: Compare original C55 with synchronized external DSP clock selection
+          python egold/diagnostics/test_public_literal_observer.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal observer failed" }
+      - name: Observe read coverage of the exact public C55 error literal
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -225,7 +228,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Screen observer preparation failed" }
             $env:EGOLD_CGU_PLL52='0'
             $env:EGOLD_NO_CARD_SIM='0'
-            foreach ($mode in @('0','1')) {
+            $env:EGOLD_LITERAL_TRACE='1'
+            foreach ($mode in @('1')) {
             $env:EGOLD_OAK_PACED=$mode
             Write-Output "Paced native DSP candidate=$mode"
             python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
@@ -239,6 +243,8 @@ jobs:
             Write-Output ($s.native_cgu|ConvertTo-Json -Compress)
             Write-Output ($s.native_sim|ConvertTo-Json -Compress)
             Write-Output ($s.native_nor_upper|ConvertTo-Json -Compress)
+            if (!$s.native_literal.probe_ready) { throw "Fixed literal probe not active" }
+            Write-Output ($s.native_literal|ConvertTo-Json -Compress)
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
