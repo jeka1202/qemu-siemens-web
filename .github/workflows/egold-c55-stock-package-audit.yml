@@ -1,4 +1,4 @@
-name: C55 exact historical stock updater link audit (read only)
+name: C55 historical EEPROM documentation catalog (read only)
 on:
   push:
     branches: [egold-experimental]
@@ -11,43 +11,31 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inspect public archive catalog anchors without executing or downloading binaries
+      - name: Inspect publicly advertised plain-text descriptions only
         shell: bash
         run: |
           python3 - <<'PY'
-          import re
-          from html.parser import HTMLParser
+          import io,re,zipfile
           from urllib.request import Request,urlopen
-          from urllib.parse import urljoin,urlparse
-          pages={
-              'historical A57 conversion article':'https://www.vladlog.narod.ru/a57toc55.htm',
-              'public SiemensGSM catalog':'https://www.siemensgsm.ru/fullflash.htm',
-              'public Czech repair article':'https://www.siemensmania.cz/content.php?id=746&p=1&page=2',
-          }
-          class Anchors(HTMLParser):
-              def __init__(self):super().__init__();self.active=None;self.rows=[]
-              def handle_starttag(self,tag,attrs):
-                  if tag=='a':self.active=[dict(attrs).get('href',''),[]]
-              def handle_data(self,data):
-                  if self.active:self.active[1].append(data)
-              def handle_endtag(self,tag):
-                  if tag=='a' and self.active:self.rows.append((self.active[0],''.join(self.active[1])));self.active=None
-          for name,url in pages.items():
+          base='https://git.siepatch.dev/siepatch/soft/media/branch/main/catalog/service/'
+          files=('siemprom/files/siemprom-1.78.zip','siemens-eeprom-tool/files/SiemensEEPROMtool315.zip','siemens-eeprom-tool/files/SiemensEEPROMtool315plus.zip')
+          terms={'c55':r'\bc55\b','fw24':r'\b(?:fw|sw|firmware)\s*24\b','eelite':r'\beelite\b','eefull':r'\beefull\b','format':r'\b(?:format|structure|header)\b','offset':r'\boffset\b','checksum':r'\b(?:checksum|crc)\b'}
+          for file in files:
               try:
-                  with urlopen(Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=35) as response:
-                      raw=response.read(2000000);final=response.geturl();typ=response.headers.get('Content-Type','')
-              except Exception as e:
-                  print(name,'unavailable',type(e).__name__,getattr(e,'code',''));continue
-              print(name,'responded',len(raw),'bytes','type',typ.split(';')[0])
-              if 'html' not in typ.lower():continue
-              encoding='cp1251' if b'windows-1251' in raw[:5000].lower() else 'utf-8'
-              p=Anchors();p.feed(raw.decode(encoding,'replace'))
-              for href,label in p.rows:
-                  combined=href+' '+label
-                  if not re.search(r'c55|a57toc55|240313|240101|249111|fullflash',combined,re.I):continue
-                  resolved=urljoin(final,href);parts=urlparse(resolved)
-                  if parts.scheme not in ('http','https') or parts.username or parts.password:continue
-                  if not re.search(r'\.(zip|rar|exe|bin|fls)(?:$|[?])',resolved,re.I):continue
-                  if len(resolved)>300:continue
-                  print('advertised candidate',resolved)
+                  with urlopen(Request(base+file,headers={'User-Agent':'C55 documentation audit'}),timeout=45) as response:raw=response.read(1000000)
+                  with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                      entries=z.infolist()
+                      print('archive',file.rsplit('/',1)[-1],'entries',len(entries))
+                      for item in entries:
+                          if item.is_dir():continue
+                          name=item.filename.rsplit('/',1)[-1]
+                          if not re.fullmatch(r'[\w .()_-]{1,100}',name):continue
+                          print('member',name,'bytes',item.file_size)
+                          if item.file_size>250000 or not re.search(r'\.(dsc|ini|txt|htm|html|c|h|pas)$',name,re.I):continue
+                          data=z.read(item)
+                          if b'\x00' in data[:1000]:continue
+                          value=data.decode('cp1251','replace')
+                          counts={k:len(re.findall(v,value,re.I)) for k,v in terms.items()}
+                          print('document term counts',name,counts)
+              except Exception as e:print('archive unavailable',file.rsplit('/',1)[-1],type(e).__name__,getattr(e,'code',''))
           PY
