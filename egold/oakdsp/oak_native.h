@@ -51,10 +51,11 @@ typedef struct OakIrqLoop {
     OakBlock blocks[4];
 } OakIrqLoop;
 typedef struct OakCPU {
-    uint16_t pc, st0, st1, st2,st1_fixed,st2_fixed;
+    uint16_t pc, st0, st1, st2,st1_fixed,st2_fixed,icr_fixed;
     uint16_t reg[OAK_REG_PAGE+1];
     uint64_t acc[4]; /* A0,A1,B0,B1; 36 bits. */
     uint32_t product;
+    bool product_unsigned;
     uint16_t icr, repeat_pc, delay_pc,lc_latch,dvm,trap_sp;
     uint16_t alternate[4];
     uint8_t block_depth, delay_slots;
