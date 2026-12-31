@@ -1,0 +1,22 @@
+name: C55 physical processor revision reference
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-revision-reference.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  revision:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect only public technical chip marking candidates
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq poppler-utils tesseract-ocr python3-pil p7zip-full
+          /usr/bin/python3 egold/diagnostics/check_c55_processor_revision.py
