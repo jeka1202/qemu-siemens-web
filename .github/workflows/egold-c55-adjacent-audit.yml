@@ -23,7 +23,7 @@ jobs:
           name: Siemens-EGold-0.125-measured-oak-win-x64
           run-id: 52876243154
           github-token: ${{ github.token }}
-      - name: Compare adjacent PSW and branch outcomes against physically captured C60 results
+      - name: Check synthetic sequence encoding then compare continuous branch execution
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
