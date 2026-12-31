@@ -444,5 +444,22 @@ s=s.replace(a,a+'\n            report["qmp_shutdown_causes"]=sorted(getattr(loca
 a='        "native_st_nor_lifecycle":report.get("native_st_nor_lifecycle",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "qmp_shutdown_causes":report.get("qmp_shutdown_causes",[]),',1)
+# The Windows signature experiment needs only allowlisted structural
+# observations. Suppress the generic register sequence and frame samples.
+a='                if debug.exists():\n                    with debug.open("r",encoding="utf-8",errors="replace") as stream:\n                        for line in stream:\n                            if line.strip()=="egold-public-literal-ready":literal_ready=True'
+assert s.count(a)==1
+s=s.replace(a,'                from nor_signature_trace import SignatureTrace\n                signatures=SignatureTrace()\n'+a+'\n                            signatures.observe(line)',1)
+a='                report["native_st_nor_lifecycle"]='
+assert s.count(a)==1
+s=s.replace(a,'                report["signature_trace"]=signatures.summary(nor_first.get("setup"),nor_first.get("complete"),wdog_edges)\n'+a,1)
+a='        "native_st_nor_lifecycle":report.get("native_st_nor_lifecycle",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "signature_trace":report.get("signature_trace",{}),',1)
+a='        "frame_samples":rows,"public_cc7_codes":codes,'
+assert s.count(a)==1
+s=s.replace(a,'        "sample_count":len(rows),',1)
+a='    s=json.dumps(results,indent=2);x.report.write_text(s+"\\n",encoding="utf-8");print(s)'
+assert s.count(a)==1
+s=s.replace(a,a.removesuffix(";print(s)"),1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
