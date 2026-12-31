@@ -264,7 +264,7 @@ jobs:
           python egold/diagnostics/test_ebu_cs2_read_timing.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "CS2 timing fixture failed" }
           python egold/diagnostics/test_c166_fetch_ram_cycles.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
-          if ($LASTEXITCODE -ne 0) { throw "Measured IRAM and XBUS instruction timing fixture failed" }
+          if ($LASTEXITCODE -ne 0) { throw "Measured IRAM instruction timing fixture failed" }
           python egold/nor/test_st_lw064d.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "ST documented query fixture failed" }
           python egold/nor/test_st_lw064d.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --ordinary
@@ -324,7 +324,7 @@ jobs:
             $env:EGOLD_C166_FETCH_RAM_OBSERVE='1'
             $relevant=$false
             foreach ($mode in @('st-x16','st-x16-measured-fetch')) {
-            if ($mode -eq 'st-x16-measured-fetch' -and !$relevant) { Write-Output 'Candidate skipped: no measured instruction form executed from IRAM/XBUS before error'; continue }
+            if ($mode -eq 'st-x16-measured-fetch' -and !$relevant) { Write-Output 'Candidate skipped: no measured instruction form executed from IRAM before error'; continue }
             $env:EGOLD_C166_FETCH_RAM_CYCLES=if ($mode -eq 'st-x16-measured-fetch') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
@@ -346,8 +346,8 @@ jobs:
             $fetch=$s.native_fetch_ram_cycles
             Write-Output ("RAM-fetch="+($fetch|ConvertTo-Json -Depth 5 -Compress))
             if ($mode -eq 'st-x16') {
-              $relevant=$s.known_error_frame_seen -and (@($fetch.before_first_error_sample_lower_bounds.PSObject.Properties).Count -gt 0)
-              Write-Output "MeasuredFetchRelevant=$relevant"
+              $relevant=$s.known_error_frame_seen -and (@($fetch.before_first_error_sample_lower_bounds.PSObject.Properties.Name | Where-Object { $_ -like 'iram_*' }).Count -gt 0)
+              Write-Output "MeasuredIRAMRelevant=$relevant"
             }
             }
           } finally {
