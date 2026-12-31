@@ -45,7 +45,7 @@ once(a,a+r'''
 ''')
 a='                report["native_literal_ram_scan"]='
 once(a,'''                def lane_sources(mask):
-                    names=("NOR","RAM_untracked","MMIO","IDCHIP","marked_DSP","unknown","byte_path","NOR_callback_at_read_observation")
+                    names=("NOR","RAM_untracked","MMIO","IDCHIP","marked_DSP","unknown","byte_path","NOR_nonarray_mode_at_observation")
                     return [name for i,name in enumerate(names) if mask&(1<<i)]
                 def lane_phase(rows):
                     out={}
