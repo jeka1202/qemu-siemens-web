@@ -834,5 +834,31 @@ s=s.replace(a,'''                def analog_summary(rows):
 a='"native_tpu_control_gap":report.get("native_tpu_control_gap",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_dsp_analog":report.get("native_dsp_analog",{}),',1)
+
+# Exact public AFCVAL ordinary read/write categories.
+a="tpu_control_gap=[];dsp_analog=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";afc_access=[]",1)
+a="                            if da:dsp_analog.append(tuple(map(int,da.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            afc=re.fullmatch(r"egold-afc-access ns=(-?\d+) category=([0-2]) count=(\d+)\s*",line)
+                            if afc:afc_access.append(tuple(map(int,afc.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def afc_summary(rows):
+                    out={}
+                    names=("read","write","read_after_write")
+                    for _,cat,count in rows:
+                        key=names[cat]
+                        out[key]=max(out.get(key,0),count)
+                    return out
+                afc_before=[row for row in afc_access if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_afc_access"]={"enabled":os.environ.get("EGOLD_AFC_OBSERVE")=="1","candidate_enabled":os.environ.get("EGOLD_AFC_LATCH")=="1","all_lower_bounds":afc_summary(afc_access),"before_first_error_sample_lower_bounds":afc_summary(afc_before)}
+'''+a,1)
+a='"native_dsp_analog":report.get("native_dsp_analog",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_afc_access":report.get("native_afc_access",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
