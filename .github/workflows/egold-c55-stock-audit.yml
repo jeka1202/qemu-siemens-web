@@ -11,44 +11,36 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Identify publicly advertised C55 schematic download
+      - name: Match C55 diagram download to its exact published title
         shell: bash
         run: |
           python3 - <<'PY'
           from html.parser import HTMLParser
-          from urllib.parse import urljoin,urlsplit,unquote
+          from urllib.parse import urljoin,urlsplit
           from urllib.request import urlopen,Request
-          import re, html
-          urls=[
-              'https://www.mobilephone-manualsonline.com/siemens/',
-              'https://www.jabse.com/L3NpZW1lbnMvTW9iaWxlIFBob25lL1NJRU1FTlMgQzU1L1NJRU1FTlMgQzU1IDMucGRm',
-              'https://lims.web.id/download/schematics-and-service-manuals-siemens/'
-          ]
+          import re
+          url='https://www.mobilephone-manualsonline.com/siemens/'
           class Links(HTMLParser):
               def __init__(self):
-                  super().__init__();self.links=[];self.href=None;self.txt=[];self.recent=''
+                  super().__init__();self.heading=None;self.title='';self.href=None;self.txt=[];self.seen=set()
               def handle_starttag(self,tag,attrs):
+                  if tag in ('h2','h3','h4'):
+                      self.heading=tag;self.title=''
                   if tag=='a':
-                      self.href=dict(attrs).get('href');self.txt=[];self.context=self.recent[-300:]
+                      self.href=dict(attrs).get('href');self.txt=[]
               def handle_data(self,data):
+                  if self.heading:self.title+=data
                   if self.href:self.txt.append(data)
-                  if data.strip():self.recent=(self.recent+' '+data.strip())[-500:]
               def handle_endtag(self,tag):
+                  if self.heading==tag:
+                      self.heading=None;self.title=' '.join(self.title.split())
                   if tag=='a' and self.href:
-                      self.links.append((self.href,' '.join(self.txt),self.context));self.href=None
-          for url in urls:
-              try:
-                  with urlopen(Request(url,headers={'User-Agent':'C55 schematic catalog audit'}),timeout=20) as resp:
-                      data=resp.read(2000000)
-                      print('catalog',urlsplit(url).hostname,'status',resp.status,'type',resp.headers.get_content_type())
-                      parser=Links();parser.feed(data.decode('utf-8','replace'))
-              except Exception as e:
-                  print('catalog unavailable',urlsplit(url).hostname,type(e).__name__);continue
-              for href,label,context in parser.links:
-                  dest=urljoin(url,href);p=urlsplit(dest)
-                  if p.scheme not in ('http','https') or p.username or p.password:continue
-                  path=unquote(p.path)
-                  if re.search(r'\bC55\b',path+' '+label,re.I) or (re.search(r'\bC55\b',context,re.I) and re.search(r'download|view|\.rar|\.pdf',label+' '+path,re.I)):
-                      if len(dest)<500 and not p.fragment and not re.search(r'token|session|auth|password|signature|key=',p.query,re.I):
-                          print('public link candidate',dest)
+                      label=' '.join(' '.join(self.txt).split())
+                      dest=urljoin(url,self.href);p=urlsplit(dest)
+                      if re.search(r'\bC55\b',self.title,re.I) and 'schematic' in self.title.lower() and p.hostname=='drive.google.com' and dest not in self.seen and not re.search(r'token|session|auth|password|signature|key=',p.query,re.I):
+                          self.seen.add(dest);print('exact C55 entry',self.title,'=>',dest)
+                      self.href=None
+          with urlopen(Request(url,headers={'User-Agent':'C55 schematic catalog audit'}),timeout=30) as resp:
+              raw=resp.read(2000000);parser=Links();parser.feed(raw.decode('utf-8','replace'))
+          print('matched entries',len(parser.seen))
           PY
