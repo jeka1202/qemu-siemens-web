@@ -6,6 +6,7 @@ root=pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(root/"windows"));sys.path.insert(0,str(root/"nor"))
 from win_smoke import QMP,connect_tcp,port
 from test_j3 import qtest
+sys.path.insert(0,str(root/"diagnostics"))
 from c60_identity_boot import keypad_path
 
 def run(binary,board):
