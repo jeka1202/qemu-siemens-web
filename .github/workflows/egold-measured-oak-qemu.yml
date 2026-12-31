@@ -198,7 +198,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Original Mask ROM live QEMU boot failed" }
           python egold/nor/test_j3.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --ordinary-buffer-fixture --busy-array-reject --ordinary-wide --report j3-upper.json
           if ($LASTEXITCODE -ne 0) { throw "Synthetic J3A ordinary wide command fixture failed" }
-      - name: Observe C55 after ASC0 correction and LCD-hook-compatible patch order
+      - name: Observe C55 after synchronized DSP clock gate and divider writes
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
