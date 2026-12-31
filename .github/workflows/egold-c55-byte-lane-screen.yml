@@ -19,7 +19,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: egold-byte-lane-synthetic-win-x64
-          run-id: 53043749312
+          run-id: 53045137397
           github-token: ${{ github.token }}
           path: lane-input
       - uses: actions/download-artifact@v4
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Observe original C55 with verified native array-mode discrimination
+      - name: Observe original C55 with paged shadow and candidate operand forms
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
