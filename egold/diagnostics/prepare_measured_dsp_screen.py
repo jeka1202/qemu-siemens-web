@@ -536,5 +536,26 @@ s=s.replace(a,'''                rf_total={};rf_before={};rf_before_nor={}
 a='        "native_c55_board_access":report.get("native_c55_board_access",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_tpu_rf":report.get("native_tpu_rf",{}),',1)
+# All ordinary ST array programs: exact counts and invariants only.
+a="board_events=[];rf_events=[];snapshots=[];"
+assert s.count(a)==1
+s=s.replace(a,"board_events=[];rf_events=[];ordinary_program_events=[];ordinary_program_limit=False;snapshots=[];",1)
+a="                            if rf_evt:rf_events.append((rf_evt.group(1),*map(int,rf_evt.groups()[1:])))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            op=re.fullmatch(r"egold-ordinary-program ns=(-?\d+) size=([12]) exact=([01]) impossible=([01]) bad_and=([01])\s*",line)
+                            if op:ordinary_program_events.append(tuple(map(int,op.groups())))
+                            if line.strip()=="egold-ordinary-program-limit":ordinary_program_limit=True
+''',1)
+a='                report["native_tpu_rf"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def ordinary_summary(items):
+                    return {"program_words_or_bytes":len(items),"word_writes":sum(size==2 for _,size,_,_,_ in items),"byte_writes":sum(size==1 for _,size,_,_,_ in items),"exact_requested":sum(exact for _,_,exact,_,_ in items),"requires_zero_to_one":sum(impossible for _,_,_,impossible,_ in items),"bad_nor_and":sum(bad for _,_,_,_,bad in items)}
+                ordinary_before=[row for row in ordinary_program_events if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_st_all_programs"]={"enabled":os.environ.get("EGOLD_ST_ALL_PROGRAM_VERIFY")=="1","at_limit":ordinary_program_limit,"total":ordinary_summary(ordinary_program_events),"before_first_error_sample":ordinary_summary(ordinary_before)}
+'''+a,1)
+a='        "native_tpu_rf":report.get("native_tpu_rf",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_st_all_programs":report.get("native_st_all_programs",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
