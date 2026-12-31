@@ -1065,5 +1065,31 @@ a='"native_dsp_response_direct":report.get("native_dsp_response_direct",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_dsp_tx_boundary":report.get("native_dsp_tx_boundary",{}),',1)
 
+
+# Field access roles strictly associated with a completed observed generation.
+a="dsp_response_direct=[];dsp_tx_boundary=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";dsp_tx_fields=[]",1)
+a="                            if txb:dsp_tx_boundary.append(tuple(map(int,txb.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            txf=re.fullmatch(r"egold-dsp-tx-fields ns=(-?\d+) host=(\d+) rom=(\d+) executions=(\d+)\s*",line)
+                            if txf:dsp_tx_fields.append(tuple(map(int,txf.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def dsp_field_summary(rows):
+                    names=("command_word0","header_words1_2","first_data_word3","rest_data")
+                    out={}
+                    for _,host,rom,n in rows:
+                        out[host,rom]=max(out.get((host,rom),0),n)
+                    return [{"host_field_groups_written":[name for i,name in enumerate(names) if host&(1<<i)],"rom_field_groups_read_before_response":[name for i,name in enumerate(names) if rom&(1<<i)],"executions_lower_bound":n} for (host,rom),n in out.items()]
+                txf_before=[row for row in dsp_tx_fields if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_dsp_tx_fields"]={"before_first_error_sample":dsp_field_summary(txf_before),"all":dsp_field_summary(dsp_tx_fields)}
+'''+a,1)
+a='"native_dsp_tx_boundary":report.get("native_dsp_tx_boundary",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_dsp_tx_fields":report.get("native_dsp_tx_fields",{}),',1)
+
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
