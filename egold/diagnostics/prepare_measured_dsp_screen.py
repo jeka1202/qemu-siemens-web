@@ -680,5 +680,30 @@ s=s.replace(a,'''                def dsp_pll_summary(rows):
 a='"native_fetch_ram_cycles":report.get("native_fetch_ram_cycles",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_dsp_pll_rates":report.get("native_dsp_pll_rates",{}),',1)
+# Fixed documented MCU clock selection classes (not raw register values).
+a="fetch_ram_cycles=[];dsp_pll_rates=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";cpuh_rates=[]",1)
+a="                            if dpr:dsp_pll_rates.append(tuple(map(int,dpr.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            ch=re.fullmatch(r"egold-cgu-doc-cpuh ns=(-?\d+) pll_up=([01]) connected=([01]) cpuh=([01]) input26=([01]) divider=([012]) eligible=([01]) documented=([01]) hz=(13000000|26000000|52000000)\s*",line)
+                            if ch:cpuh_rates.append(tuple(map(int,ch.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def cpuh_summary(rows):
+                    out={}
+                    for _,pll,connected,cpuh,input26,div,eligible,documented,hz in rows:
+                        key=f"pll{pll}_connected{connected}_cpuh{cpuh}_input26{input26}_divider{div}"
+                        item=out.setdefault(key,{"eligible":bool(eligible),"documented":bool(documented),"core_hz":hz,"transitions":0})
+                        item["transitions"]+=1
+                    return out
+                ch_before=[row for row in cpuh_rates if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_cpuh_rates"]={"candidate_enabled":os.environ.get("EGOLD_CGU_DOCUMENTED_CPUH")=="1","all":cpuh_summary(cpuh_rates),"before_first_error_sample":cpuh_summary(ch_before)}
+'''+a,1)
+a='"native_dsp_pll_rates":report.get("native_dsp_pll_rates",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_cpuh_rates":report.get("native_cpuh_rates",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
