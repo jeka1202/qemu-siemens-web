@@ -118,6 +118,7 @@ jobs:
           python3 egold/diagnostics/apply_tpu_control_gap.py qemu-src
           python3 egold/hardware/apply_afc_latch.py qemu-src
           python3 egold/hardware/apply_lpsa_sccu_storage.py qemu-src
+          python3 egold/diagnostics/apply_lpsa_afc_enable_observation.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
@@ -262,6 +263,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "AFC latch synthetic fixture failed" }
           python egold/diagnostics/test_lpsa_sccu_storage.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report lpsa-sccu-synthetic.json
           if ($LASTEXITCODE -ne 0) { throw "LPSA/SCCU storage synthetic fixture failed" }
+          python egold/diagnostics/test_lpsa_afc_enable.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report lpsa-afc-enable-synthetic.json
+          if ($LASTEXITCODE -ne 0) { throw "LPSA/AFC enable classification fixture failed" }
           python egold/diagnostics/test_public_literal_observer.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --signatures
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal observer failed" }
           python egold/diagnostics/test_public_literal_context.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
@@ -311,7 +314,7 @@ jobs:
           python egold/hardware/test_tpu_normal_frame.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic normal TPU frame timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Observe exact LPSA and SCCU configuration and conditionally compare readback
+      - name: Observe documented LPSA and AFC output enable classes
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -368,14 +371,11 @@ jobs:
             $env:EGOLD_DSP_ANALOG_OBSERVE='0'
             $env:EGOLD_AFC_OBSERVE='0'
             $env:EGOLD_AFC_LATCH='0'
-            $env:EGOLD_LPSA_SCCU_OBSERVE='1'
-            $lpsaRelevant=$false
-            $sccuRelevant=$false
-            foreach ($mode in @('st-x16','st-x16-lpsa','st-x16-sccu-ref')) {
-            if ($mode -eq 'st-x16-lpsa' -and !$lpsaRelevant) { Write-Output 'LPSA storage skipped: no same-slot read after write before error'; continue }
-            if ($mode -eq 'st-x16-sccu-ref' -and !$sccuRelevant) { Write-Output 'SCCU configuration storage skipped: no read after write before error'; continue }
-            $env:EGOLD_LPSA_STORAGE=if ($mode -eq 'st-x16-lpsa') {'1'} else {'0'}
-            $env:EGOLD_SCCU_REFIN_STORAGE=if ($mode -eq 'st-x16-sccu-ref') {'1'} else {'0'}
+            $env:EGOLD_LPSA_SCCU_OBSERVE='0'
+            $env:EGOLD_LPSA_AFC_ENABLE_OBSERVE='1'
+            $env:EGOLD_LPSA_STORAGE='0'
+            $env:EGOLD_SCCU_REFIN_STORAGE='0'
+            $mode='st-x16'
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -398,16 +398,9 @@ jobs:
             Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed) DSPExecutedTotal=$($s.native_dsp_model.latest_snapshot.executed)"
             $groups=$s.native_tpu_group
             Write-Output ("TPU-Groups="+($groups|ConvertTo-Json -Depth 5 -Compress))
-            $ls=$s.native_lpsa_sccu
-            if (!$ls.enabled) { throw "LPSA/SCCU observer disabled" }
-            Write-Output ("LPSA-SCCU="+($ls|ConvertTo-Json -Depth 5 -Compress))
-            if ($mode -eq 'st-x16') {
-              $r=$ls.before_first_error_sample_lower_bounds
-              $lpsaRelevant=$s.known_error_frame_seen -and (($r.lpsa_config_same_slot_read_after_write -ge 1) -or ($r.lpsa_ram_same_word_read_after_write -ge 1))
-              $sccuRelevant=$s.known_error_frame_seen -and ($r.sccu_refin_read_after_write -ge 1)
-              Write-Output "LPSAStorageRelevant=$lpsaRelevant SCCUStorageRelevant=$sccuRelevant"
-            }
-            }
+            $enable=$s.native_lpsa_afc_enable
+            if (!$enable.enabled) { throw "LPSA/AFC public output observer disabled" }
+            Write-Output ("LPSA-AFC-Enable="+($enable|ConvertTo-Json -Depth 5 -Compress))
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
             Remove-Item 'measured-dsp-screen-*.json' -Force -ErrorAction SilentlyContinue
