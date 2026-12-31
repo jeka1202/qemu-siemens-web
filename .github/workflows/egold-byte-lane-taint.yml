@@ -136,6 +136,7 @@ jobs:
           python3 egold/diagnostics/apply_byte_lane_native_writers.py qemu-src
           python3 egold/diagnostics/apply_byte_lane_control_regions.py qemu-src
           python3 egold/diagnostics/apply_byte_lane_candidate_forms.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_candidate_shapes.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/app" -w /app egold-win-cross bash -c '
@@ -179,7 +180,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify paged shadow, exact mode, and candidate operands
+      - name: Verify C166 candidate operand transport and bounded region age
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -199,5 +200,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic CFI read-mode fixture failed" }
           python egold/diagnostics/test_byte_lane_candidate_forms.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic candidate operand form fixture failed" }
+          python egold/diagnostics/test_byte_lane_candidate_shapes.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic candidate transport fixture failed" }
           # The independent TRAP/RETI fixture remains unverified; it reached the vector
           # but not the expected synthetic handler. Do not conflate it with this scope.
