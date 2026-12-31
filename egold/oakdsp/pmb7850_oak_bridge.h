@@ -32,6 +32,8 @@ typedef struct Pmb7850OakBridge {
 bool pmb7850_oak_realize(Pmb7850OakBridge *,Error **);
 void pmb7850_oak_reset(Pmb7850OakBridge *);
 void pmb7850_oak_run(Pmb7850OakBridge *);
+void pmb7850_tpu_set_mailbox(Object *,Object *);
+void pmb7850_mailbox_tpu_event(Object *,unsigned,bool);
 void pmb7850_oak_tpu_event(Pmb7850OakBridge *,unsigned,bool);
 void pmb7850_oak_pulse(Pmb7850OakBridge *,uint16_t);
 void pmb7850_oak_control_write(Pmb7850OakBridge *,uint16_t);
