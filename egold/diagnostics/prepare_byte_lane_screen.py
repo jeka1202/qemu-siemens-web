@@ -11,7 +11,7 @@ def once(a,b):
     assert s.count(a)==1,(a,s.count(a))
     s=s.replace(a,b,1)
 once("dsp_public_service=[];capcom_stopped=[]",
-     "dsp_public_service=[];capcom_stopped=[];lane_conditions=[];lane_bit_conditions=[];lane_control=[];lane_detail=[];lane_capacity=[];lane_shadow_capacity=[];lane_candidates=[];lane_candidate_cap=[]")
+     "dsp_public_service=[];capcom_stopped=[];lane_conditions=[];lane_bit_conditions=[];lane_control=[];lane_detail=[];lane_capacity=[];lane_shadow_capacity=[];lane_candidates=[];lane_candidate_cap=[];lane_shapes=[]")
 a="                            if cps:capcom_stopped.append(tuple(map(int,cps.groups())))"
 once(a,a+r'''
                             lane=re.fullmatch(r"egold-lane-cond ns=(-?\d+) classes=(\d+) count=(\d+)\s*",line)
@@ -52,6 +52,11 @@ once(a,a+r'''
                                 row=tuple(map(int,lcancap.groups()))
                                 if len(lane_candidate_cap)<16 and 1<=row[1]<=16 and row[2]<=64:
                                     lane_candidate_cap.append(row)
+                            lshape=re.fullmatch(r"egold-lane-candidate-shape ns=(-?\d+) event=(\d+) rank=(\d+) kind=([0-1]) classes=(\d+) flags=(\d+) forms=(\d+) left_kind=(\d+) right_kind=(\d+) age=(\d+) span=(\d+)\s*",line)
+                            if lshape:
+                                row=tuple(map(int,lshape.groups()))
+                                if len(lane_shapes)<1024 and 1<=row[1]<=16 and row[2]<=16 and row[4]<256 and row[5]<32 and row[6]<256 and row[7]<32 and row[8]<32 and row[9]<6 and row[10]<6:
+                                    lane_shapes.append(row)
 ''')
 a='                report["native_literal_ram_scan"]='
 once(a,'''                def lane_sources(mask):
@@ -104,6 +109,29 @@ once(a,'''                def lane_sources(mask):
                         "left_classes":lane_sources(left),"right_classes":lane_sources(right),"count":count}
                         for (rank,kind,tag,flags,forms,left,right),count in key]}
                         for key,n in patterns.items()]
+                def shape_summary(rows,cap):
+                    by={}
+                    for _,event,rank,kind,tag,flags,forms,left,right,age,span in rows:
+                        key=(rank,kind,tag,flags,forms,left,right,age,span)
+                        slot=by.setdefault(event,{})
+                        slot[key]=slot.get(key,0)+1
+                    patterns={}
+                    for row in cap:
+                        key=tuple(sorted(by.get(row[1],{}).items()))
+                        patterns[key]=patterns.get(key,0)+1
+                    transports=("immediate","GPR","memory","derived","unknown")
+                    ages=("up_to_8","9_to_64","65_to_512","513_to_4096","4097_to_32768","over_32768")
+                    spans=("call","up_to_8","9_to_32","33_to_128","129_to_512","over_512")
+                    forms=("move","compare","arithmetic","logic","bit","constant","unknown","source_test")
+                    def names(mask,labels):
+                        return [label for index,label in enumerate(labels) if mask&(1<<index)]
+                    return [{"samples":n,"gates":[{"shadow_rank_capped16":rank,
+                        "kind":("forward_interval","conditional_call")[kind],
+                        "classes":lane_sources(tag),"producer_forms":names(form,forms),
+                        "left_operand_transport":names(lk,transports),"right_operand_transport":names(rk,transports),
+                        "age_instruction_bin":ages[age],"interval_byte_span_bin":spans[span],"count":count}
+                        for (rank,kind,tag,flags,form,lk,rk,age,span),count in key]}
+                        for key,n in patterns.items()]
                 def cap_summary(rows):
                     return {"samples":len(rows),"max_live_regions":max((row[2] for row in rows),default=0),
                         "dropped_regions":max((row[3] for row in rows),default=0)}
@@ -124,7 +152,9 @@ once(a,'''                def lane_sources(mask):
                         "dropped_write_labels":max((row[3] for row in lane_before(lane_shadow_capacity)),default=0)},
                     "candidate_detail_enabled":bool(lane_candidate_cap),
                     "candidate_patterns_before_error":candidate_summary(lane_before(lane_candidates),lane_before(lane_candidate_cap)),
-                    "candidate_output_capped":any(row[3] for row in lane_before(lane_candidate_cap))}
+                    "candidate_output_capped":any(row[3] for row in lane_before(lane_candidate_cap)),
+                    "candidate_shape_enabled":bool(lane_shapes),
+                    "candidate_shape_patterns_before_error":shape_summary(lane_before(lane_shapes),lane_before(lane_candidate_cap))}
 '''+a)
 a='"native_capcom_stopped":report.get("native_capcom_stopped",{}),'
 once(a,a+'\n        "native_byte_lane":report.get("native_byte_lane",{}),\n        "native_lane_control":report.get("native_lane_control",{}),')
