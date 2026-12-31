@@ -129,6 +129,12 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                 if m:boundary.append(tuple(map(int,m.groups())))
             print("Synthetic boundary aggregate:",json.dumps(boundary))
             out["two_consumers_one_completed_exchange"]=any(r[0]==2 and r[1]>=2 and r[2]>=2 and r[3]==1 and r[4]==0 for r in boundary)
+            fields=[]
+            for line in logpath.read_text(errors="replace").splitlines():
+                m=re.fullmatch(r"egold-dsp-tx-fields ns=-?\d+ host=(\d+) rom=(\d+) executions=(\d+)",line)
+                if m:fields.append(tuple(map(int,m.groups())))
+            print("Synthetic field group aggregate:",json.dumps(fields))
+            out["public_dread_field_groups"]=any((host&3)==3 and (host&4)==0 and (rom&1)==1 and n>=2 for host,rom,n in fields)
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
     print(json.dumps(out,indent=2))
     assert out and all(v is True for v in out.values()),"DSP direct response classification fixture failed"
