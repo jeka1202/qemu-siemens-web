@@ -244,7 +244,7 @@ jobs:
           python egold/diagnostics/test_idchip_near_ram.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "IDCHIP near RAM fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Distinguish actual near-IDCHIP RAM store and consumption forms
+      - name: Verify architectural stack contribution to near-IDCHIP RAM traffic
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
