@@ -367,5 +367,26 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
 a='    return {"unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,'
 assert s.count(a)==1
 s=s.replace(a,'    return {"native_flash_profile":report.get("native_flash_profile"),\n        "native_dsp_model":report.get("native_dsp_model",{}),\n        "native_tpu":report.get("native_tpu",{}),\n        "native_cgu":report.get("native_cgu",{}),\n        "native_sim":report.get("native_sim",{}),\n        "native_nor_upper":report.get("native_nor_upper",{}),\n        "native_nor_legacy_lock":report.get("native_nor_legacy_lock",{}),\n        "native_c166_divisions":report.get("native_c166_divisions",{}),\n        "native_scu_identification":report.get("native_scu_identification",{}),\n        "native_idchip_path":report.get("native_idchip_path",{}),\n        "native_idchip_branch_shape":report.get("native_idchip_branch_shape",{}),\n        "native_idchip_near_ram":report.get("native_idchip_near_ram",{}),\n        "native_pec_bus":report.get("native_pec_bus",{}),\n        "native_ebu_cs2_reads":report.get("native_ebu_cs2_reads",{}),\n        "native_literal":report.get("native_literal",{}),\n        "native_literal_context":report.get("native_literal_context",{}),\n        "native_literal_pointer":report.get("native_literal_pointer",{}),\n        "native_literal_origin":report.get("native_literal_origin",{}),\n        "native_literal_lineage":report.get("native_literal_lineage",{}),\n        "native_literal_alu":report.get("native_literal_alu",{}),\n        "native_literal_destination":report.get("native_literal_destination",{}),\n        "native_literal_consumer":report.get("native_literal_consumer",{}),\n        "native_literal_second":report.get("native_literal_second",{}),\n        "native_literal_branches":report.get("native_literal_branches",{}),\n        "native_literal_branch_operands":report.get("native_literal_branch_operands",{}),\n        "native_literal_branch_ram":report.get("native_literal_branch_ram",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
+a='        if lcd_calls and lcd_ram_control and lcd_nor_categories:env["EGOLD_DISPLAY_NOR_CATEGORIES"]="1"'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        if screen_acceptance and os.environ.get("EGOLD_ST_NOR_LIFECYCLE")=="1":env["EGOLD_DISPLAY_NOR_CATEGORIES"]="1"',1)
+a='                snapshots=[];tpu_samples=[];'
+assert s.count(a)==1
+s=s.replace(a,'                lifecycle={};snapshots=[];tpu_samples=[];',1)
+a='                            if line.strip()=="egold-public-literal-ready":literal_ready=True'
+assert s.count(a)==1
+s=s.replace(a,a+'''
+                            nor_evt=re.fullmatch(r"egold-display-nor ns=(-?\\d+) event=(setup|submit|complete) failed=([01])\\s*",line)
+                            if nor_evt:
+                                key=nor_evt.group(2)+("_failed" if nor_evt.group(3)=="1" else "_ok")
+                                lifecycle[key]=lifecycle.get(key,0)+1''',1)
+a='                report["native_dsp_model"]={"startups":0,"halted":False}'
+# Store only fixed totals after the scan.
+a='                report["native_ebu_cs2_reads"]={"candidate_enabled"'
+assert s.count(a)==1
+s=s.replace(a,'                report["native_st_nor_lifecycle"]={"enabled":os.environ.get("EGOLD_ST_NOR_LIFECYCLE")=="1","counts":lifecycle}\n'+a,1)
+a='        "native_ebu_cs2_reads":report.get("native_ebu_cs2_reads",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_st_nor_lifecycle":report.get("native_st_nor_lifecycle",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
