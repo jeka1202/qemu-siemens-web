@@ -83,6 +83,7 @@ jobs:
           python3 egold/diagnostics/apply_idchip_path.py qemu-src
           python3 egold/diagnostics/apply_idchip_branch_shape.py qemu-src
           python3 egold/diagnostics/apply_idchip_near_ram.py qemu-src
+          python3 egold/diagnostics/apply_pec_bus_observation.py qemu-src
           python3 egold/hardware/apply_pcl.py qemu-src
           python3 egold/diagnostics/apply_display_control_category.py qemu-src
           python3 egold/diagnostics/apply_display_nor_category.py qemu-src
@@ -243,8 +244,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "IDCHIP branch shape fixture failed" }
           python egold/diagnostics/test_idchip_near_ram.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "IDCHIP near RAM fixture failed" }
+          python egold/diagnostics/test_pec_bus_observation.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "PEC bus fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Verify architectural stack contribution with instrumented push
+      - name: Check whether original C55 uses PEC external-bus moves
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -266,6 +269,7 @@ jobs:
             $env:EGOLD_LITERAL_DESTINATION='0'
             $env:EGOLD_LITERAL_BRANCH='1'
             $env:EGOLD_IDCHIP_PATH='1'
+            $env:EGOLD_PEC_BUS_OBSERVE='1'
             $env:EGOLD_DIVISION_OBSERVE='0'
             $env:EGOLD_C55_SCU_IDENT_OBSERVE='1'
             foreach ($mode in @('1')) {
@@ -291,6 +295,8 @@ jobs:
             Write-Output ($s.native_idchip_branch_shape|ConvertTo-Json -Depth 6 -Compress)
             if ($null -eq $s.native_idchip_near_ram) { throw "IDCHIP near RAM summary missing" }
             Write-Output ($s.native_idchip_near_ram|ConvertTo-Json -Compress)
+            if ($null -eq $s.native_pec_bus -or !$s.native_pec_bus.observation_enabled) { throw "PEC bus summary missing" }
+            Write-Output ($s.native_pec_bus|ConvertTo-Json -Compress)
             if (!$s.native_literal.probe_ready) { throw "Fixed literal probe not active" }
             Write-Output ($s.native_literal|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_context|ConvertTo-Json -Compress)
