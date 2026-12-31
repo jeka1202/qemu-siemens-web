@@ -808,5 +808,31 @@ s=s.replace(a,'''                def tpu_gap_summary(rows):
 a='"native_cgurstat":report.get("native_cgurstat",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_tpu_control_gap":report.get("native_tpu_control_gap",{}),',1)
+
+# Actual voice register reads vs remaining disconnected RX sample words.
+a="cgurst_events=[];tpu_control_gap=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";dsp_analog=[]",1)
+a="                            if tcg_gap:tpu_control_gap.append(tuple(map(int,tcg_gap.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            da=re.fullmatch(r"egold-dsp-analog ns=(-?\d+) category=([0-6]) count=(\d+)\s*",line)
+                            if da:dsp_analog.append(tuple(map(int,da.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def analog_summary(rows):
+                    out={}
+                    names=("voice_input_enabled_read","voice_input_disabled_read","rx_disconnected_words_written","rx_marked_word_reads","rx_first_reads_after_sample_write","rx_unread_mark_cleared_by_store","rx_read_mark_cleared_by_store")
+                    for _,cat,count in rows:
+                        key=names[cat]
+                        out[key]=max(out.get(key,0),count)
+                    return out
+                da_before=[row for row in dsp_analog if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_dsp_analog"]={"enabled":os.environ.get("EGOLD_DSP_ANALOG_OBSERVE")=="1","all_lower_bounds":analog_summary(dsp_analog),"before_first_error_sample_lower_bounds":analog_summary(da_before)}
+'''+a,1)
+a='"native_tpu_control_gap":report.get("native_tpu_control_gap",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_dsp_analog":report.get("native_dsp_analog",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
