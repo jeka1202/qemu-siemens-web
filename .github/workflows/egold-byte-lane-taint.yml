@@ -178,7 +178,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify exact CFI read-path and structural provenance
+      - name: Verify native read-array state and structural provenance
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
