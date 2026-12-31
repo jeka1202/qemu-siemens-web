@@ -45,9 +45,9 @@ struct Pmb7850Tpu {
     bool rf_ram_enabled,tgerb_no_counter_reset;
     uint16_t rf_ram[0x380/2];
     bool rf_written[0x380/2];
-    uint64_t rf_counts[3],event_outcome[7];
+    uint64_t rf_counts[3],event_outcome[7],event_detail[36];
     Object *mailbox;
-    uint16_t event_cursor,event_time,event_trigger;
+    uint16_t event_cursor,event_time,event_trigger,event_first_word,event_time_raw;
     bool event_valid,advancing;
 };
 static const DebugReg reg[] = {
@@ -92,10 +92,17 @@ static void tpu_event_outcome(Pmb7850Tpu *s,unsigned cat){
         "egold-tpu-event-outcome ns=%" PRId64 " category=%u count=%" PRIu64 "\n",
         qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),cat,n);
 }
+static void tpu_event_detail(Pmb7850Tpu *s,unsigned cat){
+    if(g_strcmp0(g_getenv("EGOLD_TPU_RF_OBSERVE"),"1")!=0)return;
+    uint64_t n=++s->event_detail[cat];
+    if((n&(n-1))==0)qemu_log_mask(LOG_GUEST_ERROR,
+        "egold-tpu-event-detail ns=%" PRId64 " category=%u count=%" PRIu64 "\n",
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),cat,n);
+}
 static void prefetch(Pmb7850Tpu *s){
     unsigned i=s->event_cursor;
     s->event_valid=s->measured&&i+2u<s->event_top&&i+2u<512;
-    if(s->event_valid){s->event_time=s->ram[i+1]&0x7fff;s->event_trigger=s->ram[i+2];s->event_cursor=i+3;}
+    if(s->event_valid){s->event_first_word=s->ram[i];s->event_time_raw=s->ram[i+1];s->event_time=s->event_time_raw&0x7fff;s->event_trigger=s->ram[i+2];s->event_cursor=i+3;}
 }
 static void event_begin_frame(Pmb7850Tpu *s){
     s->event_cursor=s->event_base;
@@ -106,9 +113,16 @@ static void event_due(Pmb7850Tpu *s){
      * events; only measured code categories are forwarded. */
     for(unsigned n=0;n<171&&s->event_valid&&s->event_time<=s->count;n++){
         uint16_t time=s->event_time,trigger=s->event_trigger;
+        uint16_t first=s->event_first_word,raw_time=s->event_time_raw;
         prefetch(s);
         if(time==s->count){
             unsigned code=(trigger>>6)&31;
+            /* Count fixed event decoder classes and presence of other fields only. */
+            tpu_event_detail(s,code);
+            if(first)tpu_event_detail(s,32);
+            if(trigger&0x3f)tpu_event_detail(s,33);
+            if(raw_time&0x8000)tpu_event_detail(s,34);
+            if(trigger&0xf000)tpu_event_detail(s,35);
             if((code>=1&&code<=8)||code==14||code==15){
                 tpu_event_outcome(s,0);
                 uint64_t count=++s->events;
@@ -278,6 +292,7 @@ static void tpu_reset(Object *obj,ResetType type) {
     s->event_valid=s->advancing=false;s->event_cursor=0;s->events=0;
     memset(s->rf_ram,0,sizeof(s->rf_ram));memset(s->rf_written,0,sizeof(s->rf_written));
     memset(s->rf_counts,0,sizeof(s->rf_counts));memset(s->event_outcome,0,sizeof(s->event_outcome));
+    memset(s->event_detail,0,sizeof(s->event_detail));
 }
 static const Property tpu_props[]={DEFINE_PROP_BOOL("egold-measured",Pmb7850Tpu,measured,false),
     DEFINE_PROP_BOOL("egold-rfram",Pmb7850Tpu,rf_ram_enabled,false),
