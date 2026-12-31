@@ -59,9 +59,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     # CALLA f340 -> CALLA f380 -> 7 reads -> RET -> RET.
                     for addr,word in [(0xf300,0x00ca),(0xf302,0xf340),
                                       (0xf304,0xf4f2),(0xf306,offset),
-                                      (0xf340,0xf4f2),(0xf342,0x80),(0xf344,0xf5e6),(0xf346,1),
-                                      (0xf348,0x4500),(0xf34a,0x4148),(0xf34c,0x013d),(0xf34e,0x44f0),
-                                      (0xf350,0x00ca),(0xf352,0xf380),(0xf354,0x00cb)]:
+                                      (0xf340,0xf4f2),(0xf342,0x80),(0xf344,0xf4f6),(0xf346,0xf3d0),
+                                      (0xf348,0xf4f2),(0xf34a,0xf3d0),(0xf34c,0xf5e6),(0xf34e,1),
+                                      (0xf350,0x4500),(0xf352,0x4148),(0xf354,0x013d),(0xf356,0x44f0),
+                                      (0xf358,0x00ca),(0xf35a,0xf380),(0xf35c,0x00cb)]:
                         t(f"writew 0x{addr:x} 0x{word:x}")
                     for n in range(7):
                         t(f"writew 0x{0xf380+4*n:x} 0xf4f2")
@@ -72,10 +73,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                         raw=bytes.fromhex(rsp(gs,"g"))
                         return struct.unpack("<I",raw[32:36])[0],struct.unpack("<H",raw[8:10])[0]
                     rsp(gs,"s");first=snap()[0]
-                    for _ in range(4):rsp(gs,"s") # NOR load, immediate, ADD, CMP
+                    for _ in range(6):rsp(gs,"s") # NOR load, RAM store/load, immediate, ADD, CMP
                     rsp(gs,"s");branch=snap()[0]
                     rsp(gs,"s");second=snap()[0]
-                    out["taken_branch_skips_instruction"]=branch==0xf350
+                    out["taken_branch_skips_instruction"]=branch==0xf358
                     out["nested_calls_execute"]=first==0xf340 and second==0xf380
                     got=[]
                     for _ in range(7):
@@ -83,7 +84,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     out["word_reads_match"]=b"".join(x.to_bytes(2,"little") for x in got)==marker
                     rsp(gs,"s");ret1=snap()[0]
                     rsp(gs,"s");ret2=snap()[0]
-                    out["nested_returns_execute"]=ret1==0xf354 and ret2==0xf304
+                    out["nested_returns_execute"]=ret1==0xf35c and ret2==0xf304
                     rsp(gs,"s") # outside both call frames, one final literal word
                     q.call("quit")
             finally:
@@ -113,7 +114,12 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         for line in logpath.read_text(errors="replace").splitlines():
             m=re.fullmatch(r"egold-public-literal-branch-operands ns=(-?\d+) rank=(\d+) op=(\d+) left=(\d+) leftmem=(\d+) right=(\d+) rightmem=(\d+)",line)
             if m:inputs.append(tuple(map(int,m.groups())))
-        out["arithmetic_ancestor_retains_nor_category"]=len(inputs)==1 and inputs[0][1:]==(1,8,8,1,1,0)
+        out["arithmetic_ancestor_retains_ram_category"]=len(inputs)==1 and inputs[0][1:]==(1,8,8,2,1,0)
+        ram=[]
+        for line in logpath.read_text(errors="replace").splitlines():
+            m=re.fullmatch(r"egold-public-literal-branch-ram ns=(-?\d+) rank=(\d+) leftwriter=(\d+) leftsource=(\d+) rightwriter=(\d+) rightsource=(\d+)",line)
+            if m:ram.append(tuple(map(int,m.groups())))
+        out["ram_producer_retains_nor_category"]=len(ram)==1 and ram[0][1:]==(1,1,1,0,0)
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
     print(json.dumps(out,indent=2))
     assert out and all(v is True for v in out.values()),"Literal observer fixture failed"
