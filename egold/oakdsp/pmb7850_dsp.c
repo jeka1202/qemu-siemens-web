@@ -189,6 +189,8 @@ void pmb7850_dsp_reset(PMB7850DSP *s) {
     s->cpu.st2_fixed=0x1000;s->cpu.st2=0x1000;
     /* The measured 915 records also all retain ST1 reserved bits 8/9. */
     s->cpu.st1_fixed=0x0300;s->cpu.st1=0x0300;
+    /* Physical C60 cases 648/649 read reserved ICR high bits as 0xff. */
+    s->cpu.icr_fixed=0xff00;
     s->flags=0;s->debug=0;s->tomcu=0;s->stopped=false;
     s->instructions=s->pram_instructions=s->program_writes=s->shared_writes=s->host_pulses=s->irq_entries=0;
     memset(s->sem_owner,0,sizeof(s->sem_owner));
