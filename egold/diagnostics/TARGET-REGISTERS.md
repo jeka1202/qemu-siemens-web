@@ -353,3 +353,8 @@ Windows CI [52919496643](https://github.com/jeka1202/qemu-siemens-web/actions/ru
 ### Store-form classification (2026-12-31)
 
 Windows CI [52920810004](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52920810004) passed the synthetic explicit register-store category. The unmodified C55 reference again displayed `Wrong Software` (1632 LCD bytes). At least eight marked byte lifetimes and first observed reads belong to the observer's residual *other store* category. At least two register-store bytes were marked, but no observed first read of that category occurred before the error sample. The residual category may include implicit stack traffic; the current data do not identify a firmware configuration transfer or demonstrate causality.
+
+
+### Implicit stack attribution (2026-12-31)
+
+Windows CI [52923332571](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52923332571) passed the synthetic near-branch CALL/RET stack lifetime check. On the unchanged C55 reference, at least four marked byte-store lifetimes and four first reads were attributable to architectural implicit stack operations; a residual category of at least four marked store lifetimes and first reads remains. The counts are rounded lower bounds and do not represent unique locations. Two or more register-store bytes again showed no observed first read in the tracked interval. The observed stack activity weakens the hypothesis that all nearby stores represented hardware configuration data. No error decision or applicable hardware correction was established. The original image still showed `Wrong Software` (1632 accepted bytes). No further proximity-only trace is warranted without a specific new hypothesis.
