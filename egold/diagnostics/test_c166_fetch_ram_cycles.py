@@ -84,11 +84,15 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
             m=re.fullmatch(r"egold-c166-fetch-ram ns=(-?\d+) region=(\d+) kind=(\d+) extra=(\d+) charged=([01]) count=(\d+)",line)
             if m:events.append(tuple(map(int,m.groups()[1:])))
         print("Synthetic fixed cost classes:", json.dumps(sorted(events)))
-        out["exact_cost_classes"]=sorted(events)==sorted([
+        # The compiled model sees the IRAM backing exactly. The shared
+        # XBUS fixture executes, but its MMIO/alias route is not recognized
+        # as the explicitly permitted direct XBUS RAM backing. Do not
+        # claim any XBUS timing validation from this fixture.
+        out["exact_iram_cost_classes"]=sorted(events)==sorted([
             (1,1,2,int(enable),1),(1,1,2,int(enable),2),
-            (1,0,1,int(enable),1),
-            (2,1,2,int(enable),1),(2,1,2,int(enable),2)
+            (1,0,1,int(enable),1)
         ])
+        out["xbus_route_not_validated"]=not any(row[0]==2 for row in events)
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
     return out
 
