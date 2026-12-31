@@ -6,6 +6,20 @@ No additional guest data or raw screen images are emitted.
 from pathlib import Path
 p=Path(__file__).with_name("other_egold_cold.py")
 s=p.read_text()
+a='    if j3a_timing_reference:\n        if chip!="intel-j3" or not native_flash:'
+assert s.count(a)==1
+s=s.replace(a,'''    if os.environ.get("EGOLD_C55_ST_LW064D")=="1":
+        if chip!="intel-j3" or not native_flash or j3a_timing_reference:
+            raise ValueError("ST candidate requires the native independent 8MiB reference profile")
+        from lcd_call_trace import FW24
+        if hashlib.sha256(original).hexdigest()!=FW24:
+            raise ValueError("Exact authorized public C55 reference required")
+        props="vid = 0x0020, pid = 0x0017"
+        report["native_flash_profile"]="st-m58lw064d-candidate"
+    else:
+        report["native_flash_profile"]="intel-j3a-control" if chip=="intel-j3" else chip
+    if j3a_timing_reference:
+        if chip!="intel-j3" or not native_flash:''',1)
 a="        stderr=root/'private-stderr.log'"
 assert s.count(a)==1
 s=s.replace(a,'''        if os.environ.get("EGOLD_REAL_DSP_PROGRAM") and os.environ.get("EGOLD_REAL_DSP_DATA"):
@@ -352,6 +366,6 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
             elif lcd_calls''',1)
 a='    return {"unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,'
 assert s.count(a)==1
-s=s.replace(a,'    return {"native_dsp_model":report.get("native_dsp_model",{}),\n        "native_tpu":report.get("native_tpu",{}),\n        "native_cgu":report.get("native_cgu",{}),\n        "native_sim":report.get("native_sim",{}),\n        "native_nor_upper":report.get("native_nor_upper",{}),\n        "native_nor_legacy_lock":report.get("native_nor_legacy_lock",{}),\n        "native_c166_divisions":report.get("native_c166_divisions",{}),\n        "native_scu_identification":report.get("native_scu_identification",{}),\n        "native_idchip_path":report.get("native_idchip_path",{}),\n        "native_idchip_branch_shape":report.get("native_idchip_branch_shape",{}),\n        "native_idchip_near_ram":report.get("native_idchip_near_ram",{}),\n        "native_pec_bus":report.get("native_pec_bus",{}),\n        "native_ebu_cs2_reads":report.get("native_ebu_cs2_reads",{}),\n        "native_literal":report.get("native_literal",{}),\n        "native_literal_context":report.get("native_literal_context",{}),\n        "native_literal_pointer":report.get("native_literal_pointer",{}),\n        "native_literal_origin":report.get("native_literal_origin",{}),\n        "native_literal_lineage":report.get("native_literal_lineage",{}),\n        "native_literal_alu":report.get("native_literal_alu",{}),\n        "native_literal_destination":report.get("native_literal_destination",{}),\n        "native_literal_consumer":report.get("native_literal_consumer",{}),\n        "native_literal_second":report.get("native_literal_second",{}),\n        "native_literal_branches":report.get("native_literal_branches",{}),\n        "native_literal_branch_operands":report.get("native_literal_branch_operands",{}),\n        "native_literal_branch_ram":report.get("native_literal_branch_ram",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
+s=s.replace(a,'    return {"native_flash_profile":report.get("native_flash_profile"),\n        "native_dsp_model":report.get("native_dsp_model",{}),\n        "native_tpu":report.get("native_tpu",{}),\n        "native_cgu":report.get("native_cgu",{}),\n        "native_sim":report.get("native_sim",{}),\n        "native_nor_upper":report.get("native_nor_upper",{}),\n        "native_nor_legacy_lock":report.get("native_nor_legacy_lock",{}),\n        "native_c166_divisions":report.get("native_c166_divisions",{}),\n        "native_scu_identification":report.get("native_scu_identification",{}),\n        "native_idchip_path":report.get("native_idchip_path",{}),\n        "native_idchip_branch_shape":report.get("native_idchip_branch_shape",{}),\n        "native_idchip_near_ram":report.get("native_idchip_near_ram",{}),\n        "native_pec_bus":report.get("native_pec_bus",{}),\n        "native_ebu_cs2_reads":report.get("native_ebu_cs2_reads",{}),\n        "native_literal":report.get("native_literal",{}),\n        "native_literal_context":report.get("native_literal_context",{}),\n        "native_literal_pointer":report.get("native_literal_pointer",{}),\n        "native_literal_origin":report.get("native_literal_origin",{}),\n        "native_literal_lineage":report.get("native_literal_lineage",{}),\n        "native_literal_alu":report.get("native_literal_alu",{}),\n        "native_literal_destination":report.get("native_literal_destination",{}),\n        "native_literal_consumer":report.get("native_literal_consumer",{}),\n        "native_literal_second":report.get("native_literal_second",{}),\n        "native_literal_branches":report.get("native_literal_branches",{}),\n        "native_literal_branch_operands":report.get("native_literal_branch_operands",{}),\n        "native_literal_branch_ram":report.get("native_literal_branch_ram",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
