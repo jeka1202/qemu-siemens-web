@@ -21,7 +21,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Siemens-EGold-0.125-measured-oak-win-x64
-          run-id: 52879738924
+          run-id: 52880655399
           github-token: ${{ github.token }}
       - uses: actions/checkout@v4
         with:
@@ -30,7 +30,7 @@ jobs:
           path: upstream-dsp
           persist-credentials: false
           sparse-checkout: rom/dsp
-      - name: Compare AFE enable edge against physical sample period
+      - name: Verify corrected AFE gate timing against physical sample period
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
