@@ -50,6 +50,7 @@ jobs:
           python3 egold/nor/apply_w30.py
           python3 egold/nor/apply_w30.py --qemu qemu-src
           python3 egold/nor/apply_j3.py qemu-src
+          python3 egold/nor/apply_st_lw064d.py qemu-src
           python3 egold/nor/apply_j3_read_command.py qemu-src
           python3 egold/nor/apply_j3_ordinary_upper.py qemu-src
           python3 egold/nor/apply_j3_busy_array.py qemu-src
@@ -249,8 +250,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "PEC bus fixture failed" }
           python egold/diagnostics/test_ebu_cs2_read_timing.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "CS2 timing fixture failed" }
+          python egold/nor/test_st_lw064d.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "ST documented query fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Compare documented external CS2 RAM read timing candidate
+      - name: Compare Intel control with recorded ST hardware signature
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -276,12 +279,11 @@ jobs:
             $env:EGOLD_DIVISION_OBSERVE='0'
             $env:EGOLD_C55_SCU_IDENT_OBSERVE='1'
             $env:EGOLD_OAK_PACED='1'
-            $env:EGOLD_EBU_CS2_READ_OBSERVE='1'
-            $eligible=$false
+            $env:EGOLD_EBU_CS2_READ_OBSERVE='0'
+            $env:EGOLD_EBU_CS2_READ_CYCLES='0'
             foreach ($mode in @('0','1')) {
-            if ($mode -eq '1' -and !$eligible) { break }
-            $env:EGOLD_EBU_CS2_READ_CYCLES=$mode
-            Write-Output "External CS2 read timing candidate=$mode"
+            $env:EGOLD_C55_ST_LW064D=$mode
+            Write-Output "Recorded ST flash candidate=$mode"
             python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
             if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
             $s=(Get-Content "measured-dsp-screen-$mode.json" -Raw|ConvertFrom-Json)[0]
@@ -306,7 +308,8 @@ jobs:
             Write-Output ($s.native_pec_bus|ConvertTo-Json -Compress)
             if ($null -eq $s.native_ebu_cs2_reads) { throw "CS2 read summary missing" }
             Write-Output ($s.native_ebu_cs2_reads|ConvertTo-Json -Depth 6 -Compress)
-            if ($mode -eq "0") { $eligible=@($s.native_ebu_cs2_reads.before_first_error_sample_lower_bounds.psobject.Properties).Count -gt 0 }
+            if (($mode -eq "1" -and $s.native_flash_profile -ne "st-m58lw064d-candidate") -or ($mode -eq "0" -and $s.native_flash_profile -ne "intel-j3a-control")) { throw "Native profile label mismatch" }
+            Write-Output "Native flash profile=$($s.native_flash_profile)"
             if (!$s.native_literal.probe_ready) { throw "Fixed literal probe not active" }
             Write-Output ($s.native_literal|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_context|ConvertTo-Json -Compress)
