@@ -273,3 +273,13 @@ Windows Actions [52893819794](https://github.com/jeka1202/qemu-siemens-web/actio
 ### 2026-12-31 03:42 UTC — second copy completed; return upstream
 
 Windows Actions [52895067223](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52895067223) passed independent second-copy/readback fixtures. Actual C55: 14 RAM-to-RAM stores, full contiguous 14 bytes, at least 40 observed subsequent reads covering every byte, first such read 1741 executed instructions after the matching store. Consumers are indirect moves to registers at three distinct observed sites, before the first known error frame. No non-RAM destination, original unchanged, same Wrong Software and 1632 accepted bytes. This completes the bounded downstream text transport experiment; the decision must be sought upstream of the first copy, not by tracing further rendering copies.
+
+### Historical field reports — Wrong Software (2026-12-31)
+
+- [GSM-Forum, C55 FW18 (2003)](https://forum.gsmhosting.com/vbb/f339/c55-ver18-wrong-software-help-me-88875/): repairers report EEPROM/factory-data inconsistency as one possible origin, not uniquely confirmed for this emulator.
+- [GSM-Forum, C55 repeatedly showing error (2007)](https://forum.gsmhosting.com/vbb/f339/c55-always-wrong-software-392924/): field discussion associates the symptom with flash hardware/firmware ID mismatch and faulty memory connections.
+- [SiemensMania, C55 FW24 (2005)](https://www.siemensmania.cz/forum/viewtopic.php?t=10461): delayed error after modifying a working image was reported; CRC integrity checks are one possibility; no bypass is used here.
+- [Siemens C55 Level 2.5 repair document (2002), p.3](https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Service%20Docs/sm_C55_lvl_25_V09.pdf#page=3): official document confirms two radio hardware variants (Hitachi and Infineon), with shared logic part.
+- [GSM-Forum service trace from C55 LG1 FW24 (2004)](https://forum.gsmhosting.com/vbb/f339/c55-unlocked-what-132203/): physical Flash ID 0089/0017, matching the currently modeled Intel J3 ID; does not establish exact specimen or factory-state compatibility.
+
+These sources motivate NOR behavior and board configuration checks as well as EEPROM/CRC consistency; they do not establish the emulator's root cause. Continue with unchanged original image and actual hardware behavior, not disabled checks.
