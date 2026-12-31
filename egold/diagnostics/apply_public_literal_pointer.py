@@ -40,6 +40,13 @@ void HELPER(egold_literal_form)(uint32_t kind,void *bank,uint32_t reg,uint32_t m
 void HELPER(egold_literal_alu_form)(uint32_t op,uint32_t form,uint32_t reg){
     literal_alu_op=op;literal_alu_form=form;literal_alu_reg=reg;
 }
+/* Source categories only. A nonzero origin means a tracked operand may
+ * have come from that mapped class, not proof of bit-level dependency. */
+static unsigned literal_merge_memory(unsigned a,unsigned b){
+    if(!a)return b;
+    if(!b||a==b)return a;
+    return 4;
+}
 static void literal_writer_store(void *bank,uint32_t reg,uint32_t kind){
     if(!bank||reg>=16)return;
     gpointer key=(uint8_t *)bank+reg*2;
@@ -58,10 +65,14 @@ static void literal_writer_store(void *bank,uint32_t reg,uint32_t kind){
         lineage.root_alu_op=literal_alu_op;
         lineage.root_alu_form=literal_alu_form;
         lineage.root_left_kind=previous.root_valid?previous.root_kind:0;
+        lineage.root_memory=previous.root_valid?previous.root_memory:0;
         if(literal_alu_form==1)lineage.root_right_kind=1;
         else if(literal_alu_form==2&&literal_source_bank&&literal_alu_reg<16){
             LiteralWriter *src=g_hash_table_lookup(literal_writers,literal_source_bank+literal_alu_reg*2);
-            if(src&&src->origin.root_valid)lineage.root_right_kind=src->origin.root_kind;
+            if(src&&src->origin.root_valid){
+                lineage.root_right_kind=src->origin.root_kind;
+                lineage.root_memory=literal_merge_memory(lineage.root_memory,src->origin.root_memory);
+            }
         }
     }
     if(kind==2){
