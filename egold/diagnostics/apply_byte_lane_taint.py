@@ -53,23 +53,47 @@ static unsigned lane_cells_high_water,lane_cells_dropped;
 static unsigned lane_flags[5] = {
     LANE_UNKNOWN, LANE_UNKNOWN, LANE_UNKNOWN, LANE_UNKNOWN, LANE_UNKNOWN
 };
+/* Sparse host-backing pages: 4 MiB of tagged bytes needs about 4.5 MiB
+ * of tag/validity storage, rather than a separate hash entry per byte. */
+#define LANE_PAGE_BYTES 256u
+#define LANE_PAGE_LIMIT 16384u
+typedef struct { uint8_t tags[LANE_PAGE_BYTES],valid[LANE_PAGE_BYTES/8]; } LaneBytePage;
+static unsigned lane_cell_count;
+static gpointer lane_page_key(const void *p)
+{
+    return (gpointer)((uintptr_t)p&~(uintptr_t)(LANE_PAGE_BYTES-1));
+}
 static unsigned lane_get(const void *p)
 {
     if (!p || !lane_cells) return LANE_RAM;
-    gpointer v = g_hash_table_lookup(lane_cells, p);
-    return v ? GPOINTER_TO_UINT(v)-1 : (LANE_RAM|(lane_cells_dropped?LANE_UNKNOWN:0));
+    LaneBytePage *page=g_hash_table_lookup(lane_cells,lane_page_key(p));
+    unsigned offset=(uintptr_t)p&(LANE_PAGE_BYTES-1);
+    if(page && (page->valid[offset/8]&(1u<<(offset%8))))
+        return page->tags[offset];
+    return LANE_RAM|(lane_cells_dropped?LANE_UNKNOWN:0);
 }
-static void lane_put(void *p, unsigned tag)
+static void lane_put(void *p,unsigned tag)
 {
     if (!p) return;
-    if (!lane_cells) lane_cells=g_hash_table_new(g_direct_hash,g_direct_equal);
-    if (g_hash_table_size(lane_cells) >= 524288 &&
-        !g_hash_table_contains(lane_cells,p)) {
-        if(lane_cells_dropped<UINT_MAX)lane_cells_dropped++;
-        return;
+    if (!lane_cells) lane_cells=g_hash_table_new_full(g_direct_hash,g_direct_equal,NULL,g_free);
+    gpointer key=lane_page_key(p);
+    LaneBytePage *page=g_hash_table_lookup(lane_cells,key);
+    if(!page){
+        if(g_hash_table_size(lane_cells)>=LANE_PAGE_LIMIT){
+            if(lane_cells_dropped<UINT_MAX)lane_cells_dropped++;
+            return;
+        }
+        page=g_new0(LaneBytePage,1);
+        g_hash_table_insert(lane_cells,key,page);
     }
-    g_hash_table_insert(lane_cells,p,GUINT_TO_POINTER((tag & 255)+1));
-    lane_cells_high_water=MAX(lane_cells_high_water,g_hash_table_size(lane_cells));
+    unsigned offset=(uintptr_t)p&(LANE_PAGE_BYTES-1);
+    unsigned bit=1u<<(offset%8);
+    if(!(page->valid[offset/8]&bit)){
+        page->valid[offset/8]|=bit;
+        lane_cell_count++;
+        lane_cells_high_water=MAX(lane_cells_high_water,lane_cell_count);
+    }
+    page->tags[offset]=tag&255;
 }
 static unsigned lane_union(unsigned packed)
 {
