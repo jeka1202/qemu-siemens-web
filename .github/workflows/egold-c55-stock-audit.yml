@@ -65,27 +65,29 @@ jobs:
                       size=re.search(r'^Page size:\s+(.+)',meta,re.M)
                       n=int(count.group(1)) if count else 0
                       print('raster document',pathlib.PurePath(name).name,'physical pages',n,'page size',size.group(1) if size else 'unknown')
-                      selected={'SIEMENS C55 2.pdf':(4,5,6),'SIEMENS C55 3.pdf':(4,5,6)}
-                      for pg in selected.get(pathlib.PurePath(name).name,()):
-                          if pg>n:continue
-                          image=pathlib.Path(temp)/'scan'
-                          conv=subprocess.run(['pdftoppm','-f',str(pg),'-l',str(pg),'-singlefile','-r','450','-gray','-png',str(pdf),str(image)],capture_output=True,timeout=30)
-                          if conv.returncode:continue
-                          for degrees in (90,270):
-                              rotated=pathlib.Path(temp)/'rotated.png'
-                              try:
-                                  subprocess.run(['convert',str(image)+'.png','-rotate',str(degrees),str(rotated)],check=True,capture_output=True,timeout=30)
-                                  ocr=subprocess.run(['tesseract',str(rotated),'stdout','--psm','11','tsv'],capture_output=True,text=True,timeout=50)
-                                  import csv,io
-                                  tags=re.compile(r'^(?:D[ ._-]?171|D[ ._-]?100|PMB[ _-]?7850|EGOLD\+?|E-GOLD|P[0-9][._/:-][0-9]{1,2}|CS[ _.-]?[0-4]|HW[ _.-]?[A-Z0-9]{1,9}|CODING|HWCOD[0-9]*|XBUS|EBU)$',re.I)
-                                  hits=[]
-                                  for row in csv.DictReader(io.StringIO(ocr.stdout),delimiter='\t'):
-                                      t=(row.get('text') or '').strip().upper()
-                                      if not tags.fullmatch(t):continue
-                                      try:conf=float(row['conf'])
-                                      except (ValueError,KeyError):continue
-                                      if conf>=25:hits.append((t,int(row['left']),int(row['top']),round(conf)))
-                                  print('rotated processor labels',pathlib.PurePath(name).name,'page',pg,'rotation',degrees,'candidates',hits[:35])
-                              except (subprocess.TimeoutExpired,subprocess.CalledProcessError):
-                                  print('rotated OCR unavailable',pathlib.PurePath(name).name,pg,degrees)
+                      if pathlib.PurePath(name).name!='SIEMENS C55 3.pdf':continue
+                      pg=5;image=pathlib.Path(temp)/'scan'
+                      conv=subprocess.run(['pdftoppm','-f',str(pg),'-l',str(pg),'-singlefile','-r','450','-gray','-png',str(pdf),str(image)],capture_output=True,timeout=30)
+                      if conv.returncode:continue
+                      rotated=pathlib.Path(temp)/'rotated.png'
+                      subprocess.run(['convert',str(image)+'.png','-rotate','90',str(rotated)],check=True,capture_output=True,timeout=30)
+                      import csv,io
+                      regions=[('full',None),('chip-select','2800x1050+0+2700'),('chip-select-right','2600x1050+1000+2700')]
+                      for label,geometry in regions:
+                          target=rotated
+                          if geometry:
+                              target=pathlib.Path(temp)/'crop.png'
+                              subprocess.run(['convert',str(rotated),'-crop',geometry,'+repage',str(target)],check=True,capture_output=True,timeout=20)
+                          for psm in ('11','6') if geometry else ('11',):
+                              ocr=subprocess.run(['tesseract',str(target),'stdout','--psm',psm,'tsv'],capture_output=True,text=True,timeout=45)
+                              words=[]
+                              for row in csv.DictReader(io.StringIO(ocr.stdout),delimiter='\t'):
+                                  t=(row.get('text') or '').strip().upper()
+                                  if not t:continue
+                                  try:w=(t,int(row['left']),int(row['top']),int(row['width']),int(row['height']),float(row['conf']))
+                                  except (ValueError,KeyError):continue
+                                  words.append(w)
+                              tags=re.compile(r'CS[ _.-]?[0-4]|CS[ _.-]*SRAM|CS[ _.-]*FLASH|SRAM|FLASH|P[0-9][._/:-][0-9]{1,2}|I[2Z]C|TWI|LCD|WA.?DOG|WDOG|HW.?COD|EGOLD|PMB7850',re.I)
+                              hits=[w for w in words if tags.search(w[0]) and w[5]>=15]
+                              print('focused chip-select labels',label,'psm',psm,[(w[0],w[1],w[2],round(w[5])) for w in hits[:60]])
           PY
