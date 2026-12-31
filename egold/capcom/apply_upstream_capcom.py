@@ -31,8 +31,8 @@ edit("hw/ifx/Kconfig","config IFX_CAPCOM\n    bool\n    select IFX_MOD",
 edit("hw/ifx16/Kconfig","    select I2C","    select I2C\n    select IFX_CAPCOM")
 edit("hw/ifx16/gpt/gpt.c","    qemu_irq irqs[GPT_IRQ_COUNT];",
      "    qemu_irq irqs[GPT_IRQ_COUNT];\n    qemu_irq t6_overflow;")
-edit("hw/ifx16/gpt/gpt.c","    qemu_irq_pulse(p->irqs[gpt_timers[index].irq]);",
-     "    if (index == GPT_TIMER_T6) qemu_irq_pulse(p->t6_overflow);\n    qemu_irq_pulse(p->irqs[gpt_timers[index].irq]);")
+edit("hw/ifx16/gpt/gpt.c","        ifx16_counter_reload(&timer->counter, p->caprel);\n    qemu_irq_pulse(p->irqs[gpt_timers[index].irq]);",
+     "        ifx16_counter_reload(&timer->counter, p->caprel);\n    if (index == GPT_TIMER_T6) qemu_irq_pulse(p->t6_overflow);\n    qemu_irq_pulse(p->irqs[gpt_timers[index].irq]);")
 edit("hw/ifx16/gpt/gpt.c",'    qdev_init_gpio_out_named(dev, p->irqs, "irq", GPT_IRQ_COUNT);',
      '    qdev_init_gpio_out_named(dev, p->irqs, "irq", GPT_IRQ_COUNT);\n    qdev_init_gpio_out_named(dev, &p->t6_overflow, "T6OFL", 1);')
 edit("hw/ifx16/soc/soc.c","        qdev_connect_gpio_out_named(out, wire->out_line, wire->out_n,",
