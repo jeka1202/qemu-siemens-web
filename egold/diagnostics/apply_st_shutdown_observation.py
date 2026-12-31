@@ -52,6 +52,17 @@ def apply(root):
         qemu_log_mask(LOG_GUEST_ERROR,"egold-pmic-power-off category=%u\\n",
             g_strcmp0(reason,"early")==0?1:g_strcmp0(reason,"late")==0?2:0);
 ''',1)
+    # Public D0950 WDOG pin transition timing only. This reports no
+    # firmware registers, CPU addresses or memory content.
+    a="    s->watchdog_level = level != 0;"
+    assert s.count(a)==1
+    s=s.replace(a,a+'''
+    if(g_strcmp0(g_getenv("EGOLD_ST_SHUTDOWN_OBSERVE"),"1")==0 &&
+       (is_running || s->watchdog_level))
+        qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-pmic-wdog-edge ns=%" PRId64 " interval_ns=%" PRId64 "\\n",
+            now,is_running?now-s->watchdog_edge_ns:-1);
+''',1)
     p.write_text(s)
 if __name__=="__main__":
     apply(Path(sys.argv[1]))
