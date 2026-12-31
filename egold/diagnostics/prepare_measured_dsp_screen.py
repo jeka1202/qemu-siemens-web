@@ -886,5 +886,31 @@ s=s.replace(a,'''                def lpsa_sccu_summary(rows):
 a='"native_afc_access":report.get("native_afc_access",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_lpsa_sccu":report.get("native_lpsa_sccu",{}),',1)
+
+# Documented public output-enable classes from ordinary control writes.
+a="afc_access=[];lpsa_sccu=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";lpsa_afc_enable=[]",1)
+a="                            if lsc:lpsa_sccu.append(tuple(map(int,lsc.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            lae=re.fullmatch(r"egold-lpsa-afc-enable ns=(-?\d+) category=([0-9]|1[0-5]) count=(\d+)\s*",line)
+                            if lae:lpsa_afc_enable.append(tuple(map(int,lae.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def output_enable_summary(rows):
+                    out={}
+                    names=("lpsa_clock_off","lpsa_clock_on","lpsa_outputs_disabled","lpsa_outputs_enabled","lpsa_clock_and_outputs_enabled","lpsa_all_64_ram_words_before_control","lpsa_selection_write","lpsa_partial_control_write","afc_output_disabled","afc_output_enabled","afc_integral_11bit_configuration","afc_fractional_configuration","cgu_afc_clock_disabled","cgu_afc_clock_enabled","afc_output_and_clock_enabled","partial_afc_control_write")
+                    for _,cat,count in rows:
+                        key=names[cat]
+                        out[key]=max(out.get(key,0),count)
+                    return out
+                lae_before=[row for row in lpsa_afc_enable if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_lpsa_afc_enable"]={"enabled":os.environ.get("EGOLD_LPSA_AFC_ENABLE_OBSERVE")=="1","all_lower_bounds":output_enable_summary(lpsa_afc_enable),"before_first_error_sample_lower_bounds":output_enable_summary(lae_before)}
+'''+a,1)
+a='"native_lpsa_sccu":report.get("native_lpsa_sccu",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_lpsa_afc_enable":report.get("native_lpsa_afc_enable",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
