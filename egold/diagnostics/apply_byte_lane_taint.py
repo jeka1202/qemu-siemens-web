@@ -29,9 +29,10 @@ s += r'''
 /* Each byte lane holds a set of source classes. Never store payloads.
  * Byte provenance is orthogonal to source class. */
 enum { LANE_NOR=1, LANE_RAM=2, LANE_MMIO=4, LANE_IDCHIP=8,
-       LANE_DSP=16, LANE_UNKNOWN=32, LANE_BYTE=64 };
+       LANE_DSP=16, LANE_UNKNOWN=32, LANE_BYTE=64, LANE_NOR_CALLBACK=128 };
 enum { LANE_N=1, LANE_Z=2, LANE_V=4, LANE_C=8, LANE_E=16 };
 static GHashTable *lane_cells;
+static unsigned lane_cells_high_water,lane_cells_dropped;
 static unsigned lane_flags[5] = {
     LANE_UNKNOWN, LANE_UNKNOWN, LANE_UNKNOWN, LANE_UNKNOWN, LANE_UNKNOWN
 };
@@ -39,19 +40,23 @@ static unsigned lane_get(const void *p)
 {
     if (!p || !lane_cells) return LANE_RAM;
     gpointer v = g_hash_table_lookup(lane_cells, p);
-    return v ? GPOINTER_TO_UINT(v)-1 : LANE_RAM;
+    return v ? GPOINTER_TO_UINT(v)-1 : (LANE_RAM|(lane_cells_dropped?LANE_UNKNOWN:0));
 }
 static void lane_put(void *p, unsigned tag)
 {
     if (!p) return;
     if (!lane_cells) lane_cells=g_hash_table_new(g_direct_hash,g_direct_equal);
     if (g_hash_table_size(lane_cells) >= 524288 &&
-        !g_hash_table_contains(lane_cells,p)) return;
-    g_hash_table_insert(lane_cells,p,GUINT_TO_POINTER((tag & 127)+1));
+        !g_hash_table_contains(lane_cells,p)) {
+        if(lane_cells_dropped<UINT_MAX)lane_cells_dropped++;
+        return;
+    }
+    g_hash_table_insert(lane_cells,p,GUINT_TO_POINTER((tag & 255)+1));
+    lane_cells_high_water=MAX(lane_cells_high_water,g_hash_table_size(lane_cells));
 }
 static unsigned lane_union(unsigned packed)
 {
-    return (packed | (packed >> 8)) & 127;
+    return (packed | (packed >> 8)) & 255;
 }
 uint32_t HELPER(egold_lane_reg_read)(void *bank, uint32_t n, uint32_t byte)
 {
@@ -79,13 +84,14 @@ uint32_t HELPER(egold_lane_mem_read)(uint32_t addr, uint32_t width)
             if (egold_dsp_startup_origin(mr,off) ||
                 egold_dsp_response_origin(mr,off)) tag=LANE_DSP;
             else if (g_strcmp0(memory_region_name(mr),"SCU.IDCHIP")==0) tag=LANE_IDCHIP;
-            else if (g_str_has_prefix(memory_region_name(mr),"cfi-flash[")) tag=LANE_NOR;
+            else if (g_str_has_prefix(memory_region_name(mr),"cfi-flash["))
+                tag=LANE_NOR|(memory_region_is_romd(mr)?0:LANE_NOR_CALLBACK);
             else if (memory_region_is_ram(mr) && !memory_region_is_romd(mr))
                 tag=lane_get((uint8_t *)memory_region_get_ram_ptr(mr)+off);
             else tag=LANE_MMIO;
         }
         if (width==1) tag|=LANE_BYTE;
-        packed|=(tag&127)<<(8*n);
+        packed|=(tag&255)<<(8*n);
     }
     return packed;
 }
@@ -111,7 +117,7 @@ uint32_t HELPER(egold_lane_alu)(uint32_t a,uint32_t b,uint32_t mode)
 }
 uint32_t HELPER(egold_lane_extend)(uint32_t a,uint32_t sign)
 {
-    unsigned t=(a&127)|LANE_BYTE;
+    unsigned t=(a&255)|LANE_BYTE;
     return t|(sign?t<<8:0);
 }
 void HELPER(egold_lane_flags)(uint32_t mask,uint32_t tag)
@@ -124,13 +130,13 @@ void HELPER(egold_lane_cond)(uint32_t mask)
     unsigned sources=0;
     for(unsigned i=0;i<5;i++) if(mask&(1u<<i)) sources|=lane_flags[i];
     if(!mask) return;
-    static uint32_t counts[128];
-    uint32_t *n=&counts[sources&127];
+    static uint32_t counts[256];
+    uint32_t *n=&counts[sources&255];
     if(*n<UINT32_MAX) ++*n;
     if((*n&(*n-1))==0)
         qemu_log_mask(LOG_GUEST_ERROR,
             "egold-lane-cond ns=%" PRId64 " classes=%u count=%u\n",
-            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),sources&127,*n);
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),sources&255,*n);
 }
 '''
 p.write_text(s)
