@@ -85,6 +85,13 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         out["reader_postincrement"]=len(pointers)==7 and all(x[1]==5 and x[3]==1 for x in pointers)
         out["initial_writer_immediate"]=len(pointers)==7 and pointers[0][4]==1 and pointers[0][5]==1
         out["later_writers_pointer_step"]=len(pointers)==7 and all(x[4]==11 and x[5]==1 and x[7]==1 for x in pointers[1:])
+        origins=[]
+        for line in logpath.read_text(errors="replace").splitlines():
+            m=re.fullmatch(r"egold-public-literal-origin ns=(-?\d+) seen=([01]) kind=(\d+) gap=(\d+) increments=(\d+) same_nesting=([01])",line)
+            if m:origins.append(tuple(map(int,m.groups())))
+        out["semantic_origin_survives_increments"]=len(origins)==7 and all(
+            row[1]==1 and row[2]==1 and row[3]==i+1 and row[4]==i and row[5]==1
+            for i,row in enumerate(origins))
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
     print(json.dumps(out,indent=2))
     assert out and all(v is True for v in out.values()),"Literal observer fixture failed"
