@@ -111,12 +111,13 @@ static void egold_before_buffer_event(CFIFlashPart *p,unsigned category){
     a="    if (cfi_flash_query_read(p, index, &value)) {"
     assert s.count(a)==1
     s=s.replace(a,a+"\n        egold_before_buffer_event(p,19);",1)
-    a="    if (index >= flash->otp0.addr"
+    a="        egold_nor_query_class(p,index<=0x30?2:3);\n        return value;\n    }"
     assert s.count(a)==1
-    # Count only broad other query-register access, never index or returned value.
-    s=s.replace(a,'''    egold_before_buffer_event(p,
+    # Broad other query-register access, never index or returned value.
+    s=s.replace(a,a+'''
+    egold_before_buffer_event(p,
         (index==CFI_INTEL_ID_MANUFACTURER_CODE || index==CFI_INTEL_ID_DEVICE_CODE)?19:20);
-'''+a,1)
+''',1)
     p.write_text(s)
 if __name__=="__main__":
     apply(Path(sys.argv[1]))
