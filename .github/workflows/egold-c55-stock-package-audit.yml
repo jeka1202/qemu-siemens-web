@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Look for manufacturer-era C55 payloads in archived WinSwup packages
+      - name: Inspect data candidates and diagnostic references in public archives
         shell: bash
         run: |
           python3 - <<'PY'
@@ -31,15 +31,10 @@ jobs:
                       print('archive',v,'entries',len(entries))
                       for item in entries:
                           if item.is_dir():continue
-                          # Public filename/size only; no executable is launched.
                           name=item.filename.rsplit('/',1)[-1]
                           if item.file_size>=500000 or re.search(r'\.(xbi|xbz|bin|hex|srec|mot|dat|s19|rar|zip)$|c55|tuna',name,re.I):
                               print('payload candidate',name,'bytes',item.file_size)
-                          if item.file_size<250000 and re.search(r'\.(c|h|html|txt|ini)
-              except (ValueError,zipfile.BadZipFile):
-                  print('archive unreadable',v)
-          PY
-,name,re.I):
+                          if item.file_size<250000 and re.search(r'\.(c|h|html|txt|ini)$',name,re.I):
                               text=z.read(item).decode('latin1','replace')
                               for ln in text.splitlines():
                                   if re.search(r'wrong[ _-]+software|software[ _-]+wrong',ln,re.I):
