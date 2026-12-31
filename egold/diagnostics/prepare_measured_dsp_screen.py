@@ -32,13 +32,15 @@ s=s.replace(a,a+'\n                    report["dsp_clock_origin_ns"]=hold_start'
 a='                report["unchanged_image"]=flash.read_bytes()==original\n            elif lcd_calls'
 assert s.count(a)==1
 s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halted":False}
-                snapshots=[];tpu_samples=[];cgu_samples=[];sim_samples=[];nor_upper=[];literal_samples=[];literal_ready=False
+                snapshots=[];tpu_samples=[];cgu_samples=[];sim_samples=[];nor_upper=[];literal_samples=[];literal_ready=False;literal_context=[]
                 if debug.exists():
                     with debug.open("r",encoding="utf-8",errors="replace") as stream:
                         for line in stream:
                             if line.strip()=="egold-public-literal-ready":literal_ready=True
                             lit=re.fullmatch(r"egold-public-literal ns=(-?\\d+) group=([0123]) count=(\\d+) coverage=(\\d+)\\s*",line)
                             if lit:literal_samples.append(tuple(map(int,lit.groups())))
+                            lc=re.fullmatch(r"egold-public-literal-context ns=(-?\\d+) sites=(\\d+) depth=(\\d+) matched_returns=(\\d+) resyncs=(\\d+) pointer_frames=(\\d+) nearest=(\\d+) gap=(\\d+)\\s*",line)
+                            if lc:literal_context.append(tuple(map(int,lc.groups())))
                             if "mask-rom-dsp: startup complete" in line:report["native_dsp_model"]["startups"]+=1
                             stats=re.search(r"mask-rom-dsp: snapshot state=(active|wait|idle|fault) calls=(\\d+) instr=(\\d+) pram=(\\d+) pw=(\\d+) sw=(\\d+) pulses=(\\d+) irq=(\\d+) ns=(-?\\d+) enabled_groups=(\\d+)",line)
                             if stats:
@@ -73,6 +75,16 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                 report["native_literal"]={"probe_enabled":os.environ.get("EGOLD_LITERAL_TRACE")=="1","probe_ready":literal_ready,
                     "observed_counts_lower_bounds":literal_total,"before_first_error_sample_lower_bounds":literal_before,
                     "matched_unique_bytes":literal_coverage,"matched_unique_bytes_before_first_error_sample":literal_before_coverage}
+                lc_before=[x for x in literal_context if first_error is not None and origin is not None and x[0]<=origin+first_error]
+                def lc_summary(rows):
+                    if not rows:return {"observations":0}
+                    return {"observations":len(rows),"distinct_read_sites_lower_bound":max(x[1] for x in rows),
+                        "observed_call_depth_range":[min(x[2] for x in rows),max(x[2] for x in rows)],
+                        "matched_returns_at_last":rows[-1][3],"chain_resyncs_at_last":rows[-1][4],
+                        "pointer_candidate_frames_max":max(x[5] for x in rows),
+                        "nearest_pointer_frame_distance_min":min((x[6] for x in rows if x[6]),default=0),
+                        "instructions_since_immediate_call_range":[min(x[7] for x in rows),max(x[7] for x in rows)]}
+                report["native_literal_context"]={"all":lc_summary(literal_context),"before_first_error_sample":lc_summary(lc_before)}
                 before_cgu=[x for x in cgu_samples if first_error is not None and origin is not None and x[0]<=origin+first_error]
                 report["native_cgu"]={"candidate_enabled":os.environ.get("EGOLD_CGU_PLL52")=="1",
                     "pll_enabled_before_error":any(x[1] for x in before_cgu),
@@ -113,6 +125,6 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
             elif lcd_calls''',1)
 a='    return {"unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,'
 assert s.count(a)==1
-s=s.replace(a,'    return {"native_dsp_model":report.get("native_dsp_model",{}),\n        "native_tpu":report.get("native_tpu",{}),\n        "native_cgu":report.get("native_cgu",{}),\n        "native_sim":report.get("native_sim",{}),\n        "native_nor_upper":report.get("native_nor_upper",{}),\n        "native_literal":report.get("native_literal",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
+s=s.replace(a,'    return {"native_dsp_model":report.get("native_dsp_model",{}),\n        "native_tpu":report.get("native_tpu",{}),\n        "native_cgu":report.get("native_cgu",{}),\n        "native_sim":report.get("native_sim",{}),\n        "native_nor_upper":report.get("native_nor_upper",{}),\n        "native_literal":report.get("native_literal",{}),\n        "native_literal_context":report.get("native_literal_context",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
