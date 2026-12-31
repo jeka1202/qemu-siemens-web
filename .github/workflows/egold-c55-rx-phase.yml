@@ -41,7 +41,7 @@ jobs:
           $zip='Siemens-EGold-0.125-measured-oak-win-x64.zip'
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
           Expand-Archive $zip dist
-      - name: Classify early RX polling versus first NOR programming
+      - name: Measure already-instrumented peripheral activity before firmware error
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -99,6 +99,10 @@ jobs:
             Write-Output ($nor|ConvertTo-Json -Depth 5 -Compress)
             if (!$s.native_c55_board_access.enabled) { throw 'Board observer missing' }
             Write-Output ($s.native_c55_board_access|ConvertTo-Json -Depth 5 -Compress)
+            Write-Output ("TPU-activity="+($s.native_tpu.before_first_error_sample_lower_bounds|ConvertTo-Json -Depth 3 -Compress))
+            Write-Output ("SIM-activity="+($s.native_sim.before_first_error_sample_lower_bounds|ConvertTo-Json -Depth 3 -Compress))
+            $d=$s.native_dsp_model.last_before_error_sample
+            Write-Output ("DSP-activity="+(@{startups=$s.native_dsp_model.startups;halted=$s.native_dsp_model.halted;state=$d.state;calls=$d.calls;executed=$d.executed;shared_writes=$d.shared_writes;host_pulses=$d.host_pulses;irq_entries=$d.irq_entries}|ConvertTo-Json -Compress))
             if ($mode -eq 'st-x16') {
               $bounds=$s.native_c55_board_access.before_first_error_sample_lower_bounds
               $floatingRx=@($bounds.PSObject.Properties | Where-Object { $_.Name -like 'P73_input_mux*_floating' -and $_.Value -ge 262144 }).Count -gt 0
