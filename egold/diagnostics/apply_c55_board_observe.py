@@ -9,7 +9,7 @@ def apply(root):
     a="static uint32_t port_read(Ifx16Module *module, uint32_t offset) {"
     assert s.count(a)==1
     s=s.replace(a,'''static void egold_board_port_event(unsigned cat){
-    static uint64_t counts[7];
+    static uint64_t counts[9];
     if(g_strcmp0(g_getenv("EGOLD_C55_BOARD_OBSERVE"),"1")!=0)return;
     uint64_t n=++counts[cat];
     if((n&(n-1))==0)qemu_log_mask(LOG_GUEST_ERROR,
@@ -24,6 +24,11 @@ def apply(root):
     if(offset==PORT_P8)egold_board_port_event(4);
     if(offset==PORT_DP7)egold_board_port_event(5);
     if(offset==PORT_DP8)egold_board_port_event(6);''',1)
+    a="static void port_write(Ifx16Module *module, uint32_t offset, uint32_t value) {"
+    assert s.count(a)==1
+    s=s.replace(a,a+'''
+    if(offset==PORT_P7)egold_board_port_event(7);
+    if(offset==PORT_DP7)egold_board_port_event(8);''',1)
     p.write_text(s)
     p=root/"hw/ifx16/keypad/pmb7850_keypad.c";s=p.read_text()
     a='#include "qemu/osdep.h"'
