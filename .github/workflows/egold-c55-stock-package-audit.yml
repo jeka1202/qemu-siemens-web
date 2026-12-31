@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Locate offline fullflash ID parser call and assignments
+      - name: Verify metadata buffer origin and mapping for C55 offline identifier
         shell: bash
         run: |
           python3 - <<'PY'
@@ -27,7 +27,7 @@ jobs:
                   for n,line in enumerate(lines,1):
                       m=re.match(r'\s*(?:procedure|function)\s+([\w.]+)',line,re.I)
                       if m:proc=m.group(1)
-                      if not re.search(r'\bffflashid\b',line,re.I):continue
+                      if not (2180<=n<=2273 and re.search(r'87FD|87FE|file(?:read|seek|size)|seek|read|offset|buf|ffflashid|model|address',line,re.I)):continue
                       # Strictly metadata expressions only; no provisioning or security-related expressions.
                       if re.search(r'IMEI|HASH|SKEY|BOOTKEY|password|unlock|secret|crypt|OTP|FSN',line,re.I):continue
                       identifiers=re.findall(r'\b[A-Za-z_][A-Za-z_0-9.]{1,55}\b',line)
