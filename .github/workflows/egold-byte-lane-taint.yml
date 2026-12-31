@@ -178,7 +178,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify exact source masks and structural frame relation
+      - name: Verify exact CFI read-path and structural provenance
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -194,5 +194,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic alias/bit fixture failed" }
           python egold/diagnostics/test_byte_lane_control_regions.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Structural frame-relation fixture failed" }
+          python egold/diagnostics/test_byte_lane_cfi_mode.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic CFI read-mode fixture failed" }
           # The independent TRAP/RETI fixture remains unverified; it reached the vector
           # but not the expected synthetic handler. Do not conflate it with this scope.
