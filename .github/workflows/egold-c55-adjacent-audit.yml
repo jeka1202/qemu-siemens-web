@@ -36,3 +36,5 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Reference unavailable" }
           python egold/diagnostics/test_isa_golden_adjacent.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" adjacent-golden.inc
           if ($LASTEXITCODE -ne 0) { throw "Physical adjacent branch audit failed" }
+          python egold/diagnostics/test_isa_golden_prefix_branch.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" adjacent-golden.inc
+          if ($LASTEXITCODE -ne 0) { throw "Physical page/segment extension audit failed" }
