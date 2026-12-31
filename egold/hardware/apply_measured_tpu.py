@@ -33,3 +33,41 @@ s=s.replace(a,a+"""
     if (has_module(soc, "TPU") && has_module(soc, "MAILBOX"))
         pmb7850_tpu_set_mailbox(OBJECT(soc_get_module(soc,"TPU")),OBJECT(soc_get_module(soc,"MAILBOX")));""",1)
 p.write_text(s)
+
+# The PMB7850 register map documents SCU EXI6 source B as TPU INT_GP2.
+# Class 11 -> GP2 is an opt-in behavior hypothesis, not a measured decoder map.
+# Keep the ordinary SCU edge selection and ITC masking in the delivery path.
+p=root/"hw/ifx16/soc/chips.c"
+s=p.read_text()
+a="static const C166ChipWire pmb7850_wires[] = {"
+assert s.count(a)==1
+s=s.replace(a,a+'\n    { "TPU", "GP2", 0, "SCU", "EXB", 6 },',1)
+p.write_text(s)
+p=root/"hw/ifx16/mailbox/pmb7850_oak_bridge.h"
+s=p.read_text()
+a="void pmb7850_tpu_set_mailbox(Object *,Object *);"
+assert s.count(a)==1
+s=s.replace(a,a+"\nvoid pmb7850_tpu_set_scu(Object *,Object *);",1)
+p.write_text(s)
+p=root/"hw/ifx16/soc/soc.c"
+s=p.read_text()
+a='        pmb7850_tpu_set_mailbox(OBJECT(soc_get_module(soc,"TPU")),OBJECT(soc_get_module(soc,"MAILBOX")));'
+assert s.count(a)==1
+s=s.replace(a,a+'''
+    if (has_module(soc,"TPU") && has_module(soc,"SCU"))
+        pmb7850_tpu_set_scu(OBJECT(soc_get_module(soc,"TPU")),OBJECT(soc_get_module(soc,"SCU")));''',1)
+p.write_text(s)
+p=root/"hw/ifx16/scu/scu.c"
+s=p.read_text()
+a="static bool scu_get_source(const C166Scu *p, int n) {"
+b=r'''unsigned c166_scu_gp2_route(Object *obj);
+unsigned c166_scu_gp2_route(Object *obj) {
+    const C166Scu *p=C166_SCU(obj);
+    unsigned select=extract32(p->exisel,12,2);
+    unsigned edges=extract32(p->exicon,12,2);
+    if(!edges||!select)return 0;
+    return select==1?1:2;
+}
+'''+a
+assert s.count(a)==1
+p.write_text(s.replace(a,b,1))
