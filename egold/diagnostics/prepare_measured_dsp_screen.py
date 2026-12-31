@@ -494,5 +494,38 @@ s=s.replace(a,a+'''
             assert not any(line.strip().startswith("RX =") for line in config.splitlines())
             config=config.replace("[gpio.pull-resistors]","[gpio.pull-resistors]\\nRX = 1",1)
 ''',1)
+# Isolated RF RAM storage candidate and fixed public TPU event outcome counters.
+a="        stderr=root/'private-stderr.log'"
+assert s.count(a)==1
+s=s.replace(a,'''        if os.environ.get("EGOLD_TPU_RFRAM")=="1":
+            if not c55_sram_cs2 or os.environ.get("EGOLD_C55_ST_LW064D")!="1":
+                raise ValueError("RF RAM candidate restricted to corrected ST C55 profile")
+            cmd+=["-global","pmb7850-tpu.egold-rfram=on"]
+'''+a,1)
+a="board_events=[];snapshots=[];"
+assert s.count(a)==1
+s=s.replace(a,"board_events=[];rf_events=[];snapshots=[];",1)
+a="                            if bp_evt:board_events.append((bp_evt.group(1),*map(int,bp_evt.groups()[1:])))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            rf_evt=re.fullmatch(r"egold-tpu-(rfram|event-outcome) ns=(-?\d+) category=(\d+) count=(\d+)\s*",line)
+                            if rf_evt:rf_events.append((rf_evt.group(1),*map(int,rf_evt.groups()[1:])))
+''',1)
+a='                report["native_c55_board_access"]='
+assert s.count(a)==1
+s=s.replace(a,'''                rf_total={};rf_before={};rf_before_nor={}
+                for group,ns,cat,count in rf_events:
+                    names=("rfram_write","rfram_read_before_write","rfram_read_after_write") if group=="rfram" else ("event_forwarded","event_unmodeled","event_past")
+                    if cat>=len(names):continue
+                    k=names[cat];rf_total[k]=max(rf_total.get(k,0),count)
+                    if first_error is not None and origin is not None and ns<=origin+first_error:
+                        rf_before[k]=max(rf_before.get(k,0),count)
+                    if "setup" in nor_first and ns<=nor_first["setup"]:
+                        rf_before_nor[k]=max(rf_before_nor.get(k,0),count)
+                report["native_tpu_rf"]={"enabled":os.environ.get("EGOLD_TPU_RF_OBSERVE")=="1","rfram_candidate_enabled":os.environ.get("EGOLD_TPU_RFRAM")=="1","observed_counts_lower_bounds":rf_total,"before_first_error_sample_lower_bounds":rf_before,"before_first_nor_setup_lower_bounds":rf_before_nor}
+'''+a,1)
+a='        "native_c55_board_access":report.get("native_c55_board_access",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_tpu_rf":report.get("native_tpu_rf",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
