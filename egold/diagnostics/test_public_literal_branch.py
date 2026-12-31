@@ -120,6 +120,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
             m=re.fullmatch(r"egold-public-literal-branch-ram ns=(-?\d+) rank=(\d+) leftwriter=(\d+) leftsource=(\d+) rightwriter=(\d+) rightsource=(\d+)",line)
             if m:ram.append(tuple(map(int,m.groups())))
         out["ram_producer_retains_nor_category"]=len(ram)==1 and ram[0][1:]==(1,1,1,0,0)
+        shape=[]
+        for line in logpath.read_text(errors="replace").splitlines():
+            m=re.fullmatch(r"egold-public-literal-nor-shape ns=(-?\d+) rank=(\d+) forward=(\d+) backward=(\d+) other=(\d+) forward_taken=(\d+) candidate=(\d+) direction=(\d+) op=(\d+) left=(\d+) lm=(\d+) right=(\d+) rm=(\d+)",line)
+            if m:shape.append(tuple(map(int,m.groups()[1:])))
+        out["nor_forward_branch_class"]=any(row[:7]==(1,1,0,0,1,1,1) for row in shape)
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
     print(json.dumps(out,indent=2))
     assert out and all(v is True for v in out.values()),"Literal observer fixture failed"
