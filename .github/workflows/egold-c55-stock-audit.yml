@@ -1,0 +1,50 @@
+name: C55 FW24 archived update catalog (read only)
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-stock-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Identify ordinary FW24 update files in public archive
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin,urlsplit,unquote
+          from urllib.request import urlopen,Request
+          root='https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/'
+          prefix=unquote(urlsplit(root).path)
+          class Links(HTMLParser):
+              def __init__(self): super().__init__(); self.links=[]
+              def handle_starttag(self,tag,attrs):
+                  if tag=='a':
+                      href=dict(attrs).get('href')
+                      if href:self.links.append(href)
+          queue=[root];seen=set()
+          while queue and len(seen)<12:
+              url=queue.pop(0)
+              if url in seen:continue
+              seen.add(url)
+              try:
+                  with urlopen(Request(url,headers={'User-Agent':'C55 archive catalog audit'}),timeout=35) as resp:
+                      parser=Links();parser.feed(resp.read(1000000).decode('utf-8','replace'))
+              except Exception as e:
+                  print('directory unavailable',unquote(urlsplit(url).path),type(e).__name__);continue
+              for href in parser.links:
+                  target=urljoin(url,href);parsed=urlsplit(target);path=unquote(parsed.path)
+                  if parsed.hostname!='firmware.center' or not path.startswith(prefix) or parsed.query or parsed.fragment or '/../' in path:continue
+                  rel=path[len(prefix):]
+                  if not rel:continue
+                  if path.endswith('/'):
+                      if rel.count('/')<=2 and target not in seen and target not in queue and not any(x in rel.lower().split('/') for x in ('map','ff')):
+                          queue.append(target)
+                      print('directory',rel)
+                  elif path.lower().endswith(('.exe','.xbz','.xbi','.zip','.rar','.7z')):
+                      print('candidate',rel)
+          PY
