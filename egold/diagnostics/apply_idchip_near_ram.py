@@ -57,7 +57,7 @@ static void literal_ram_note(MemoryRegion *mr,hwaddr off,unsigned writer,unsigne
     if(g_strcmp0(g_getenv("EGOLD_LITERAL_BRANCH"),"1")==0)
         gen_helper_egold_literal_ram_store_reg(ctx->read_bank,
             tcg_constant_i32(a->r>=SHORT_GPR_BASE?a->r-SHORT_GPR_BASE:16),tcg_constant_i32(2));""")
-    once("static void push(TCGv_i32 value) {", """static void push(TCGv_i32 value) {
+    once("static void push(DisasContext *ctx, TCGv_i32 value) {", """static void push(DisasContext *ctx, TCGv_i32 value) {
     if(g_strcmp0(g_getenv("EGOLD_LITERAL_BRANCH"),"1")==0)
         gen_helper_egold_literal_ram_store_reg(tcg_env,tcg_constant_i32(16),tcg_constant_i32(3));""")
     p.write_text(s)
