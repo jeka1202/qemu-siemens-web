@@ -138,6 +138,7 @@ jobs:
           python3 egold/diagnostics/apply_byte_lane_candidate_forms.py qemu-src
           python3 egold/diagnostics/apply_byte_lane_candidate_shapes.py qemu-src
           python3 egold/diagnostics/apply_byte_lane_nor_origins.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_nor_runtime_touch.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/app" -w /app egold-win-cross bash -c '
@@ -181,7 +182,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify bounded ordinary NOR origin through real CPU transport
+      - name: Verify ordinary NOR origin and actual dummy runtime programming
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -205,5 +206,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic candidate transport fixture failed" }
           python egold/diagnostics/test_byte_lane_nor_origins.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic ordinary NOR origin fixture failed" }
+          python egold/diagnostics/test_byte_lane_nor_origins.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --runtime-touch
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic ordinary runtime NOR touch fixture failed" }
           # The independent TRAP/RETI fixture remains unverified; it reached the vector
           # but not the expected synthetic handler. Do not conflate it with this scope.
