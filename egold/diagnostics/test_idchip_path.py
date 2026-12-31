@@ -118,6 +118,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
             m=re.fullmatch(r"egold-public-literal-branch-ram ns=(-?\d+) rank=(\d+) leftwriter=(\d+) leftsource=(\d+) rightwriter=(\d+) rightsource=(\d+)",line)
             if m:ram.append(tuple(map(int,m.groups())))
         out["ram_producer_retains_idchip_category"]=len(ram)==1 and ram[0][1:]==(1,1,5,0,0)
+        forms=[]
+        for line in logpath.read_text(errors="replace").splitlines():
+            m=re.fullmatch(r"egold-public-literal-ram-forms ns=(-?\d+) rank=(\d+) left=(\d+) lefttype=(\d+) right=(\d+) righttype=(\d+)",line)
+            if m:forms.append(tuple(map(int,m.groups()[1:])))
+        out["ram_writer_source_form"]=forms==[(1,3,1,0,0)]
         path_events=[]
         for line in logpath.read_text(errors="replace").splitlines():
             m=re.fullmatch(r"egold-idchip-path ns=(-?\d+) group=(\d+) count=(\d+)",line)
