@@ -116,6 +116,7 @@ jobs:
           python3 egold/hardware/apply_tpu_normal_frame.py qemu-src
           python3 egold/hardware/apply_cgurstat_reset.py qemu-src
           python3 egold/diagnostics/apply_tpu_control_gap.py qemu-src
+          python3 egold/hardware/apply_afc_latch.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
@@ -256,6 +257,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "TPU control gap synthetic fixture failed" }
           python egold/diagnostics/test_dsp_analog_consumption.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "DSP analog consumption synthetic fixture failed" }
+          python egold/diagnostics/test_afc_latch.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --report afc-synthetic.json
+          if ($LASTEXITCODE -ne 0) { throw "AFC latch synthetic fixture failed" }
           python egold/diagnostics/test_public_literal_observer.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --signatures
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal observer failed" }
           python egold/diagnostics/test_public_literal_context.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
@@ -305,7 +308,7 @@ jobs:
           python egold/hardware/test_tpu_normal_frame.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic normal TPU frame timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Observe actual DSP voice and RX sample consumption on unchanged C55
+      - name: Observe documented AFCVAL and conditionally compare ordinary latch
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -358,9 +361,13 @@ jobs:
             $env:EGOLD_TPU_NORMAL_FRAME='0'
             $env:EGOLD_CGURST_OBSERVE='0'
             $env:EGOLD_CGURST_RTC_RESET='0'
-            $env:EGOLD_TPU_CONTROL_GAP='1'
-            $env:EGOLD_DSP_ANALOG_OBSERVE='1'
-            $mode='st-x16'
+            $env:EGOLD_TPU_CONTROL_GAP='0'
+            $env:EGOLD_DSP_ANALOG_OBSERVE='0'
+            $env:EGOLD_AFC_OBSERVE='1'
+            $relevant=$false
+            foreach ($mode in @('st-x16','st-x16-afc')) {
+            if ($mode -eq 'st-x16-afc' -and !$relevant) { Write-Output 'AFC latch comparison skipped: no observed read after write before first error'; continue }
+            $env:EGOLD_AFC_LATCH=if ($mode -eq 'st-x16-afc') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -383,12 +390,14 @@ jobs:
             Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed) DSPExecutedTotal=$($s.native_dsp_model.latest_snapshot.executed)"
             $groups=$s.native_tpu_group
             Write-Output ("TPU-Groups="+($groups|ConvertTo-Json -Depth 5 -Compress))
-            $gap=$s.native_tpu_control_gap
-            if (!$gap.enabled) { throw 'TPU control range observer disabled' }
-            Write-Output ("TPU-Control-Gap="+($gap|ConvertTo-Json -Depth 5 -Compress))
-            $analog=$s.native_dsp_analog
-            if (!$analog.enabled) { throw "Analog observer disabled" }
-            Write-Output ("DSP-Analog="+($analog|ConvertTo-Json -Depth 5 -Compress))
+            $afc=$s.native_afc_access
+            if (!$afc.enabled) { throw "AFC observer disabled" }
+            Write-Output ("AFC="+($afc|ConvertTo-Json -Depth 5 -Compress))
+            if ($mode -eq 'st-x16') {
+              $relevant=$s.known_error_frame_seen -and ($afc.before_first_error_sample_lower_bounds.read_after_write -ge 1)
+              Write-Output "AFCReadbackRelevant=$relevant"
+            }
+            }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
             Remove-Item 'measured-dsp-screen-*.json' -Force -ErrorAction SilentlyContinue
