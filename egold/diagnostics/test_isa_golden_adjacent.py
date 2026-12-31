@@ -74,7 +74,7 @@ def run(binary, board, golden):
                 def snapshot():
                     raw = bytes.fromhex(rsp(gs,"g")[:76])
                     return struct.unpack("<I",raw[32:36])[0], struct.unpack("<H",raw[36:38])[0] & 31
-                code,dest=0xf300,0xf380
+                code,dest=0x1c0100,0x1c0180
                 reg(0x19,0xfc00)
                 reg(0x1a,0xfb00)
                 reg(0x15,3)
