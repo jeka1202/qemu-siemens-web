@@ -1,4 +1,4 @@
-name: E-Gold IDCHIP branch shape summary retry
+name: E-Gold native PEC bus observation retry
 on:
   push:
     branches: [egold-experimental]
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Siemens-EGold-0.125-measured-oak-win-x64
-          run-id: 52917144153
+          run-id: 52926178410
           github-token: ${{ github.token }}
       - uses: actions/checkout@v4
         with:
@@ -30,7 +30,7 @@ jobs:
           path: upstream-dsp
           persist-credentials: false
           sparse-checkout: rom/dsp
-      - name: Reuse compiled IDCHIP branch observer; correct summary only
+      - name: Reuse compiled PEC observer and corrected synthetic interrupt fixture
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -38,6 +38,8 @@ jobs:
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
           Expand-Archive $zip dist
           $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
+          python egold/diagnostics/test_pec_bus_observation.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "PEC synthetic fixture failed" }
           $img='c55-test.bin'
           $expected='e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f'
           try {
@@ -56,6 +58,7 @@ jobs:
             $env:EGOLD_LITERAL_POINTER='1'
             $env:EGOLD_LITERAL_BRANCH='1'
             $env:EGOLD_IDCHIP_PATH='1'
+            $env:EGOLD_PEC_BUS_OBSERVE='1'
             python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report measured-dsp-screen-literal.json
             if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
             $s=(Get-Content "measured-dsp-screen-literal.json" -Raw|ConvertFrom-Json)[0]
@@ -68,6 +71,8 @@ jobs:
             if ($null -eq $s.native_idchip_branch_shape -or $null -eq $s.native_idchip_branch_shape.retained_shapes) { throw "IDCHIP branch shape missing" }
             Write-Output ($s.native_idchip_path|ConvertTo-Json -Compress)
             Write-Output ($s.native_idchip_branch_shape|ConvertTo-Json -Depth 6 -Compress)
+            if ($null -eq $s.native_pec_bus -or !$s.native_pec_bus.observation_enabled) { throw "PEC bus summary missing" }
+            Write-Output ($s.native_pec_bus|ConvertTo-Json -Depth 6 -Compress)
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
           }
