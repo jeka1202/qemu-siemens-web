@@ -83,12 +83,19 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     try:proc.wait(3)
                     except subprocess.TimeoutExpired:proc.kill();proc.wait()
         import re
-        events=[]
+        events=[];detail=[];capacity=[]
         for line in logpath.read_text(errors="replace").splitlines():
             m=re.fullmatch(r"egold-lane-control ns=(-?\d+) event=(\d+) forward=(\d+) forward_classes=(\d+) calls=(\d+) call_classes=(\d+) overflow=(\d+)",line)
             if m:events.append(tuple(map(int,m.groups()[1:])))
+            m=re.fullmatch(r"egold-lane-control-detail ns=(-?\d+) event=(\d+) relation=(\d+) kind=(\d+) classes=(\d+) count=(\d+)",line)
+            if m:detail.append(tuple(map(int,m.groups()[1:])))
+            m=re.fullmatch(r"egold-lane-control-capacity ns=(-?\d+) event=(\d+) high_water=(\d+) dropped=(\d+)",line)
+            if m:capacity.append(tuple(map(int,m.groups()[1:])))
         out["gated_marker_inherits_source_and_later_marker_does_not"]=events==[(1,1,65,1,65,0),(2,0,0,0,0,0)]
+        out["control_call_scope_not_conflated_with_ancestor_interval"]=detail==[(1,0,1,65,1),(1,1,0,65,1)]
+        out["control_capacity_no_loss"]=capacity==[(1,2,0),(2,2,0)]
         print("Synthetic control region categories:",events)
+        print("Synthetic control scope detail:",detail,capacity)
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
     print(json.dumps(out,indent=2))
     assert out and all(v is True for v in out.values()),"Synthetic control region fixture failed"
