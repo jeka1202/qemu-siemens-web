@@ -29,6 +29,8 @@ def run(binary,board,prom,drom):
     out={}
     env=os.environ.copy();env["EGOLD_NATIVE_SHARED_RAM"]="1"
     with tempfile.TemporaryDirectory() as d,(Path(d)/"log").open("w+b") as log:
+        trace=Path(d)/"private-synthetic-dsp.log"
+        cmd+=["-d","guest_errors","-D",str(trace)]
         proc=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log,env=env)
         try:
             with connect_tcp(qp,proc) as qs,connect_tcp(tp,proc) as ts:
@@ -47,12 +49,15 @@ def run(binary,board,prom,drom):
                 ww(0xef3a,1);ww(0xf1b2,1);ww(0xf1b2,0)
                 step(10000000)
                 out["bootstrap_branch_completed"]=not bool(rw(0xef3e)&1)
+                synthetic_response_categories=[]
                 def service(command,args):
                     ww(0xe806,command)
                     for i,value in enumerate(args):ww(0xe808+2*i,value)
                     ww(0xef3a,1);ww(0xf1b2,1);ww(0xf1b2,0)
                     step(5000000)
-                    return not bool(rw(0xef3e)&1),rw(0xe806)
+                    done,value=not bool(rw(0xef3e)&1),rw(0xe806)
+                    synthetic_response_categories.append({"completed":done,"unchanged_command":value==command,"zero":value==0,"negative":bool(value&0x8000)})
+                    return done,value
                 # Public resident configuration handler validates its first
                 # operand, then packed timing fields and final internal value.
                 args=[0x74,0x0303]+[0]*8+[1]
@@ -73,6 +78,20 @@ def run(binary,board,prom,drom):
                 proc.terminate()
                 try:proc.wait(3)
                 except subprocess.TimeoutExpired:proc.kill();proc.wait()
+            if trace.exists():
+                import re
+                rows=trace.read_text(errors="replace").splitlines()
+                snapshots=[]
+                faults=[]
+                for line in rows:
+                    m=re.fullmatch(r"mask-rom-dsp: snapshot state=(\w+) calls=(\d+) instr=(\d+) pram=(\d+) pw=(\d+) sw=(\d+) pulses=(\d+) irq=(\d+) ns=-?\d+ enabled_groups=(\d+)",line)
+                    if m:snapshots.append(m.groups())
+                    m=re.fullmatch(r"Mask ROM DSP halted pc=[0-9a-f]+ result=(\d+) op=(\S+) form=(\S+) a0=(\S+) a1=(\S+) a2=(\S+)",line)
+                    if m:faults.append(m.groups())
+                print("Synthetic resident snapshots:",json.dumps(snapshots[-12:]))
+                print("Synthetic resident faults:",json.dumps(faults[:4]))
+                if "synthetic_response_categories" in locals():
+                    print("Synthetic resident reply categories:",json.dumps(synthetic_response_categories))
     print(json.dumps(out,indent=2))
     assert out and all(v is True for v in out.values()),"Resident DSP configuration fixture failed"
 
