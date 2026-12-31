@@ -107,6 +107,7 @@ jobs:
           python3 egold/oakdsp/apply_oak_paced.py qemu-src
           python3 egold/hardware/apply_measured_tpu.py qemu-src
           python3 egold/hardware/apply_tpu_group_filter.py qemu-src
+          python3 egold/hardware/apply_tpu_group_frame_latch.py qemu-src
           python3 egold/hardware/apply_cgu_pll_candidate.py qemu-src
           python3 egold/hardware/apply_cgu_documented_cpuh.py qemu-src
           python3 egold/oakdsp/apply_oak_cgu_sync.py qemu-src
@@ -289,8 +290,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU RF RAM fixture failed" }
           python egold/hardware/test_tpu_group_filter.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU group filter fixture failed" }
+          python egold/hardware/test_tpu_group_frame_latch.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU frame-latched group fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Compare documented TPU event-group enable gate
+      - name: Compare live and frame-latched TPU group eligibility
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -327,7 +330,7 @@ jobs:
             $env:EGOLD_TPU_RF_OBSERVE='0'
             $env:EGOLD_ST_ALL_PROGRAM_VERIFY='0'
             $env:EGOLD_TPU_RFRAM='0'
-            $env:EGOLD_TPU_TGERB_NO_RESET='0'
+            $env:EGOLD_TPU_TGERB_NO_RESET='1'
             $env:EGOLD_TPU_CODE11_GP2='0'
             $env:EGOLD_TPU_COMPARE1_FDIS='0'
             $env:EGOLD_C166_FETCH_RAM_OBSERVE='0'
@@ -337,10 +340,11 @@ jobs:
             $env:EGOLD_CGU_CPUH_OBSERVE='0'
             $env:EGOLD_CGU_DOCUMENTED_CPUH='0'
             $env:EGOLD_TPU_GROUP_OBSERVE='1'
+            $env:EGOLD_TPU_GROUP_FILTER='1'
             $relevant=$false
-            foreach ($mode in @('st-x16','st-x16-tpu-group')) {
-            if ($mode -eq 'st-x16-tpu-group' -and !$relevant) { Write-Output 'Group candidate skipped: no disabled event due before error'; continue }
-            $env:EGOLD_TPU_GROUP_FILTER=if ($mode -eq 'st-x16-tpu-group') {'1'} else {'0'}
+            foreach ($mode in @('st-x16','st-x16-tpu-frame-latch')) {
+            if ($mode -eq 'st-x16-tpu-frame-latch' -and !$relevant) { Write-Output 'Frame latch candidate skipped: no live/latched eligibility difference before error'; continue }
+            $env:EGOLD_TPU_GROUP_FRAME_LATCH=if ($mode -eq 'st-x16-tpu-frame-latch') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -364,8 +368,9 @@ jobs:
             $groups=$s.native_tpu_group
             Write-Output ("TPU-Groups="+($groups|ConvertTo-Json -Depth 5 -Compress))
             if ($mode -eq 'st-x16') {
-              $relevant=$s.known_error_frame_seen -and ($groups.before_first_error_sample_lower_bounds.due_disabled -ge 1)
-              Write-Output "TPUGroupRelevant=$relevant"
+              $g=$groups.before_first_error_sample_lower_bounds
+              $relevant=$s.known_error_frame_seen -and ($g.live_enabled_latched_disabled -ge 1 -or $g.live_disabled_latched_enabled -ge 1)
+              Write-Output "TPUFrameLatchRelevant=$relevant"
             }
             }
           } finally {
