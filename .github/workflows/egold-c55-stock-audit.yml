@@ -9,10 +9,10 @@ permissions:
 jobs:
   catalog:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Install standard PDF reader
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils tesseract-ocr
       - name: Read publicly advertised C55 schematic archives, no redistribution
         shell: bash
         run: |
@@ -21,9 +21,7 @@ jobs:
           from urllib.parse import urlencode
           import pathlib,subprocess,re,tempfile,shutil
           ids=[
-              ('C55','1ciPpO_Tz9DNpWT2UpjxAUYg7F-SLCkOi'),
-              ('A55-C55','1C94PrXGTOM9uyABTP7HiVpScIePYBDa0'),
-              ('A52-A55-C55','1w9CI5ATTr9XWkSXQAVjf17XyvjSfPLmE')
+              ('C55','1ciPpO_Tz9DNpWT2UpjxAUYg7F-SLCkOi')
           ]
           def fetch(url):
               with urlopen(Request(url,headers={'User-Agent':'C55 schematic documentation audit'}),timeout=35) as response:
@@ -62,4 +60,37 @@ jobs:
                       # export PDFs or lengthy text from the documents.
                       terms=['I2C_CLK','I2C_DAT','I2C_IRQ','TWI_CLK','TWI_DATA','TWI_INT','WA_DOG','WDOG','HW_CODING','CS_SRAM','CS_FLASH','PMB7850','D0950','LCD_CLK']
                       print('document',label,pathlib.PurePath(name).name,'pages',len([p for p in pages if p.strip()]),'signals',{t:[i+1 for i,p in enumerate(pages) if t in p.upper()] for t in terms if any(t in p.upper() for p in pages)})
+                      meta=subprocess.run(['pdfinfo',str(pdf)],capture_output=True,text=True,timeout=20).stdout
+                      count=re.search(r'^Pages:\s+(\d+)',meta,re.M)
+                      size=re.search(r'^Page size:\s+(.+)',meta,re.M)
+                      n=int(count.group(1)) if count else 0
+                      print('raster document',pathlib.PurePath(name).name,'physical pages',n,'page size',size.group(1) if size else 'unknown')
+                      if not any(p.strip() for p in pages):
+                          needles={
+                              'I2C_CLK':r'I2C[ _.-]*CL[KX]',
+                              'I2C_DAT':r'I2C[ _.-]*DAT',
+                              'I2C_IRQ':r'I2C[ _.-]*IRQ',
+                              'TWI_CLK':r'TWI[ _.-]*CLK',
+                              'WA_DOG':r'WA[ _.-]*DOG|WDOG',
+                              'HW_CODING':r'HW[ _.-]*COD',
+                              'CS_SRAM':r'CS[ _.-]*SRAM',
+                              'CS_FLASH':r'CS[ _.-]*FLASH',
+                              'EGOLD':r'EGOLD|E[ -]*GOLD|PMB[ _-]*7850',
+                              'D0950':r'D0[ _-]*950',
+                              'LCD_CLK':r'LCD[ _.-]*CLK',
+                              'P6_12':r'P6[ _.-]*12',
+                              'P6_13':r'P6[ _.-]*13',
+                              'P4_1':r'P4[ _.-]+1\b',
+                          }
+                          for pg in range(1,min(n,12)+1):
+                              image=pathlib.Path(temp)/'scan'
+                              try:
+                                  conv=subprocess.run(['pdftoppm','-f',str(pg),'-l',str(pg),'-singlefile','-r','250','-gray','-png',str(pdf),str(image)],capture_output=True,timeout=25)
+                                  if conv.returncode:continue
+                                  ocr=subprocess.run(['tesseract',str(image)+'.png','stdout','--psm','11'],capture_output=True,text=True,timeout=40)
+                                  t=ocr.stdout.upper()
+                                  print('OCR signal index',pathlib.PurePath(name).name,'page',pg,'characters',len(t),'terms',[key for key,pat in needles.items() if re.search(pat,t)])
+                              except subprocess.TimeoutExpired:
+                                  print('OCR time limit',pathlib.PurePath(name).name,pg)
+
           PY
