@@ -26,7 +26,7 @@ def apply(root):
 static CFIFlashPart *egold_first_buffer_part;
 static bool egold_first_buffer_seen;
 static CFIFlashPart *egold_after_buffer_part;
-static unsigned egold_after_buffer_count;
+static unsigned egold_after_buffer_count,egold_before_buffer_count;
 static void egold_after_buffer_event(CFIFlashPart *p,unsigned category){
     if(egold_after_buffer_part!=p || egold_after_buffer_count>=32)return;
     qemu_log_mask(LOG_GUEST_ERROR,"egold-after-first-buffer category=%u\\n",category);
@@ -38,6 +38,11 @@ static bool egold_first_buffer_eligible(CFIFlashPart *p){
     return g_strcmp0(g_getenv("EGOLD_ST_SHUTDOWN_OBSERVE"),"1")==0 &&
        p->flash->pid[0]==0x0017 &&
        (p->flash->vid==0x0020 || p->flash->vid==0x0089);
+}
+static void egold_before_buffer_event(CFIFlashPart *p,unsigned category){
+    if(egold_first_buffer_seen || !egold_first_buffer_eligible(p) || egold_before_buffer_count>=64)return;
+    qemu_log_mask(LOG_GUEST_ERROR,"egold-before-first-buffer category=%u\\n",category);
+    egold_before_buffer_count++;
 }
 '''+a+'''
     if(egold_first_buffer_part==p && op==&p->program){
@@ -64,7 +69,9 @@ static bool egold_first_buffer_eligible(CFIFlashPart *p){
     a="            value = cfi_intel_status(ip);"
     assert s.count(a)==1
     s=s.replace(a,a+'''
-            egold_after_buffer_event(p,(value&CFI_INTEL_STATUS_ERRORS)?2:(value&CFI_INTEL_STATUS_READY)?0:1);
+            unsigned category=(value&CFI_INTEL_STATUS_ERRORS)?2:(value&CFI_INTEL_STATUS_READY)?0:1;
+            egold_after_buffer_event(p,category);
+            egold_before_buffer_event(p,category);
             if(egold_first_buffer_part==p && !(value&CFI_INTEL_STATUS_READY)){
                 egold_first_buffer_polls++;
                 egold_first_buffer_last_busy=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
@@ -72,7 +79,7 @@ static bool egold_first_buffer_eligible(CFIFlashPart *p){
     a="    bool valid_command = false;"
     assert s.count(a)==1
     s=s.replace(a,a+'''
-    if(egold_after_buffer_part==p){
+    if(egold_after_buffer_part==p || (!egold_first_buffer_seen && egold_first_buffer_eligible(p))){
         unsigned category=9; /* other command phase; never emit argument */
         if(ip->wcycle==0 && !cfi_flash_find_busy_part(p->flash)){
             switch(value){
@@ -88,6 +95,7 @@ static bool egold_first_buffer_eligible(CFIFlashPart *p){
             }
         }
         egold_after_buffer_event(p,category);
+        egold_before_buffer_event(p,category);
     }
 ''',1)
     p.write_text(s)
