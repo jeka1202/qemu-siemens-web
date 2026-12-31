@@ -40,6 +40,35 @@ def apply(root):
             "egold-st-command-phase category=%u\\n",category);
     }
 ''',1)
+    a="static uint32_t cfi_intel_query_read(CFIIntelPart *ip, uint32_t offset) {"
+    assert s.count(a)==1
+    s=s.replace(a,'''static void egold_nor_query_class(CFIFlashPart *p,unsigned cat) {
+    /* Fixed public hardware read classes only; no guest data or addresses.
+     * Bounded power-of-two counters avoid flooding status polling. */
+    static uint64_t counts[7];
+    if(g_strcmp0(g_getenv("EGOLD_ST_SHUTDOWN_OBSERVE"),"1")!=0 ||
+       p->flash->pid[0]!=0x0017 ||
+       (p->flash->vid!=0x0020 && p->flash->vid!=0x0089))return;
+    uint64_t n=++counts[cat];
+    if((n&(n-1))==0)qemu_log_mask(LOG_GUEST_ERROR,
+        "egold-nor-query-class category=%u count=%" PRIu64 "\\n",cat,n);
+}
+'''+a,1)
+    a="    if (cfi_flash_query_read(p, index, &value))\n        return value;"
+    assert s.count(a)==1
+    s=s.replace(a,'''    if (cfi_flash_query_read(p, index, &value)) {
+        egold_nor_query_class(p,index<=0x30?2:3);
+        return value;
+    }''',1)
+    for enum,cat in (("CFI_INTEL_ID_MANUFACTURER_CODE",0),("CFI_INTEL_ID_DEVICE_CODE",1)):
+        a="            case "+enum+":"
+        assert s.count(a)==1
+        s=s.replace(a,a+"\\n                egold_nor_query_class(p,"+str(cat)+");",1)
+    a="            value = cfi_intel_status(ip);"
+    assert s.count(a)==1
+    s=s.replace(a,a+'''
+            egold_nor_query_class(p,(value&CFI_INTEL_STATUS_ERRORS)?6:
+                                      (value&CFI_INTEL_STATUS_READY)?4:5);''',1)
     p.write_text(s)
     p=root/"hw/pmic/d0950/d0950.c";s=p.read_text()
     a='#include "qemu/osdep.h"'
