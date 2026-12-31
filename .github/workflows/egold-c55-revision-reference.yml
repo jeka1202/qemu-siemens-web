@@ -15,8 +15,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Inspect only public technical chip marking candidates
+      - name: Inspect exact public board-version pin label candidates
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq poppler-utils tesseract-ocr python3-pil p7zip-full
-          /usr/bin/python3 egold/diagnostics/check_c55_processor_revision.py
+          /usr/bin/python3 egold/diagnostics/check_c55_processor_revision.py --pins
