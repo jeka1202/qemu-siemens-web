@@ -75,6 +75,7 @@ jobs:
           python3 egold/diagnostics/apply_public_literal_read.py qemu-src
           python3 egold/diagnostics/apply_public_literal_context.py qemu-src
           python3 egold/diagnostics/apply_public_literal_pointer.py qemu-src
+          python3 egold/diagnostics/apply_public_literal_destination.py qemu-src
           python3 egold/hardware/apply_pcl.py qemu-src
           python3 egold/diagnostics/apply_display_control_category.py qemu-src
           python3 egold/diagnostics/apply_display_nor_category.py qemu-src
@@ -218,7 +219,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal call-context observer failed" }
           python egold/diagnostics/test_public_literal_pointer.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal pointer observer failed" }
-      - name: Trace arithmetic operation forming original C55 pointer
+          python egold/diagnostics/test_public_literal_destination.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal destination observer failed" }
+      - name: Observe exact C55 text-copy destination and subsequent reads
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -237,6 +240,7 @@ jobs:
             $env:EGOLD_LITERAL_TRACE='1'
             $env:EGOLD_LITERAL_CONTEXT='1'
             $env:EGOLD_LITERAL_POINTER='1'
+            $env:EGOLD_LITERAL_DESTINATION='1'
             foreach ($mode in @('1')) {
             $env:EGOLD_OAK_PACED=$mode
             Write-Output "Paced native DSP candidate=$mode"
@@ -258,6 +262,7 @@ jobs:
             Write-Output ($s.native_literal_origin|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_lineage|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_alu|ConvertTo-Json -Compress)
+            Write-Output ($s.native_literal_destination|ConvertTo-Json -Compress)
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
