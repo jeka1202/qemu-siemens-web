@@ -1,4 +1,4 @@
-name: C55 historical EEPROM documentation catalog (read only)
+name: C55 Joker historical source metadata audit (read only)
 on:
   push:
     branches: [egold-experimental]
@@ -11,31 +11,25 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inspect publicly advertised plain-text descriptions only
+      - name: Identify source unit for ordinary fullflash hardware metadata
         shell: bash
         run: |
           python3 - <<'PY'
           import io,re,zipfile
           from urllib.request import Request,urlopen
-          base='https://git.siepatch.dev/siepatch/soft/media/branch/main/catalog/service/'
-          files=('siemprom/files/siemprom-1.78.zip','siemens-eeprom-tool/files/SiemensEEPROMtool315.zip','siemens-eeprom-tool/files/SiemensEEPROMtool315plus.zip')
-          terms={'c55':r'\bc55\b','fw24':r'\b(?:fw|sw|firmware)\s*24\b','eelite':r'\beelite\b','eefull':r'\beefull\b','format':r'\b(?:format|structure|header)\b','offset':r'\boffset\b','checksum':r'\b(?:checksum|crc)\b'}
-          for file in files:
-              try:
-                  with urlopen(Request(base+file,headers={'User-Agent':'C55 documentation audit'}),timeout=45) as response:raw=response.read(1000000)
-                  with zipfile.ZipFile(io.BytesIO(raw)) as z:
-                      entries=z.infolist()
-                      print('archive',file.rsplit('/',1)[-1],'entries',len(entries))
-                      for item in entries:
-                          if item.is_dir():continue
-                          name=item.filename.rsplit('/',1)[-1]
-                          if not re.fullmatch(r'[\w .()_-]{1,100}',name):continue
-                          print('member',name,'bytes',item.file_size)
-                          if item.file_size>250000 or not re.search(r'\.(dsc|ini|txt|htm|html|c|h|pas)$',name,re.I):continue
-                          data=z.read(item)
-                          if b'\x00' in data[:1000]:continue
-                          value=data.decode('cp1251','replace')
-                          counts={k:len(re.findall(v,value,re.I)) for k,v in terms.items()}
-                          print('document term counts',name,counts)
-              except Exception as e:print('archive unavailable',file.rsplit('/',1)[-1],type(e).__name__,getattr(e,'code',''))
+          url='https://git.siepatch.dev/siepatch/soft/media/branch/main/catalog/service/joker/files/JokerSorceV0341.zip'
+          with urlopen(Request(url,headers={'User-Agent':'C55 source format audit'}),timeout=45) as response:raw=response.read(2000000)
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              print('archive member count',len(z.infolist()))
+              terms={'fullflash_info':r'fullflash file info','software_flash_id':r'(?:soft|sw)\s*flash\s*id','flash_id':r'\bflashid\b','c55':r'\bc55\b','fullflash':r'\bfullflash\b'}
+              for item in z.infolist():
+                  if item.is_dir() or item.file_size>2000000:continue
+                  name=item.filename.rsplit('/',1)[-1]
+                  if not re.fullmatch(r'[\w .()_-]{1,100}',name):continue
+                  if not re.search(r'\.(pas|dpr|dfm|inc|txt|h|cpp)$',name,re.I):continue
+                  data=z.read(item)
+                  if b'\x00' in data[:1000]:continue
+                  value=data.decode('cp1251','replace')
+                  counts={k:len(re.findall(v,value,re.I)) for k,v in terms.items()}
+                  if any(counts.values()):print('source metadata',name,'bytes',item.file_size,'matches',counts)
           PY
