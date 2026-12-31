@@ -180,7 +180,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify measured upstream CAPCOM and original Mask ROM integration
+      - name: Verify measured upstream CAPCOM after precise GPT overflow attachment
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
