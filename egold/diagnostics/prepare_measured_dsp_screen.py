@@ -934,5 +934,31 @@ s=s.replace(a,'''                def invocation_diff_summary(rows):
 a='"native_lpsa_afc_enable":report.get("native_lpsa_afc_enable",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_literal_invocation_diff":report.get("native_literal_invocation_diff",{}),',1)
+
+# Actual public mask ROM version/hardware startup-word ancestry only.
+a="lpsa_afc_enable=[];invocation_diff=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";dsp_startup_path=[]",1)
+a="                            if ivd:invocation_diff.append(tuple(map(int,ivd.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            dsp_sp=re.fullmatch(r"egold-dsp-startup-path ns=(-?\d+) category=([0-9]|1[01]) count=(\d+)\s*",line)
+                            if dsp_sp:dsp_startup_path.append(tuple(map(int,dsp_sp.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def dsp_startup_summary(rows):
+                    out={}
+                    names=("rom_version_marked_byte_reads","silicon_id_marked_byte_reads","rom_version_written_by_rom","silicon_id_written_by_rom","startup_word_marker_overwritten","conditional_direct_startup_origin","conditional_possible_register_startup_origin","conditional_possible_ram_startup_origin","conditional_compare_startup_origin","conditional_compare_with_immediate_startup_origin","conditional_possible_version_origin","conditional_possible_silicon_origin")
+                    for _,cat,count in rows:
+                        key=names[cat]
+                        out[key]=max(out.get(key,0),count)
+                    return out
+                dsp_sp_before=[row for row in dsp_startup_path if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_dsp_startup_path"]={"enabled":os.environ.get("EGOLD_DSP_STARTUP_PATH")=="1","before_first_error_sample_lower_bounds":dsp_startup_summary(dsp_sp_before),"all_lower_bounds":dsp_startup_summary(dsp_startup_path)}
+'''+a,1)
+a='"native_literal_invocation_diff":report.get("native_literal_invocation_diff",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_dsp_startup_path":report.get("native_dsp_startup_path",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
