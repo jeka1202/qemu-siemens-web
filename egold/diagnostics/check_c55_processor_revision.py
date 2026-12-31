@@ -5,6 +5,7 @@
 Only hardware model/revision candidates and OCR confidence are emitted.
 No drawings, phone identifiers, firmware or downloaded documents are saved.
 """
+import argparse
 import csv
 import io
 from pathlib import Path
@@ -38,7 +39,40 @@ def report_image(path, label, crop, mode):
     if found:
         print("Revision-candidates",label,crop,mode,sorted(found))
 
+def board_pin_candidates(base,root,label):
+    # These are exactly the four C60 board-version signals reported by hwdb.
+    # Nothing about the C55 connections is assumed.
+    pin=re.compile(r"^(?:P3[._:/-]?10|P7[._:/-]?10|P7[._:/-]?12|P8[._:/-]?14|HW[_-]?(?:CODING|CODE|VER)[0-9]*)$",re.I)
+    adjacent=re.compile(r"^(?:D171|R[0-9]{2,4}|GND|NC|VEBU(?:[_-]?2[.,]?9)?|VCC|VREG[0-9]|HW[_-]?(?:CODING|CODE|VER)[0-9]*)$",re.I)
+    w,h=base.size
+    regions=[("left",(0.15,0.22,0.41,0.82)),("right",(0.45,0.22,0.83,0.82)),
+             ("left-inner",(0.24,0.22,0.39,0.82)),("right-inner",(0.48,0.22,0.66,0.82))]
+    for name,box in regions:
+        region=ImageOps.autocontrast(base.crop(tuple(round(x*(w if i%2==0 else h)) for i,x in enumerate(box))))
+        for method,im in (("contrast",region),("threshold",region.point(lambda x:255 if x>170 else 0))):
+            dst=root/"pins.png";im.save(dst)
+            for mode in (6,11):
+                raw=run(["tesseract",str(dst),"stdout","--psm",str(mode),"tsv"],text=True).stdout
+                tokens=[]
+                for row in csv.DictReader(io.StringIO(raw),delimiter="\t"):
+                    try:
+                        token=row["text"].strip()
+                        conf=round(float(row["conf"]))
+                        y=int(row["top"])+int(row["height"])//2
+                        x=int(row["left"])
+                    except (ValueError,KeyError):continue
+                    if conf>=25 and (pin.fullmatch(token) or adjacent.fullmatch(token)):
+                        tokens.append((token.upper(),x,y,conf))
+                for token,x,y,confidence in tokens:
+                    if not pin.fullmatch(token):continue
+                    near=[(other,c) for other,ox,oy,c in tokens if adjacent.fullmatch(other) and abs(oy-y)<=18 and abs(ox-x)<=1500]
+                    print("Board-pin-candidate",label,name,method,mode,token,confidence,"row-labels",sorted(set(near)))
+    print("Board-pin-sheet-checked",label)
+
 def main():
+    arg=argparse.ArgumentParser()
+    arg.add_argument("--pins",action="store_true")
+    args=arg.parse_args()
     req=urllib.request.Request(URL,headers={"User-Agent":"Mozilla/5.0"})
     with urllib.request.urlopen(req,timeout=30) as r:
         data=r.read(5*1024*1024+1)
@@ -59,6 +93,9 @@ def main():
             prefix=root/"sheet"
             run(["pdftoppm","-f","5","-l","5","-singlefile","-r","650","-gray","-png",str(pdf),str(prefix)])
             base=Image.open(str(prefix)+".png").rotate(270,expand=True).convert("L")
+            if args.pins:
+                board_pin_candidates(base,root,label)
+                continue
             width,height=base.size
             # Center of actual processor symbol, with overlapping upper and
             # lower blocks: prior 500dpi row audit looked at lateral pins only.
