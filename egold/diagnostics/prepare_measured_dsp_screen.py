@@ -32,7 +32,7 @@ s=s.replace(a,a+'\n                    report["dsp_clock_origin_ns"]=hold_start'
 a='                report["unchanged_image"]=flash.read_bytes()==original\n            elif lcd_calls'
 assert s.count(a)==1
 s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halted":False}
-                snapshots=[];tpu_samples=[];cgu_samples=[];sim_samples=[];nor_upper=[];nor_lock=[];division_samples=[];scu_ident_samples=[];literal_samples=[];literal_ready=False;literal_context=[];literal_pointer=[];literal_origin=[];literal_lineage=[];literal_alu=[];literal_destination=[];literal_consumer=[];literal_second=[];literal_branches=[];literal_branch_operands=[];literal_branch_ram=[]
+                snapshots=[];tpu_samples=[];cgu_samples=[];sim_samples=[];nor_upper=[];nor_lock=[];division_samples=[];scu_ident_samples=[];idchip_path_samples=[];literal_samples=[];literal_ready=False;literal_context=[];literal_pointer=[];literal_origin=[];literal_lineage=[];literal_alu=[];literal_destination=[];literal_consumer=[];literal_second=[];literal_branches=[];literal_branch_operands=[];literal_branch_ram=[]
                 if debug.exists():
                     with debug.open("r",encoding="utf-8",errors="replace") as stream:
                         for line in stream:
@@ -74,6 +74,8 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                             if dv:division_samples.append(tuple(map(int,dv.groups())))
                             si=re.fullmatch(r"egold-scu-ident ns=(-?\\d+) kind=([012345]) count=(\\d+)\\s*",line)
                             if si:scu_ident_samples.append(tuple(map(int,si.groups())))
+                            icp=re.fullmatch(r"egold-idchip-path ns=(-?\\d+) group=([012]) count=(\\d+)\\s*",line)
+                            if icp:idchip_path_samples.append(tuple(map(int,icp.groups())))
                             sim=re.search(r"egold-sim: ns=(-?\\d+) group=([0123]) write=([01]) count=(\\d+)",line)
                             if sim:sim_samples.append(tuple(map(int,sim.groups())))
                             cgu=re.search(r"egold-cgu: ns=(-?\\d+) pll=([01]) dsp_pll=([01]) divider=([012]) core_hz=(\\d+)",line)
@@ -188,7 +190,7 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                 lb_before=[x for x in literal_branches if first_error is not None and origin is not None and x[0]<=origin+first_error]
                 def branch_summary(rows):
                     kinds=("unknown","move_to_register","memory_to_memory_move","alu","other")
-                    memory=("none","nor","ram","io_or_unassigned","mixed_or_unknown")
+                    memory=("none","nor","ram","io_or_unassigned","mixed_or_unknown","possible_idchip")
                     def category(names,n):return names[n] if n<len(names) else "other"
                     return {"observed_call_frames":len(rows),"ranked_predecessors":[{"frame_rank":x[1],"found":bool(x[2]),
                         "instructions_before_call":x[3],"condition_code_category":x[4],"taken":bool(x[5]),
@@ -198,7 +200,7 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                 lbo_before=[x for x in literal_branch_operands if first_error is not None and origin is not None and x[0]<=origin+first_error]
                 def branch_operand_summary(rows):
                     ops=("unknown","add","add_carry","subtract","subtract_carry","xor","and","or","compare")
-                    memory=("none","nor","ram","io_or_unassigned","mixed_or_unknown")
+                    memory=("none","nor","ram","io_or_unassigned","mixed_or_unknown","possible_idchip")
                     origins=forms+("direct_sfr",)
                     def category(names,n):return names[n] if n<len(names) else "other"
                     return {"observations":len(rows),"ranked_inputs":[{"frame_rank":x[1],"operation":category(ops,x[2]),
@@ -208,7 +210,7 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                 lbr_before=[x for x in literal_branch_ram if first_error is not None and origin is not None and x[0]<=origin+first_error]
                 def branch_ram_summary(rows):
                     writers=("unobserved","register_store","memory_copy","other_translated_store","mixed")
-                    memory=("unobserved","nor","ram","io_or_unassigned","mixed_or_unknown")
+                    memory=("unobserved","nor","ram","io_or_unassigned","mixed_or_unknown","possible_idchip")
                     def category(names,n):return names[n] if n<len(names) else "other"
                     return {"observations":len(rows),"ranked_inputs":[{"frame_rank":x[1],
                         "left_ram_writer":category(writers,x[2]),"left_possible_earlier_source":category(memory,x[3]),
@@ -252,6 +254,15 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
                     if first_error is not None and origin is not None and ns<=origin+first_error:
                         scu_id_before[key]=max(count,scu_id_before.get(key,0))
                 report["native_scu_identification"]={"observed_counts_lower_bounds":scu_id_total,"before_first_error_sample_lower_bounds":scu_id_before}
+                idchip_path_names=("same_instruction_load","possible_gpr_input_ancestor","possible_ram_input_ancestor")
+                idchip_path_total={};idchip_path_before={}
+                for ns,group,count in idchip_path_samples:
+                    key=idchip_path_names[group]
+                    idchip_path_total[key]=max(count,idchip_path_total.get(key,0))
+                    if first_error is not None and origin is not None and ns<=origin+first_error:
+                        idchip_path_before[key]=max(count,idchip_path_before.get(key,0))
+                report["native_idchip_path"]={"observed_branch_counts_lower_bounds":idchip_path_total,"before_first_error_sample_lower_bounds":idchip_path_before}
+
 
                 sim_totals={};sim_before={}
                 sim_keys=("control","status","config","data")
@@ -279,6 +290,6 @@ s=s.replace(a,'''                report["native_dsp_model"]={"startups":0,"halte
             elif lcd_calls''',1)
 a='    return {"unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,'
 assert s.count(a)==1
-s=s.replace(a,'    return {"native_dsp_model":report.get("native_dsp_model",{}),\n        "native_tpu":report.get("native_tpu",{}),\n        "native_cgu":report.get("native_cgu",{}),\n        "native_sim":report.get("native_sim",{}),\n        "native_nor_upper":report.get("native_nor_upper",{}),\n        "native_nor_legacy_lock":report.get("native_nor_legacy_lock",{}),\n        "native_c166_divisions":report.get("native_c166_divisions",{}),\n        "native_scu_identification":report.get("native_scu_identification",{}),\n        "native_literal":report.get("native_literal",{}),\n        "native_literal_context":report.get("native_literal_context",{}),\n        "native_literal_pointer":report.get("native_literal_pointer",{}),\n        "native_literal_origin":report.get("native_literal_origin",{}),\n        "native_literal_lineage":report.get("native_literal_lineage",{}),\n        "native_literal_alu":report.get("native_literal_alu",{}),\n        "native_literal_destination":report.get("native_literal_destination",{}),\n        "native_literal_consumer":report.get("native_literal_consumer",{}),\n        "native_literal_second":report.get("native_literal_second",{}),\n        "native_literal_branches":report.get("native_literal_branches",{}),\n        "native_literal_branch_operands":report.get("native_literal_branch_operands",{}),\n        "native_literal_branch_ram":report.get("native_literal_branch_ram",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
+s=s.replace(a,'    return {"native_dsp_model":report.get("native_dsp_model",{}),\n        "native_tpu":report.get("native_tpu",{}),\n        "native_cgu":report.get("native_cgu",{}),\n        "native_sim":report.get("native_sim",{}),\n        "native_nor_upper":report.get("native_nor_upper",{}),\n        "native_nor_legacy_lock":report.get("native_nor_legacy_lock",{}),\n        "native_c166_divisions":report.get("native_c166_divisions",{}),\n        "native_scu_identification":report.get("native_scu_identification",{}),\n        "native_idchip_path":report.get("native_idchip_path",{}),\n        "native_literal":report.get("native_literal",{}),\n        "native_literal_context":report.get("native_literal_context",{}),\n        "native_literal_pointer":report.get("native_literal_pointer",{}),\n        "native_literal_origin":report.get("native_literal_origin",{}),\n        "native_literal_lineage":report.get("native_literal_lineage",{}),\n        "native_literal_alu":report.get("native_literal_alu",{}),\n        "native_literal_destination":report.get("native_literal_destination",{}),\n        "native_literal_consumer":report.get("native_literal_consumer",{}),\n        "native_literal_second":report.get("native_literal_second",{}),\n        "native_literal_branches":report.get("native_literal_branches",{}),\n        "native_literal_branch_operands":report.get("native_literal_branch_operands",{}),\n        "native_literal_branch_ram":report.get("native_literal_branch_ram",{}),\n        "unchanged_image":report.get("unchanged_image") is True and report.get("sha256")==FW24,',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
