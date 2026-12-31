@@ -561,3 +561,31 @@ Since the original C55 runs substantial native DSP code beyond startup and the t
 [Later-response alias-corrected run 53015503279](https://github.com/jeka1202/qemu-siemens-web/actions/runs/53015503279) succeeded; synthetic actual DREAD result through native E806 alias shows two marked byte reads, one first read, one overwrite and actual compare ancestry. Original C55 before first error: at least 128 immutable-ROM shared-word writes, 128 overwritten marks, 32 marked byte reads, 16 first reads, **16 actual conditionals with direct response-derived flags**, no tracked register/RAM compare ancestry, no PRAM shared-write categories. Throughout the run >=1024 ROM words/overwrites but same marked-read/conditional bounds. Genuine Wrong Software 1632, native DSP no halt, 55,820 preerror/381,529 total. This is a concrete exercised DSP data/control path, not yet a failure predicate. No new response or firmware mutation.
 
 The [public physical ROM command header](https://github.com/siemens-mobile-hacks/egold-dev/blob/f9381964e53715fa596cb05ae04a21f261b9f3a0/unit/dsp/dsp-hw.h) defines PLOAD, DLOAD, BRANCH, PREAD and DREAD. Extend the existing real response marks with **last observed public command-field class read by immutable ROM**, and header-versus-transfer-data slot class; it is explicitly not proof of dispatched operation. Clear command attribution on actual new shared command write/reset. For direct response-derived flags, classify the actual flag-producer and fixed C166 condition form; aggregate counts only, no branch outcomes, raw codes, payload, slots or identities. Synthetic real DREAD through the native alias followed immediately by a conditional validates class attribution. This narrows the 16 observed actual response-dependent conditions rather than inventing other command completions. If useful, focus the next independent physical test on that path; no error-causality claim until supported.
+
+
+## 23:02 UTC — различие каталожных позиций E-GOLD
+
+На оригинальных сервисных страницах [C55](https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Service%20Docs/Manual_L25e_A55_C55_V12.pdf#page=4)
+D171 имеет позицию L36810-G6149-D670 (общая IFX/HIT), а
+[C60](https://firmware.center/firmware/Siemens/MC60%20%28Maguro%29/Service%20Docs/Manual_L25e_A60_C60_C61_MC60_V2.pdf#page=4)
+D171 имеет позицию L36197-F5019-F415, помеченную V3.1F/H M42.
+Это подтверждает различие каталожного обозначения, не обязательно
+самой ROM или совместимости регистров. Публичная [фотография
+физического S55](https://commons.wikimedia.org/wiki/File:Siemens_S55_-_Infineon_PMB_7850_E-8115.jpg)
+показывает существование V3.1F M41; она не относится к данному C55.
+Упоминание M41/42 для C55 в таблицах ремонта не является измерением.
+Оригинальная документация C55 V1.0 подтверждает одинаковую логику
+IFX/HIT, но не указывает физический IDCHIP конкретного экземпляра.
+[PCB-рисунки C55/2128 Level 2](https://device.report/m/799dd34668941a431a5d59b01111af7aecc7e6f009fe7a17faf7354232220bc9.pdf#page=12)
+показывают экран и экранирование, маркировку кристалла не дают;
+публичная карточка фото C56 FCC 268116 доступна лишь как метаданные
+в используемом источнике. Не переносить данные C56/S55/C60 на C55.
+Новых точных регистров, соответствующей ROM или заводского состояния
+не найдено. Старые PMB7850 краткие спецификации повторно не нужны.
+
+Последняя проверка [обычной FFS](BYTE-LANE-TAINT.md) показала,
+что оба источника наблюдаемых CMP лежат вне подтверждённых четырёх
+блоков ФС; оба не имели метки предыдущего касания обычной NOR.
+Экран прежний. Общие NOR/FFS и одинаковые диагностические прогоны
+закончены; следующий шаг должен иметь независимую новую
+опору на аппаратные данные, а не подменять проверку.
