@@ -19,7 +19,7 @@ def qtest(sock):
         return reply
     return call
 
-def verify(binary, board, ordinary):
+def verify(binary, board, ordinary, observe_upper):
     mib=8;pid=0x0017;wide_commands=pcl_gate=protection_fixture=ordinary_buffer_fixture=False
     report = {"mib": mib, "pid": hex(pid), "synthetic": True,
               "upper_address_line_strapped_low": True,"wide_commands":wide_commands,"pcl_gate":pcl_gate,"protection_fixture":protection_fixture}
@@ -68,6 +68,8 @@ pins = {{
         category_log=root/"category.log"
         env=os.environ.copy();env.pop("EGOLD_DISPLAY_NOR_CATEGORIES",None)
         env["EGOLD_ST_LW064D_ORDINARY"]="1" if ordinary else "0"
+        env["EGOLD_ST_SHUTDOWN_OBSERVE"]="1" if observe_upper else "0"
+        if observe_upper:cmd+=["-d","guest_errors","-D",str(category_log)]
         if ordinary_buffer_fixture:
             if protection_fixture or pcl_gate:raise ValueError("ordinary synthetic fixture only")
             env["EGOLD_DISPLAY_NOR_CATEGORIES"]="1"
@@ -133,12 +135,27 @@ pins = {{
                         writew(addr,0xff)
                         assert readw(addr+4)==0x1357 and readw(addr+30)==0x2468
                         report["same_page_sparse_program_verified"]=True
+                    if observe_upper:
+                        addr=base+0x300
+                        # Only independently generated dummy memory.
+                        writew(addr,0xa570) # idle read/status command class
+                        writew(addr,0xa5e8) # ordinary program setup class
+                        writew(addr,0xe8);writew(addr,0);writew(addr,0x1357)
+                        writew(addr,0xa5d0) # confirmation phase
+                        writew(addr,0x50);writew(addr,0xff)
+                        writew(addr,0xe8);writew(addr,0);writew(addr,0x1357);writew(addr,0xd0)
+                        writew(addr,0xa5ff) # busy read command class
+                        q.call("cont");time.sleep(.04);q.call("stop")
                     q.call("quit")
             finally:
                 if proc.poll() is None:
                     proc.terminate()
                     try:proc.wait(3)
                     except subprocess.TimeoutExpired:proc.kill();proc.wait()
+        if observe_upper:
+            cats=[int(m[1]) for line in category_log.read_text(errors="replace").splitlines() if (m:=re.fullmatch(r"egold-st-command-phase category=([1-4])",line))]
+            report["exact_upper_observer_categories"]=cats==[1,3,4,2]
+            assert report["exact_upper_observer_categories"]
         report["original_synthetic_backing_unchanged"]=flash.read_bytes()==image
     print(json.dumps(report,indent=2))
     assert all(report[key] for key in ("exact_st_signature","exact_common_query","exact_extended_query","ordinary_array_restored","original_synthetic_backing_unchanged"))
@@ -146,4 +163,5 @@ pins = {{
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path)
     p.add_argument("--ordinary",action="store_true")
-    a=p.parse_args();verify(a.qemu,a.board,a.ordinary)
+    p.add_argument("--observe-upper",action="store_true")
+    a=p.parse_args();verify(a.qemu,a.board,a.ordinary,a.observe_upper)
