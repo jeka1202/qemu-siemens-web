@@ -126,6 +126,7 @@ jobs:
           # Include the native mailbox alias to shared word 3 in the provenance observer.
           python3 egold/diagnostics/apply_dsp_response_path.py qemu-src
           python3 egold/diagnostics/apply_dsp_response_class.py qemu-src
+          python3 egold/hardware/apply_native_shared_ram.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
@@ -282,6 +283,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "DSP response provenance fixture failed" }
           python egold/diagnostics/test_dsp_response_class.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "DSP direct response classification fixture failed" }
+          python egold/diagnostics/test_dsp_response_class.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin --native-shared
+          if ($LASTEXITCODE -ne 0) { throw "Native XBUS shared RAM fixture failed" }
           python egold/diagnostics/test_public_literal_observer.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --signatures
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal observer failed" }
           python egold/diagnostics/test_public_literal_context.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
@@ -331,7 +334,7 @@ jobs:
           python egold/hardware/test_tpu_normal_frame.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic normal TPU frame timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Classify actual direct flags and public DSP response command field
+      - name: Test genuine C55 with native shared RAM instead of legacy E806 overlay
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -394,6 +397,7 @@ jobs:
             $env:EGOLD_DSP_STARTUP_PATH='0'
             $env:EGOLD_GEA_CRC_OBSERVE='0'
             $env:EGOLD_DSP_RESPONSE_PATH='1'
+            $env:EGOLD_NATIVE_SHARED_RAM='1'
             $env:EGOLD_LPSA_STORAGE='0'
             $env:EGOLD_SCCU_REFIN_STORAGE='0'
             $mode='st-x16'
@@ -401,7 +405,7 @@ jobs:
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
             $env:EGOLD_ST_LW064D_LOCK='0'
-            Write-Output "Signature decoder=$mode"
+            Write-Output "Signature decoder=$mode NativeSharedRAM=$env:EGOLD_NATIVE_SHARED_RAM"
             python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
             if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
             $s=(Get-Content "measured-dsp-screen-$mode.json" -Raw|ConvertFrom-Json)[0]
