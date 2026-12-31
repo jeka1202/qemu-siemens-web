@@ -82,6 +82,7 @@ jobs:
           python3 egold/oakdsp/apply_oak_paced.py qemu-src
           python3 egold/hardware/apply_measured_tpu.py qemu-src
           python3 egold/hardware/apply_cgu_pll_candidate.py qemu-src
+          python3 egold/oakdsp/apply_oak_cgu_sync.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
@@ -206,7 +207,9 @@ jobs:
           $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
           python egold/diagnostics/test_oak_paced.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "Paced original ROM timing fixture failed" }
-      - name: Compare original C55 synchronous versus paced native DSP
+          python egold/diagnostics/test_oak_cgu_edge.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          if ($LASTEXITCODE -ne 0) { throw "CGU source clock edge timing fixture failed" }
+      - name: Compare original C55 with synchronized external DSP clock selection
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
