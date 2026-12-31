@@ -1,4 +1,4 @@
-name: Compare native error-path categories between Intel control and corrected ST
+name: Reuse native measured fetch candidate for synthetic validation
 on:
   push:
     branches: [egold-experimental]
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Siemens-EGold-0.125-measured-oak-win-x64
-          run-id: 52980875390
+          run-id: 52986004689
           github-token: ${{ github.token }}
       - uses: actions/checkout@v4
         with:
@@ -41,7 +41,14 @@ jobs:
           $zip='Siemens-EGold-0.125-measured-oak-win-x64.zip'
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
           Expand-Archive $zip dist
-      - name: Reuse compiled RAM form observer after summary fix
+      - name: Validate synthetic fetch cost categories
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
+          python egold/diagnostics/test_c166_fetch_ram_cycles.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Measured fetch timing synthetic fixture failed" }
+      - name: Check independently measured C166S instruction timing
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -57,15 +64,15 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Screen observer preparation failed" }
             $env:EGOLD_CGU_PLL52='0'
             $env:EGOLD_NO_CARD_SIM='0'
-            $env:EGOLD_LITERAL_TRACE='1'
-            $env:EGOLD_LITERAL_CONTEXT='1'
-            $env:EGOLD_LITERAL_POINTER='1'
+            $env:EGOLD_LITERAL_TRACE='0'
+            $env:EGOLD_LITERAL_CONTEXT='0'
+            $env:EGOLD_LITERAL_POINTER='0'
             $env:EGOLD_LITERAL_DESTINATION='0'
-            $env:EGOLD_LITERAL_BRANCH='1'
-            $env:EGOLD_IDCHIP_PATH='1'
-            $env:EGOLD_PEC_BUS_OBSERVE='1'
+            $env:EGOLD_LITERAL_BRANCH='0'
+            $env:EGOLD_IDCHIP_PATH='0'
+            $env:EGOLD_PEC_BUS_OBSERVE='0'
             $env:EGOLD_DIVISION_OBSERVE='0'
-            $env:EGOLD_C55_SCU_IDENT_OBSERVE='1'
+            $env:EGOLD_C55_SCU_IDENT_OBSERVE='0'
             $env:EGOLD_OAK_PACED='1'
             $env:EGOLD_EBU_CS2_READ_OBSERVE='0'
             $env:EGOLD_EBU_CS2_READ_CYCLES='0'
@@ -73,11 +80,19 @@ jobs:
             $env:EGOLD_ST_SHUTDOWN_OBSERVE='1'
             $env:EGOLD_NOR_SIGNATURE_TRACE='1'
             $env:EGOLD_ST_LW064D_T192='0'
-            $env:EGOLD_C55_BOARD_OBSERVE='1'
-            $floatingRx=$false
-            foreach ($mode in @('st-x16')) {
-            if ($mode -eq 'st-x16-rx-idle' -and !$floatingRx) { Write-Output 'Idle peer comparison skipped: dominant RX not observed floating'; continue }
-            $env:EGOLD_C55_RX_IDLE_PEER=if ($mode -eq 'st-x16-rx-idle') {'1'} else {'0'}
+            $env:EGOLD_C55_BOARD_OBSERVE='0'
+            $env:EGOLD_C55_RX_IDLE_PEER='0'
+            $env:EGOLD_TPU_RF_OBSERVE='0'
+            $env:EGOLD_ST_ALL_PROGRAM_VERIFY='0'
+            $env:EGOLD_TPU_RFRAM='0'
+            $env:EGOLD_TPU_TGERB_NO_RESET='0'
+            $env:EGOLD_TPU_CODE11_GP2='0'
+            $env:EGOLD_TPU_COMPARE1_FDIS='0'
+            $env:EGOLD_C166_FETCH_RAM_OBSERVE='1'
+            $relevant=$false
+            foreach ($mode in @('st-x16','st-x16-measured-fetch')) {
+            if ($mode -eq 'st-x16-measured-fetch' -and !$relevant) { Write-Output 'Candidate skipped: no measured instruction form executed from IRAM/XBUS before error'; continue }
+            $env:EGOLD_C166_FETCH_RAM_CYCLES=if ($mode -eq 'st-x16-measured-fetch') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -91,15 +106,16 @@ jobs:
             Write-Output "KnownWrongSoftware=$($s.known_error_frame_seen) AcceptedBytes=$($s.native_display_accepted_bytes)"
             $nor=$s.native_st_nor_lifecycle
             $expectedProfile=if ($mode -eq 'intel') {'intel-j3a-control'} else {'st-m58lw064d-candidate'}
-            if ($s.native_flash_profile -ne $expectedProfile -or !$s.native_literal.probe_ready -or !$nor.enabled -or
+            if ($s.native_flash_profile -ne $expectedProfile -or !$nor.enabled -or
                 !$nor.shutdown_observer_enabled -or $nor.ordinary_candidate_enabled -or $nor.lock_candidate_enabled -or
                 $nor.t192_candidate_enabled -or !$s.signature_trace.windows.Count) { throw 'Incomplete diagnostic setup' }
             Write-Output "NaturalExit=$($s.process_exited) CleanExit=$($s.exit_code -eq 0)"
-            Write-Output ("Literal="+($s.native_literal|ConvertTo-Json -Depth 4 -Compress))
-            Write-Output ("Branches="+($s.native_literal_branches.before_first_error_sample|ConvertTo-Json -Depth 5 -Compress))
-            Write-Output ("BranchInputs="+($s.native_literal_branch_operands.before_first_error_sample|ConvertTo-Json -Depth 5 -Compress))
-            Write-Output ("RAMOrigin="+($s.native_literal_branch_ram.before_first_error_sample|ConvertTo-Json -Depth 5 -Compress))
-            Write-Output ("RAM-forms="+($s.native_literal_ram_forms.before_first_error_sample|ConvertTo-Json -Depth 5 -Compress))
+            $fetch=$s.native_fetch_ram_cycles
+            Write-Output ("RAM-fetch="+($fetch|ConvertTo-Json -Depth 5 -Compress))
+            if ($mode -eq 'st-x16') {
+              $relevant=$s.known_error_frame_seen -and (@($fetch.before_first_error_sample_lower_bounds.PSObject.Properties).Count -gt 0)
+              Write-Output "MeasuredFetchRelevant=$relevant"
+            }
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
