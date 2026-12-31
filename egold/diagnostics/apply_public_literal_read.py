@@ -34,6 +34,7 @@ void HELPER(egold_public_literal_read)(uint32_t address,uint32_t width,uint32_t 
             uint64_t parsed=g_ascii_strtoull(input,&end,10);
             if(end&&!*end&&parsed<=0x800000-(sizeof(literal)-1)){
                 target=parsed;enabled=true;
+                qemu_log_mask(LOG_GUEST_ERROR,"egold-public-literal-ready\\n");
             }
         }
     }
