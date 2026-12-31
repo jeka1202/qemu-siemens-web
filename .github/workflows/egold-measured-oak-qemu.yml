@@ -275,7 +275,7 @@ jobs:
           python egold/diagnostics/test_c55_p7_bit.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic P7 branch observer failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Identify direct P7 pin tests in corrected ST C55
+      - name: Identify direct P7 pin tests with compatible CPU diagnostics
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
