@@ -147,7 +147,8 @@ once(a,'''                def lane_sources(mask):
                     for row in cap:
                         key=tuple(sorted(by.get(row[1],{}).items()))
                         patterns[key]=patterns.get(key,0)+1
-                    labels=("fixed_public_literal","same_4KiB_page","same_64KiB_segment","other_ordinary_array","unclassified_NOR","RAM_transit","ALU_transit","runtime_array_touch")
+                    labels=("fixed_public_literal","same_4KiB_page","same_64KiB_segment","other_ordinary_array","unclassified_NOR","RAM_transit","ALU_transit",
+                        "ordinary_ffs_geometry" if os.environ.get("EGOLD_LANE_FFS_RANGES") else "runtime_array_touch")
                     def kinds(mask):
                         return [label for i,label in enumerate(labels) if mask&(1<<i)]
                     return [{"samples":n,"gates":[{"shadow_rank_capped16":rank,
@@ -180,6 +181,7 @@ once(a,'''                def lane_sources(mask):
                     "candidate_shape_patterns_before_error":shape_summary(lane_before(lane_shapes),lane_before(lane_candidate_cap)),
                     "candidate_origin_enabled":bool(lane_origins),
                     "runtime_touch_enabled":os.environ.get("EGOLD_LANE_RUNTIME_TOUCH")=="1",
+                    "ordinary_ffs_geometry_enabled":bool(os.environ.get("EGOLD_LANE_FFS_RANGES")),
                     "candidate_origin_patterns_before_error":origin_summary(lane_before(lane_origins),lane_before(lane_candidate_cap))}
 '''+a)
 a='"native_capcom_stopped":report.get("native_capcom_stopped",{}),'
