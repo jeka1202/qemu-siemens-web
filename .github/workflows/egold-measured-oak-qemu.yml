@@ -221,7 +221,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal pointer observer failed" }
           python egold/diagnostics/test_public_literal_destination.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic fixed-literal destination observer failed" }
-      - name: Classify C55 RAM text consumer and copy-call relation
+          python egold/diagnostics/test_public_literal_second.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic second literal copy observer failed" }
+      - name: Observe the second actual C55 RAM copy and its consumer
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -264,6 +266,7 @@ jobs:
             Write-Output ($s.native_literal_alu|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_destination|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_consumer|ConvertTo-Json -Compress)
+            Write-Output ($s.native_literal_second|ConvertTo-Json -Compress)
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
