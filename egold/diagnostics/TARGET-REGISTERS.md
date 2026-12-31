@@ -225,3 +225,7 @@ Independent timing gap: existing native bridge completes entire original ROM wor
 ### 2026-12-31 01:55 UTC: deterministic AFE clock-edge fix verified
 
 [Corrected binary 52881464483](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52881464483) passed all seven deterministic qtest checks: actual original ROM startup, disabled initial state, no retroactive sample on enable after disabled 2 ms, no flag before one sample period, flag after the period, exact virtual time advance and quiet after disabling again. The old binary failed two of these checks. This independently validates the clock-gating correction; actual C55 remains Wrong Software as recorded above. No further identical AFE tests are needed.
+
+### 2026-12-31 01:58 UTC: asynchronous native DSP verified on original C55
+
+[Run 52881505446](https://github.com/jeka1202/qemu-siemens-web/actions/runs/52881505446) passed every integrated fixture, including held reset, non-instant release, actual version startup, original PREAD/DREAD pending after pulse and exact original values upon completion. Same binary C55 off/on asynchronous execution both produced the identical known Wrong Software raster with 1,632 accepted bytes; original image unchanged. Off first known sample 712.795 ms, 355,627 DSP instructions/1,500 IRQs; on first sample 716.238 ms, 384,763 instructions/1,918 IRQs and no faults. Native execution timing genuinely changed, but the error has not been removed. Retain paced mode as optional rather than claim a working menu.
