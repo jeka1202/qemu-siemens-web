@@ -26,6 +26,7 @@ typedef struct {
 static LiteralBranch literal_branches[8192];
 static uint64_t literal_branch_count,literal_flag_seq;
 static unsigned literal_code,literal_memclass,literal_flag_class,literal_flag_mem,literal_flag_mask;
+static unsigned ram_store_reg_seen,ram_store_reg_source;
 static bool literal_branch_reported;
 static uint64_t literal_branch_frame(void){
     for(int i=(int)literal_depth-1;i>=0;i--)
@@ -63,7 +64,7 @@ void HELPER(egold_literal_branch)(uint32_t taken){
 /* Only source categories, never guest bytes, are kept here. Keys use the
  * resolved RAM backing object and byte offset internally, bounded per run. */
 static GHashTable *literal_ram_regions;
-static unsigned literal_ram_entries,ram_store_reg_seen,ram_store_reg_source;
+static unsigned literal_ram_entries;
 static void literal_ram_note(MemoryRegion *mr,hwaddr off,unsigned writer,unsigned source){
     if(!literal_ram_regions)literal_ram_regions=g_hash_table_new_full(g_direct_hash,g_direct_equal,NULL,(GDestroyNotify)g_hash_table_unref);
     GHashTable *cells=g_hash_table_lookup(literal_ram_regions,mr);
