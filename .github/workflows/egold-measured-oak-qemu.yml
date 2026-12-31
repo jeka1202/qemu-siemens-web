@@ -54,6 +54,7 @@ jobs:
           python3 egold/nor/apply_j3_ordinary_upper.py qemu-src
           python3 egold/nor/apply_j3_busy_array.py qemu-src
           python3 egold/nor/apply_j3_buffer_bounds.py qemu-src
+          python3 egold/nor/apply_j3_legacy_lock.py qemu-src
           # Native EBU A22/A23 are now present in the pinned source.
           python3 egold/capcom/apply_upstream_capcom.py qemu-src upstream-capcom
           # Native CPU now handles measured SCXT SP after push.
@@ -205,6 +206,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Original Mask ROM live QEMU boot failed" }
           python egold/nor/test_j3.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --ordinary-buffer-fixture --busy-array-reject --ordinary-wide --report j3-upper.json
           if ($LASTEXITCODE -ne 0) { throw "Synthetic J3A ordinary wide command fixture failed" }
+          python egold/nor/test_j3_legacy_lock.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic ordinary J3A lock fixture failed" }
       - name: Verify paced original ROM reset and command handshakes
         shell: pwsh
         run: |
@@ -226,7 +229,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic second literal copy observer failed" }
           python egold/diagnostics/test_public_literal_branch.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic conditional predecessor observer failed" }
-      - name: Classify ALU operand origins before source-copy call frames
+      - name: Check actual C55 after documented ordinary NOR legacy-lock WSM correction
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -246,7 +249,7 @@ jobs:
             $env:EGOLD_LITERAL_CONTEXT='1'
             $env:EGOLD_LITERAL_POINTER='1'
             $env:EGOLD_LITERAL_DESTINATION='0'
-            $env:EGOLD_LITERAL_BRANCH='1'
+            $env:EGOLD_LITERAL_BRANCH='0'
             foreach ($mode in @('1')) {
             $env:EGOLD_OAK_PACED=$mode
             Write-Output "Paced native DSP candidate=$mode"
@@ -261,6 +264,7 @@ jobs:
             Write-Output ($s.native_cgu|ConvertTo-Json -Compress)
             Write-Output ($s.native_sim|ConvertTo-Json -Compress)
             Write-Output ($s.native_nor_upper|ConvertTo-Json -Compress)
+            Write-Output ($s.native_nor_legacy_lock|ConvertTo-Json -Compress)
             if (!$s.native_literal.probe_ready) { throw "Fixed literal probe not active" }
             Write-Output ($s.native_literal|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_context|ConvertTo-Json -Compress)
