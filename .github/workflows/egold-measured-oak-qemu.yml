@@ -272,8 +272,10 @@ jobs:
           # Synthetic fixture activates XBUS window zero and validates its peripheral ID first.
           python egold/diagnostics/test_c55_board_observe.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Exact board access fixture failed" }
+          python egold/diagnostics/test_c55_p7_bit.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic P7 branch observer failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Compare actual C55 P7 read and write categories with corrected ST decoder
+      - name: Identify direct P7 pin tests in corrected ST C55
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
