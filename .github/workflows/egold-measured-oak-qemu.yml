@@ -84,6 +84,7 @@ jobs:
           python3 egold/diagnostics/apply_idchip_branch_shape.py qemu-src
           python3 egold/diagnostics/apply_idchip_near_ram.py qemu-src
           python3 egold/diagnostics/apply_pec_bus_observation.py qemu-src
+          python3 egold/hardware/apply_ebu_cs2_read_timing.py qemu-src
           python3 egold/hardware/apply_pcl.py qemu-src
           python3 egold/diagnostics/apply_display_control_category.py qemu-src
           python3 egold/diagnostics/apply_display_nor_category.py qemu-src
@@ -246,8 +247,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "IDCHIP near RAM fixture failed" }
           python egold/diagnostics/test_pec_bus_observation.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "PEC bus fixture failed" }
+          python egold/diagnostics/test_ebu_cs2_read_timing.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "CS2 timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Check whether original C55 uses PEC external-bus moves
+      - name: Compare narrow measured external CS2 RAM read timing
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -272,9 +275,13 @@ jobs:
             $env:EGOLD_PEC_BUS_OBSERVE='1'
             $env:EGOLD_DIVISION_OBSERVE='0'
             $env:EGOLD_C55_SCU_IDENT_OBSERVE='1'
-            foreach ($mode in @('1')) {
-            $env:EGOLD_OAK_PACED=$mode
-            Write-Output "Paced native DSP candidate=$mode"
+            $env:EGOLD_OAK_PACED='1'
+            $env:EGOLD_EBU_CS2_READ_OBSERVE='1'
+            $eligible=$false
+            foreach ($mode in @('0','1')) {
+            if ($mode -eq '1' -and !$eligible) { break }
+            $env:EGOLD_EBU_CS2_READ_CYCLES=$mode
+            Write-Output "External CS2 read timing candidate=$mode"
             python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
             if ($LASTEXITCODE -ne 0) { throw "C55 observation failed" }
             $s=(Get-Content "measured-dsp-screen-$mode.json" -Raw|ConvertFrom-Json)[0]
@@ -297,6 +304,9 @@ jobs:
             Write-Output ($s.native_idchip_near_ram|ConvertTo-Json -Compress)
             if ($null -eq $s.native_pec_bus -or !$s.native_pec_bus.observation_enabled) { throw "PEC bus summary missing" }
             Write-Output ($s.native_pec_bus|ConvertTo-Json -Compress)
+            if ($null -eq $s.native_ebu_cs2_reads) { throw "CS2 read summary missing" }
+            Write-Output ($s.native_ebu_cs2_reads|ConvertTo-Json -Depth 6 -Compress)
+            if ($mode -eq "0") { $eligible=@($s.native_ebu_cs2_reads.before_first_error_sample_lower_bounds.psobject.Properties).Count -gt 0 }
             if (!$s.native_literal.probe_ready) { throw "Fixed literal probe not active" }
             Write-Output ($s.native_literal|ConvertTo-Json -Compress)
             Write-Output ($s.native_literal_context|ConvertTo-Json -Compress)
