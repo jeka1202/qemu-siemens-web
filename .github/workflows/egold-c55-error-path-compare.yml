@@ -18,7 +18,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Siemens-EGold-0.125-measured-oak-win-x64
-          run-id: 52979067405
+          run-id: 52980875390
           github-token: ${{ github.token }}
       - uses: actions/checkout@v4
         with:
@@ -41,7 +41,7 @@ jobs:
           $zip='Siemens-EGold-0.125-measured-oak-win-x64.zip'
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
           Expand-Archive $zip dist
-      - name: Compare original FW24 error-path categories without recompilation
+      - name: Reuse compiled RAM form observer after summary fix
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -75,7 +75,7 @@ jobs:
             $env:EGOLD_ST_LW064D_T192='0'
             $env:EGOLD_C55_BOARD_OBSERVE='1'
             $floatingRx=$false
-            foreach ($mode in @('intel','st-x16')) {
+            foreach ($mode in @('st-x16')) {
             if ($mode -eq 'st-x16-rx-idle' -and !$floatingRx) { Write-Output 'Idle peer comparison skipped: dominant RX not observed floating'; continue }
             $env:EGOLD_C55_RX_IDLE_PEER=if ($mode -eq 'st-x16-rx-idle') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
@@ -99,6 +99,7 @@ jobs:
             Write-Output ("Branches="+($s.native_literal_branches.before_first_error_sample|ConvertTo-Json -Depth 5 -Compress))
             Write-Output ("BranchInputs="+($s.native_literal_branch_operands.before_first_error_sample|ConvertTo-Json -Depth 5 -Compress))
             Write-Output ("RAMOrigin="+($s.native_literal_branch_ram.before_first_error_sample|ConvertTo-Json -Depth 5 -Compress))
+            Write-Output ("RAM-forms="+($s.native_literal_ram_forms.before_first_error_sample|ConvertTo-Json -Depth 5 -Compress))
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
