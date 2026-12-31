@@ -77,10 +77,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                         (0xf8c2,0xfc04),(0xf846,0x0002),(0x002d,),
                         (0xf4f2,0x0090),(0x84a8,),(0xf846,0x1234),(0x002d,),
                     ]
-                    pc=0xf342
+                    pc=0xf342;ends=[]
                     for insn in after:
                         for word in insn:
                             t(f"writew 0x{pc:x} 0x{word:x}");pc+=2
+                        ends.append(pc)
                     end=pc
                     t(f"writew 0x{end:x} 0x00cc")
                     out["pec_pointer_and_control_setup"]=(int(t("readw 0xfce0").split()[1],16)==0xf3d0 and int(t("readw 0xfce2").split()[1],16)==0xf3d2 and int(t("readw 0xfec0").split()[1],16)==2)
@@ -95,8 +96,20 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     out["single_native_pec_word"]=int(t("readw 0xf3d2").split()[1],16)==0x1102
                     out["count_decreased_once"]=int(t("readw 0xfec0").split()[1],16)&255==1
                     if rsp(gs,"z0,f342,2")!="OK":raise RuntimeError("remove fixture breakpoint")
-                    if rsp(gs,f"Z0,{end:x},2")!="OK":raise RuntimeError("end fixture breakpoint")
-                    rsp(gs,"c")
+                    print("Synthetic PEC prefix:", {k:v for k,v in out.items()}, flush=True)
+                    completed=0
+                    for index,expected in enumerate(ends):
+                        try:
+                            rsp(gs,"s")
+                            data=bytes.fromhex(rsp(gs,"g"))
+                        except (OSError,RuntimeError):
+                            print("Synthetic post-PEC step timeout:",index,flush=True)
+                            break
+                        if struct.unpack("<I",data[32:36])[0]!=expected:
+                            print("Synthetic post-PEC step divergence:",index,flush=True)
+                            break
+                        completed+=1
+                    print("Synthetic post-PEC steps completed:",completed,flush=True)
                     data=bytes.fromhex(rsp(gs,"g"))
                     out["all_post_pec_instructions_completed"]=struct.unpack("<I",data[32:36])[0]==end
                     regs=struct.unpack("<16H",data[:32])
