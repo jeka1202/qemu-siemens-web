@@ -1,0 +1,71 @@
+name: E-Gold measured CAPCOM local comparison delta
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-capcom-delta.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.125-new-upstream-win-x64
+          run-id: 52786939764
+          github-token: ${{ github.token }}
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.125-measured-oak-win-x64
+          run-id: 52870220403
+          github-token: ${{ github.token }}
+          path: new
+      - name: Verify original CI packages and create byte-level application delta
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path,PurePosixPath
+          def digest(data): return hashlib.sha256(data).hexdigest()
+          def scan(folder):
+              p=next(Path(folder).glob('*.zip'))
+              expected=next(Path(folder).glob('*.sha256')).read_text().split()[0].lower()
+              assert digest(p.read_bytes())==expected
+              z=zipfile.ZipFile(p)
+              result={}
+              roots=set()
+              for info in z.infolist():
+                  if info.is_dir():continue
+                  parts=PurePosixPath(info.filename).parts
+                  assert len(parts)>1 and '..' not in parts and not info.filename.startswith('/')
+                  roots.add(parts[0])
+                  rel='/'.join(parts[1:])
+                  assert rel not in result
+                  result[rel]=(digest(z.read(info)),info)
+              assert len(roots)==1
+              return z,result,roots.pop(),expected
+          a,old,_,old_hash=scan('old')
+          b,new,target,new_hash=scan('new')
+          changed={p for p,entry in new.items() if p not in old or old[p][0]!=entry[0]}
+          manifest={p:{'sha256':h,'from_old':p not in changed,'size':i.file_size} for p,(h,i) in sorted(new.items())}
+          with zipfile.ZipFile('delta-measured-capcom.zip','w',zipfile.ZIP_DEFLATED,compresslevel=9) as d:
+              d.writestr('manifest.json',json.dumps(manifest,sort_keys=True))
+              d.writestr('package.json',json.dumps({'target':target,'old_zip_sha256':old_hash,'new_zip_sha256':new_hash}))
+              for p in sorted(changed):
+                  d.writestr('changed/'+p,b.read(new[p][1]))
+              d.write('egold/diagnostics/prepare_measured_dsp_screen.py','prepare_measured_dsp_screen.py')
+          print('Files',len(new),'changed',len(changed),'delta bytes',Path('delta-measured-capcom.zip').stat().st_size)
+          print('Delta SHA256',digest(Path('delta-measured-capcom.zip').read_bytes()))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EGold-measured-capcom-delta-from-0.125
+          path: delta-measured-capcom.zip
+          retention-days: 7
