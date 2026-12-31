@@ -26,7 +26,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
              "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off",
              "-qtest-log","NUL" if os.name=="nt" else "/dev/null",
              "-global","pmb7850-tpu.egold-measured=on",
-             "-global","pmb7850-tpu.egold-rfram="+("on" if enabled else "off")]
+             "-global","pmb7850-tpu.egold-rfram="+("on" if enabled else "off"),
+             "-global","pmb7850-tpu.egold-tgerb-no-counter-reset="+("on" if enabled else "off")]
         with (d/"qemu.log").open("w+b") as log:
             proc=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log)
             try:
@@ -41,6 +42,10 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     t("writew 0xe400 0x33cc")
                     result["independent_rf_bounds"]=(read(0xe080),read(0xe3fe))==((0x12a5,0x5a21) if enabled else (0,0))
                     result["independent_event_ram"]=read(0xe400)==0x33cc
+                    # The measured model starts TINI at E060. E048 is TGERB.
+                    t("writew 0xe060 1");t("clock_step 60000")
+                    before=read(0xe034);t("writew 0xe048 1");after=read(0xe034)
+                    result["tgerb_live_counter_profile"]=before>0 and after==(before if enabled else 0)
                     q.call("quit")
             finally:
                 if proc.poll() is None:
