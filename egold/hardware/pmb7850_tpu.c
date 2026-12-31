@@ -40,7 +40,10 @@ struct Pmb7850Tpu {
     int64_t last_ns;
     bool correction_pending,measured;
     uint16_t event_base,event_top,ram[512];
-    uint64_t counts[6];
+    uint64_t counts[6],events;
+    Object *mailbox;
+    uint16_t event_cursor,event_time,event_trigger;
+    bool event_valid,advancing;
 };
 static const DebugReg reg[] = {
     {"CORRECTION",TPU_CORRECTION,NULL,0},{"OVERFLOW",TPU_OVERFLOW,NULL,0},
@@ -65,6 +68,36 @@ static void tpu_observe(Pmb7850Tpu *s,uint32_t o,bool write){
         qemu_log_mask(LOG_GUEST_ERROR,"egold-tpu: ns=%" PRId64 " group=%u write=%u count=%" PRIu64 "\n",
             qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),group,write,n);
 }
+extern void pmb7850_mailbox_tpu_event(Object *,unsigned,bool);
+void pmb7850_tpu_set_mailbox(Object *obj,Object *mailbox){
+    PMB7850_TPU(obj)->mailbox=mailbox;
+}
+static void prefetch(Pmb7850Tpu *s){
+    unsigned i=s->event_cursor;
+    s->event_valid=s->measured&&i+2u<s->event_top&&i+2u<512;
+    if(s->event_valid){s->event_time=s->ram[i+1]&0x7fff;s->event_trigger=s->ram[i+2];s->event_cursor=i+3;}
+}
+static void event_begin_frame(Pmb7850Tpu *s){
+    s->event_cursor=s->event_base;
+    prefetch(s);
+}
+static void event_due(Pmb7850Tpu *s){
+    /* A bounded table of three-word entries. Ignore stale/past or unknown
+     * events; only measured code categories are forwarded. */
+    for(unsigned n=0;n<171&&s->event_valid&&s->event_time<=s->count;n++){
+        if(s->event_time==s->count){
+            unsigned code=(s->event_trigger>>6)&31;
+            if((code>=1&&code<=8)||code==14||code==15){
+                uint64_t count=++s->events;
+                if(count<=4||(count&(count-1))==0)
+                    qemu_log_mask(LOG_GUEST_ERROR,"egold-tpu: ns=%" PRId64 " group=3 write=1 count=%" PRIu64 "\n",
+                        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),count);
+                if(s->mailbox)pmb7850_mailbox_tpu_event(s->mailbox,code,!!(s->event_trigger&0x800));
+            }
+        }
+        prefetch(s);
+    }
+}
 static bool running(Pmb7850Tpu *s) {
     return (s->control & (s->measured?1:3)) != 0 && s->overflow >= 1;
 }
@@ -75,16 +108,20 @@ static void fire(Pmb7850Tpu *s,unsigned i) {
 /* Counter elapsed ticks at exactly 13/6000 ticks/ns, retaining the
  * fractional remainder; scheduling uses ceiling rather than truncating. */
 static void advance(Pmb7850Tpu *s) {
+    if(s->advancing)return;
     int64_t now=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     uint64_t delta=MAX(now-s->last_ns,0);
     s->last_ns=now;
     if (!running(s)) return;
+    s->advancing=true;
+    event_due(s);
     uint64_t accumulated=delta*rate(s)+s->fraction;
     uint64_t ticks=accumulated/6000;
     s->fraction=accumulated%6000;
     while(ticks) {
         uint32_t period=(uint32_t)s->overflow+1;
         uint32_t until=period-s->count;
+        if(s->event_valid&&s->event_time>s->count&&s->event_time<period)until=MIN(until,s->event_time-s->count);
         uint32_t step=MIN(ticks,until);
         uint32_t end=s->count+step;
         for(unsigned i=0;i<2;i++)
@@ -99,14 +136,18 @@ static void advance(Pmb7850Tpu *s) {
                 s->correction_pending=false;
             }
             for(unsigned i=0;i<2;i++)if(s->compare[i]==0)fire(s,i);
+            event_begin_frame(s);
         }
+        event_due(s);
     }
+    s->advancing=false;
 }
 static void schedule(Pmb7850Tpu *s) {
     timer_del(s->timer);
     if(!running(s))return;
     uint32_t period=(uint32_t)s->overflow+1;
     uint32_t next=period-s->count;
+    if(s->event_valid&&s->event_time>s->count&&s->event_time<period)next=MIN(next,s->event_time-s->count);
     for(unsigned i=0;i<2;i++) {
         if((s->control&BIT(i)) && s->compare[i]>s->count &&
            s->compare[i]<period)
@@ -169,6 +210,7 @@ static void tpu_write(Ifx16Module *m,uint32_t offset,uint32_t value) {
         s->control=s->measured?value&3:value;
         if(!was && running(s)) {
             s->count=0;s->fraction=0;
+            event_begin_frame(s);event_due(s);
             for(unsigned i=0;i<2;i++)if(s->compare[i]==0)fire(s,i);
         }
         break;
@@ -191,6 +233,7 @@ static void tpu_reset(Object *obj,ResetType type) {
     s->compare[0]=s->compare[1]=s->correction=s->skip=s->tgert=s->tpara=s->control=0;
     s->correction_pending=false;s->event_base=s->event_top=0;
     memset(s->ram,0,sizeof(s->ram));memset(s->counts,0,sizeof(s->counts));
+    s->event_valid=s->advancing=false;s->event_cursor=0;s->events=0;
 }
 static const Property tpu_props[]={DEFINE_PROP_BOOL("egold-measured",Pmb7850Tpu,measured,false)};
 static void tpu_class_init(ObjectClass *oc,const void *unused) {
