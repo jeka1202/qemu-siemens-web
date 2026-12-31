@@ -51,6 +51,7 @@ jobs:
           python3 egold/nor/apply_w30.py --qemu qemu-src
           python3 egold/nor/apply_j3.py qemu-src
           python3 egold/nor/apply_j3_read_command.py qemu-src
+          python3 egold/nor/apply_j3_ordinary_upper.py qemu-src
           python3 egold/nor/apply_j3_busy_array.py qemu-src
           python3 egold/nor/apply_j3_buffer_bounds.py qemu-src
           # Native EBU A22/A23 are now present in the pinned source.
@@ -181,7 +182,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify measured SIM no-card reset and existing hardware integration
+      - name: Verify ordinary J3A command cycles and existing hardware integration
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -194,7 +195,9 @@ jobs:
           $env:EGOLD_NO_CARD_SIM='1'
           python egold/diagnostics/test_measured_oak_qemu.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "Original Mask ROM live QEMU boot failed" }
-      - name: Compare original C55 with optional SIM no-card hardware
+          python egold/nor/test_j3.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --ordinary-buffer-fixture --busy-array-reject --ordinary-wide --report j3-upper.json
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic J3A ordinary wide command fixture failed" }
+      - name: Observe original C55 with documented J3A ordinary wide commands
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -209,7 +212,7 @@ jobs:
             python egold/diagnostics/prepare_measured_dsp_screen.py
             if ($LASTEXITCODE -ne 0) { throw "Screen observer preparation failed" }
             $env:EGOLD_CGU_PLL52='0'
-            foreach ($mode in @('0','1')) {
+            foreach ($mode in @('0')) {
             $env:EGOLD_NO_CARD_SIM=$mode
             Write-Output "No-card SIM candidate=$mode"
             python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" "$root/pcf8812-p76-synthetic.toml" $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
@@ -222,6 +225,7 @@ jobs:
             Write-Output ($s.native_tpu|ConvertTo-Json -Compress)
             Write-Output ($s.native_cgu|ConvertTo-Json -Compress)
             Write-Output ($s.native_sim|ConvertTo-Json -Compress)
+            Write-Output ($s.native_nor_upper|ConvertTo-Json -Compress)
             }
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
