@@ -396,5 +396,11 @@ s=s.replace(a,'                report["native_st_nor_lifecycle"]={"enabled":os.e
 a='        "native_ebu_cs2_reads":report.get("native_ebu_cs2_reads",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_st_nor_lifecycle":report.get("native_st_nor_lifecycle",{}),',1)
+a="            report['process_exit_before_cleanup']=natural_exit"
+assert s.count(a)==1
+s=s.replace(a,a+'\n            report["qmp_shutdown_causes"]=sorted(getattr(locals().get("q"),"shutdown_causes",()))',1)
+a='        "native_st_nor_lifecycle":report.get("native_st_nor_lifecycle",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "qmp_shutdown_causes":report.get("qmp_shutdown_causes",[]),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
