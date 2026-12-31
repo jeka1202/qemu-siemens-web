@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Install standard PDF reader
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils tesseract-ocr
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils tesseract-ocr imagemagick
       - name: Read publicly advertised C55 schematic archives, no redistribution
         shell: bash
         run: |
@@ -65,29 +65,27 @@ jobs:
                       size=re.search(r'^Page size:\s+(.+)',meta,re.M)
                       n=int(count.group(1)) if count else 0
                       print('raster document',pathlib.PurePath(name).name,'physical pages',n,'page size',size.group(1) if size else 'unknown')
-                      selected={'SIEMENS C55 2.pdf':(1,2,3,4,5,6,7,8,9),'SIEMENS C55 3.pdf':(4,5,6,7)}
-                      # Check native image resolution and recognize the processor
-                      # symbol/component labels, not just external connector nets.
+                      selected={'SIEMENS C55 2.pdf':(4,5,6),'SIEMENS C55 3.pdf':(4,5,6)}
                       for pg in selected.get(pathlib.PurePath(name).name,()):
                           if pg>n:continue
-                          native=subprocess.run(['pdfimages','-f',str(pg),'-l',str(pg),'-list',str(pdf)],capture_output=True,text=True,timeout=15).stdout
-                          images=[ln.split()[2:6] for ln in native.splitlines()[2:] if len(ln.split())>8]
                           image=pathlib.Path(temp)/'scan'
-                          try:
-                              conv=subprocess.run(['pdftoppm','-f',str(pg),'-l',str(pg),'-singlefile','-r','500','-gray','-png',str(pdf),str(image)],capture_output=True,timeout=30)
-                              if conv.returncode:continue
-                              ocr=subprocess.run(['tesseract',str(image)+'.png','stdout','--psm','11','tsv'],capture_output=True,text=True,timeout=50)
-                              import csv,io
-                              words=[]
-                              for row in csv.DictReader(io.StringIO(ocr.stdout),delimiter='\t'):
-                                  t=(row.get('text') or '').strip().upper()
-                                  if not t:continue
-                                  try:w=(t,int(row['left']),int(row['top']),int(row['width']),int(row['height']),float(row['conf']))
-                                  except (ValueError,KeyError):continue
-                                  words.append(w)
-                              tags=re.compile(r'^(?:D[ ._-]?171|D[ ._-]?100|D[ ._-]?361|PMB[ _-]?7850|EGOLD\+?|E-GOLD|GOLD\+?|P[0-9][._/:-]?[0-9]{1,2}|CS[ _.-]?[0-4]|HW[ _.-]?[A-Z0-9]{1,9}|CODING|HWCOD[0-9]*|XBUS|EBU|P[0-9]_[0-9]{1,2})$',re.I)
-                              hits=[w for w in words if tags.fullmatch(w[0]) and w[5]>=25]
-                              print('processor label sheet',pathlib.PurePath(name).name,'page',pg,'native',images[:3],'candidates',[(w[0],w[1],w[2],round(w[5])) for w in hits[:35]])
-                          except subprocess.TimeoutExpired:
-                              print('processor OCR time limit',pathlib.PurePath(name).name,pg)
+                          conv=subprocess.run(['pdftoppm','-f',str(pg),'-l',str(pg),'-singlefile','-r','450','-gray','-png',str(pdf),str(image)],capture_output=True,timeout=30)
+                          if conv.returncode:continue
+                          for degrees in (90,270):
+                              rotated=pathlib.Path(temp)/'rotated.png'
+                              try:
+                                  subprocess.run(['convert',str(image)+'.png','-rotate',str(degrees),str(rotated)],check=True,capture_output=True,timeout=30)
+                                  ocr=subprocess.run(['tesseract',str(rotated),'stdout','--psm','11','tsv'],capture_output=True,text=True,timeout=50)
+                                  import csv,io
+                                  tags=re.compile(r'^(?:D[ ._-]?171|D[ ._-]?100|PMB[ _-]?7850|EGOLD\+?|E-GOLD|P[0-9][._/:-][0-9]{1,2}|CS[ _.-]?[0-4]|HW[ _.-]?[A-Z0-9]{1,9}|CODING|HWCOD[0-9]*|XBUS|EBU)$',re.I)
+                                  hits=[]
+                                  for row in csv.DictReader(io.StringIO(ocr.stdout),delimiter='\t'):
+                                      t=(row.get('text') or '').strip().upper()
+                                      if not tags.fullmatch(t):continue
+                                      try:conf=float(row['conf'])
+                                      except (ValueError,KeyError):continue
+                                      if conf>=25:hits.append((t,int(row['left']),int(row['top']),round(conf)))
+                                  print('rotated processor labels',pathlib.PurePath(name).name,'page',pg,'rotation',degrees,'candidates',hits[:35])
+                              except (subprocess.TimeoutExpired,subprocess.CalledProcessError):
+                                  print('rotated OCR unavailable',pathlib.PurePath(name).name,pg,degrees)
           PY
