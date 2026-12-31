@@ -11,7 +11,7 @@ from test_j3 import qtest
 from c60_identity_boot import rsp
 from test_measured_oak_qemu import check_rom
 
-def run(binary,board,prom,drom,native_shared=False):
+def run(binary,board,prom,drom,native_shared=False,transactions=False):
     out={}
     with tempfile.TemporaryDirectory() as tmp:
         root=pathlib.Path(tmp)
@@ -39,6 +39,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         logpath=root/"private-categories.log"
         env=os.environ.copy();env["EGOLD_LITERAL_TRACE"]="1";env["EGOLD_LITERAL_CONTEXT"]="1";env["EGOLD_LITERAL_OFFSET"]=str(offset);env["EGOLD_LITERAL_POINTER"]="1";env["EGOLD_LITERAL_BRANCH"]="1";env["EGOLD_LITERAL_INVOCATION_DIFF"]="0";env["EGOLD_DSP_STARTUP_PATH"]="0";env["EGOLD_DSP_RESPONSE_PATH"]="1";env["EGOLD_OAK_PACED"]="0"
         env["EGOLD_NATIVE_SHARED_RAM"]="1" if native_shared else "0"
+        env["EGOLD_DSP_TX_BOUNDARY"]="1" if transactions else "0"
         cmd=[str(binary.resolve()),"-M","generic-board,board="+str(cfg)+",fullflash=nor-disk",
              "-blockdev","driver=raw,node-name=nor-disk,read-only=on,file.driver=file,file.filename="+str(flash),
              "-display","none","-monitor","none","-serial","none","-S",
@@ -88,6 +89,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                            0xf4f2,0xe806,0x012d,0x00cc,0xf446,0x5a5a,0x013d,0x00cc,
                            0xf6e6,0,0xf6f6,0xe806,
                            0xf4f2,0xe806,0xf446,0,0x013d,0x00cc)
+                    if transactions:
+                        # A second executed conditional uses the same MOV flags.
+                        words=words[:6]+(0x012d,0x00cc)+words[6:]
                     for i,word in enumerate(words):
                         ww(0xf300+2*i,word)
                     end=0xf300+2*len(words);ww(end,0x00cc)
@@ -118,6 +122,13 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
             if m:direct.append(tuple(map(int,m.groups())))
         print("Synthetic direct response categories:",json.dumps(direct))
         out["direct_dread_data_condition_class"]=any(r[0]==5 and r[1]==2 and r[4]>=1 for r in direct)
+        if transactions:
+            boundary=[]
+            for line in logpath.read_text(errors="replace").splitlines():
+                m=re.fullmatch(r"egold-dsp-tx-boundary ns=-?\d+ phase=(\d+) executions=(\d+) sites=(\d+) transactions=(\d+) capped=(\d+)",line)
+                if m:boundary.append(tuple(map(int,m.groups())))
+            print("Synthetic boundary aggregate:",json.dumps(boundary))
+            out["two_consumers_one_completed_exchange"]=any(r[0]==2 and r[1]>=2 and r[2]>=2 and r[3]==1 and r[4]==0 for r in boundary)
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
     print(json.dumps(out,indent=2))
     assert out and all(v is True for v in out.values()),"DSP direct response classification fixture failed"
@@ -126,7 +137,8 @@ if __name__=="__main__":
     p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path)
     p.add_argument("program",type=pathlib.Path);p.add_argument("data",type=pathlib.Path)
     p.add_argument("--native-shared",action="store_true")
+    p.add_argument("--transactions",action="store_true")
     a=p.parse_args()
     check_rom(a.program,0xf000,"736ece25891fad222448a6f87a92d519e4ee12cb96ec16da35367aaa44247dff")
     check_rom(a.data,0x9000,"f00567f7ce5b1400ea65d83c0fd74fe5562e8528a4a135ec27f34d532db05aa1")
-    run(a.qemu,a.board,a.program,a.data,a.native_shared)
+    run(a.qemu,a.board,a.program,a.data,a.native_shared,a.transactions)
