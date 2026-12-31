@@ -106,6 +106,7 @@ jobs:
           python3 egold/oakdsp/apply_measured_oak.py qemu-src
           python3 egold/oakdsp/apply_oak_paced.py qemu-src
           python3 egold/hardware/apply_measured_tpu.py qemu-src
+          python3 egold/hardware/apply_tpu_group_filter.py qemu-src
           python3 egold/hardware/apply_cgu_pll_candidate.py qemu-src
           python3 egold/hardware/apply_cgu_documented_cpuh.py qemu-src
           python3 egold/oakdsp/apply_oak_cgu_sync.py qemu-src
@@ -286,8 +287,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic P7 branch observer failed" }
           python egold/hardware/test_tpu_rfram.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU RF RAM fixture failed" }
+          python egold/hardware/test_tpu_group_filter.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU group filter fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Compare documented CPUH selection with corrected DSP PLL
+      - name: Compare documented TPU event-group enable gate
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -331,11 +334,13 @@ jobs:
             $env:EGOLD_C166_FETCH_RAM_CYCLES='0'
             $env:EGOLD_DSP_PLL_OBSERVE='1'
             $env:EGOLD_DSP_PLL_DOCUMENTED='1'
-            $env:EGOLD_CGU_CPUH_OBSERVE='1'
+            $env:EGOLD_CGU_CPUH_OBSERVE='0'
+            $env:EGOLD_CGU_DOCUMENTED_CPUH='0'
+            $env:EGOLD_TPU_GROUP_OBSERVE='1'
             $relevant=$false
-            foreach ($mode in @('st-x16','st-x16-documented-cpuh')) {
-            if ($mode -eq 'st-x16-documented-cpuh' -and !$relevant) { Write-Output 'CPUH correction skipped: guest never selected supported documented combination before error'; continue }
-            $env:EGOLD_CGU_DOCUMENTED_CPUH=if ($mode -eq 'st-x16-documented-cpuh') {'1'} else {'0'}
+            foreach ($mode in @('st-x16','st-x16-tpu-group')) {
+            if ($mode -eq 'st-x16-tpu-group' -and !$relevant) { Write-Output 'Group candidate skipped: no disabled event due before error'; continue }
+            $env:EGOLD_TPU_GROUP_FILTER=if ($mode -eq 'st-x16-tpu-group') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -356,12 +361,11 @@ jobs:
             $pll=$s.native_dsp_pll_rates
             Write-Output ("DSP-PLL="+($pll|ConvertTo-Json -Depth 5 -Compress))
             Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed) DSPExecutedTotal=$($s.native_dsp_model.latest_snapshot.executed)"
-            $cpuh=$s.native_cpuh_rates
-            Write-Output ("CPUH="+($cpuh|ConvertTo-Json -Depth 6 -Compress))
+            $groups=$s.native_tpu_group
+            Write-Output ("TPU-Groups="+($groups|ConvertTo-Json -Depth 5 -Compress))
             if ($mode -eq 'st-x16') {
-              $rates=$cpuh.before_first_error_sample
-              $relevant=$s.known_error_frame_seen -and (@($rates.PSObject.Properties.Value | Where-Object { $_.eligible }).Count -gt 0)
-              Write-Output "DocumentedCPUHRelevant=$relevant"
+              $relevant=$s.known_error_frame_seen -and ($groups.before_first_error_sample_lower_bounds.due_disabled -ge 1)
+              Write-Output "TPUGroupRelevant=$relevant"
             }
             }
           } finally {
