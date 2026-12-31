@@ -380,7 +380,7 @@ s=s.replace(a,a+'''
                             if st_phase:
                                 key=("idle_read_command","busy_read_command","program_setup","program_confirm")[int(st_phase.group(1))-1]
                                 st_phases[key]=st_phases.get(key,0)+1
-                            bp_evt=re.fullmatch(r"egold-board-(port|keypad|p7bit) ns=(-?\\d+) category=(\\d+) count=(\\d+)\\s*",line)
+                            bp_evt=re.fullmatch(r"egold-board-(port|keypad|p7bit|p73state) ns=(-?\\d+) category=(\\d+) count=(\\d+)\\s*",line)
                             if bp_evt:board_events.append((bp_evt.group(1),*map(int,bp_evt.groups()[1:])))
                             bg_evt=re.fullmatch(r"egold-first-buffer-group4 compatible=([01])\\s*",line)
                             if bg_evt:buffer_group4=bg_evt.group(1)=="1"
@@ -469,15 +469,27 @@ s=s.replace(a,'''                board_total={};board_before={}
                 for group,ns,cat,count in board_events:
                     names=("P3_read","P4_read","P6_read","P7_read","P8_read","DP7_read","DP8_read","P7_write","DP7_write") if group=="port" else ("keypad_input_power_held","keypad_input_released","keypad_output_read","keypad_output_all_low","keypad_output_all_high","keypad_output_mixed")
                     if group=="p7bit":names=tuple(f"P7_bit_test_{bit}" for bit in range(16))
+                    if group=="p73state":names=tuple(f"P73_{direction}_mux{mux}_{level}" for direction in ("input","output") for mux in range(4) for level in ("floating","low","high"))
                     if cat>=len(names):continue
                     k=names[cat]
                     board_total[k]=max(board_total.get(k,0),count)
                     if first_error is not None and origin is not None and ns<=origin+first_error:
                         board_before[k]=max(board_before.get(k,0),count)
-                report["native_c55_board_access"]={"enabled":os.environ.get("EGOLD_C55_BOARD_OBSERVE")=="1","observed_counts_lower_bounds":board_total,"before_first_error_sample_lower_bounds":board_before}
+                report["native_c55_board_access"]={"enabled":os.environ.get("EGOLD_C55_BOARD_OBSERVE")=="1","rx_idle_peer_enabled":os.environ.get("EGOLD_C55_RX_IDLE_PEER")=="1","observed_counts_lower_bounds":board_total,"before_first_error_sample_lower_bounds":board_before}
 '''+a,1)
 a='        "native_st_nor_lifecycle":report.get("native_st_nor_lifecycle",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_c55_board_access":report.get("native_c55_board_access",{}),',1)
+# A normal external idle UART peer, not a firmware condition override.
+a='        config=board.read_text(encoding="utf-8")'
+assert s.count(a)==1
+s=s.replace(a,a+'''
+        if os.environ.get("EGOLD_C55_RX_IDLE_PEER")=="1":
+            if not c55_sram_cs2 or not native_flash or os.environ.get("EGOLD_C55_ST_LW064D")!="1":
+                raise ValueError("Idle UART peer test restricted to the corrected C55 hardware profile")
+            assert config.count('P7_3 = "RX"')==1 and config.count("[gpio.pull-resistors]")==1
+            assert not any(line.strip().startswith("RX =") for line in config.splitlines())
+            config=config.replace("[gpio.pull-resistors]","[gpio.pull-resistors]\\nRX = 1",1)
+''',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
