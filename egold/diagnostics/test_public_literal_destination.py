@@ -95,6 +95,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         out["exact_destination_copy"]=len(stores)==7 and stores[-1][2]==7 and stores[-1][5]==14 and stores[-1][7:9]==(14,1)
         out["exact_destination_readback"]=len(reads)==7 and reads[-1][3]==7 and reads[-1][6]==14 and reads[-1][9]>0
         out["no_nonram_destination"]=not any(x[1]==3 for x in trail)
+        consumers=[]
+        for line in logpath.read_text(errors="replace").splitlines():
+            m=re.fullmatch(r"egold-public-literal-consumer ns=(-?\d+) class=(\d+) form=(\d+) sites=(\d+) relation=(\d+)",line)
+            if m:consumers.append(tuple(map(int,m.groups())))
+        out["consumer_instruction_class"]=len(consumers)==7 and all(row[1:]==(1,5,i+1,0) for i,row in enumerate(consumers))
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
     print(json.dumps(out,indent=2))
     assert out and all(v is True for v in out.values()),"Literal destination fixture failed"
