@@ -25,6 +25,8 @@ def run(binary,board,prom,drom,pwords,dwords):
          "-global","pmb7850-mailbox.egold-oak-mask-rom=on",
          "-global","pmb7850-mailbox.egold-oak-program="+str(prom.resolve()),
          "-global","pmb7850-mailbox.egold-oak-data="+str(drom.resolve())]
+    sim=os.environ.get("EGOLD_NO_CARD_SIM")=="1"
+    if sim:cmd+=["-global","pmb7850-sim.egold-no-card=on"]
     result={}
     with tempfile.TemporaryDirectory() as d,(Path(d)/"log").open("w+b") as log:
         p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log)
@@ -66,6 +68,13 @@ def run(binary,board,prom,drom,pwords,dwords):
                 result["tpu_timer_start"]=rw(0xe060)==3 and 0<=rw(0xe034)<=9999
                 ww(0xe060,0)
                 result["tpu_timer_stop"]=rw(0xe060)==0
+                if sim:
+                    result["sim_measured_reset_values"]=rw(0xef64)==0x28 and rw(0xef6a)==0x2580
+                    result["sim_no_card"]=not bool(rw(0xef54)&0x10)
+                    ww(0xef52,0xff);ww(0xef5e,0x1aa);ww(0xef6c,0x1ff)
+                    result["sim_register_widths"]=rw(0xef52)==0x7f and rw(0xef5e)==0xaa and rw(0xef6c)==0xff
+                    result["sim_no_fabricated_response"]=rw(0xef5a)==0 and rw(0xef60)==0 and rw(0xef62)==0
+                    ww(0xef50,0)
                 # Physical host reset sequence, no static startup identity.
                 ww(0xef3c,0xffff);ww(0xe800,0);ww(0xe802,0)
                 result["shared_writable_before_dsp_reset"]=rw(0xe800)==0 and rw(0xe802)==0
