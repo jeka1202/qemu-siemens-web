@@ -605,5 +605,30 @@ s=s.replace(a,'''                def scan_summary(rows):
 a='"native_literal_ram_forms":report.get("native_literal_ram_forms",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_literal_ram_scan":report.get("native_literal_ram_scan",{}),',1)
+# Count forward, backward and unresolved NOR-derived control-flow categories.
+a="literal_ram_forms=[];literal_ram_scan=[]"
+assert s.count(a)==1
+s=s.replace(a,a+";literal_nor_shape=[]",1)
+a="                            if lrs:literal_ram_scan.append(tuple(map(int,lrs.groups())))"
+assert s.count(a)==1
+s=s.replace(a,a+r'''
+                            lns=re.fullmatch(r"egold-public-literal-nor-shape ns=(-?\d+) rank=(\d+) forward=(\d+) backward=(\d+) other=(\d+) forward_taken=(\d+) candidate=(\d+) direction=(\d+) op=(\d+) left=(\d+) lm=(\d+) right=(\d+) rm=(\d+)\s*",line)
+                            if lns:literal_nor_shape.append(tuple(map(int,lns.groups())))
+''',1)
+a='                report["native_literal_ram_scan"]='
+assert s.count(a)==1
+s=s.replace(a,'''                def nor_shape_summary(rows):
+                    dirs=("unknown","forward","backward","other")
+                    ops=("unknown","add","add_carry","subtract","subtract_carry","xor","and","or","compare")
+                    memory=("none","nor","ram","io_or_unassigned","mixed_or_unknown","possible_idchip")
+                    origins=forms+("direct_sfr",)
+                    def cat(names,n):return names[n] if n<len(names) else "other"
+                    return {"ranks":[{"frame_rank":rank,"nor_forward":forward,"nor_backward":backward,"nor_other":other,"nor_forward_taken":taken,"nearest_nonbackward_seen":bool(candidate),"nearest_nonbackward_direction":cat(dirs,di),"operation":cat(ops,op),"left_origin":cat(origins,left),"left_memory":cat(memory,lm),"right_origin":cat(origins,right),"right_memory":cat(memory,rm)} for _,rank,forward,backward,other,taken,candidate,di,op,left,lm,right,rm in rows]}
+                ns_before=[row for row in literal_nor_shape if first_error is not None and origin is not None and row[0]<=origin+first_error]
+                report["native_literal_nor_shape"]={"before_first_error_sample":nor_shape_summary(ns_before)}
+'''+a,1)
+a='"native_literal_ram_scan":report.get("native_literal_ram_scan",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_literal_nor_shape":report.get("native_literal_nor_shape",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
