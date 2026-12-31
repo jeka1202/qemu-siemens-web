@@ -64,5 +64,32 @@ def apply(root):
             now,is_running?now-s->watchdog_edge_ns:-1);
 ''',1)
     p.write_text(s)
+    # Board C60/C55 candidate maps the public WA_DOG pin to P4.1.
+    # Distinguish explicit latch writes from direction changes or reset.
+    p=root/"hw/ifx16/port/port.c";s=p.read_text()
+    a='#include "qemu/osdep.h"'
+    assert s.count(a)==1
+    if '#include "qemu/log.h"' not in s:s=s.replace(a,a+'\n#include "qemu/log.h"',1)
+    a='#include "qemu/log.h"'
+    if '#include "qemu/timer.h"' not in s:s=s.replace(a,a+'\n#include "qemu/timer.h"',1)
+    a="    port_update_pins(p, index, &previous);"
+    assert s.count(a)==1
+    s=s.replace(a,'''
+    if(index==4 && g_strcmp0(g_getenv("EGOLD_ST_SHUTDOWN_OBSERVE"),"1")==0){
+        unsigned category=(((port->data^previous.data)&BIT(1))?1:0) |
+                          (((port->direction^previous.direction)&BIT(1))?2:0);
+        if(category)qemu_log_mask(LOG_GUEST_ERROR,
+            "egold-pmic-wdog-gpio ns=%" PRId64 " category=%u\\n",
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),category);
+    }
+'''+a,1)
+    a="    memset(p->ports, 0, sizeof(p->ports));"
+    assert s.count(a)==1
+    s=s.replace(a,'''
+    if(g_strcmp0(g_getenv("EGOLD_ST_SHUTDOWN_OBSERVE"),"1")==0)
+        qemu_log_mask(LOG_GUEST_ERROR,"egold-pmic-wdog-gpio ns=%" PRId64 " category=4\\n",
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+'''+a,1)
+    p.write_text(s)
 if __name__=="__main__":
     apply(Path(sys.argv[1]))
