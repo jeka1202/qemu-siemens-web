@@ -277,7 +277,7 @@ jobs:
           python egold/hardware/test_tpu_rfram.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU RF RAM fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Observe active TPU events and conditionally enable RF RAM storage
+      - name: Separate ordinary TPU events and test documented TGERB if applicable
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -312,10 +312,11 @@ jobs:
             $env:EGOLD_C55_BOARD_OBSERVE='1'
             $env:EGOLD_C55_RX_IDLE_PEER='0'
             $env:EGOLD_TPU_RF_OBSERVE='1'
-            $rfConsumed=$false
-            foreach ($mode in @('st-x16','st-x16-rfram')) {
-            if ($mode -eq 'st-x16-rfram' -and !$rfConsumed) { Write-Output 'RFRAM comparison skipped: no mapped read-after-write before error'; continue }
-            $env:EGOLD_TPU_RFRAM=if ($mode -eq 'st-x16-rfram') {'1'} else {'0'}
+            $env:EGOLD_TPU_RFRAM='0'
+            $tgerbLive=$false
+            foreach ($mode in @('st-x16','st-x16-tgerb')) {
+            if ($mode -eq 'st-x16-tgerb' -and !$tgerbLive) { Write-Output 'TGERB comparison skipped: no live bit0 write before error'; continue }
+            $env:EGOLD_TPU_TGERB_NO_RESET=if ($mode -eq 'st-x16-tgerb') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -341,8 +342,8 @@ jobs:
             Write-Output ("TPU-RF="+($s.native_tpu_rf|ConvertTo-Json -Depth 5 -Compress))
             if ($mode -eq 'st-x16') {
               $bounds=$s.native_tpu_rf.before_first_error_sample_lower_bounds
-              $rfConsumed=($s.known_error_frame_seen -and $bounds.rfram_read_after_write -ge 1)
-              Write-Output "RFRAMConsumed=$rfConsumed"
+              $tgerbLive=($s.known_error_frame_seen -and $bounds.tgerb_live_bit0_write -ge 1)
+              Write-Output "TGERBLive=$tgerbLive"
             }
             }
           } finally {
