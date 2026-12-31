@@ -33,8 +33,8 @@ after(p,"    literal_nesting=env->nesting;","\n    if(lane_control_enabled())lan
 after(p,"            literal_seq,literal_pointer_candidate(env)};",
       "\n        if(lane_control_enabled())lane_control_enter(literal_calls[literal_depth-1].seq);")
 after(p,"    coverage|=bits;","\n    if(bits&&lane_control_enabled())lane_control_report();")
-after(p,"    if(!mask) return;","\n    if(lane_control_enabled())lane_control_condition(sources&127);")
-after(p,"    unsigned sources=lane_union(tag);","\n    if(lane_control_enabled())lane_control_condition(sources&127);")
+after(p,"    if(!mask) return;","\n    if(lane_control_enabled())lane_control_condition(sources&255);")
+after(p,"    unsigned sources=lane_union(tag);","\n    if(lane_control_enabled())lane_control_condition(sources&255);")
 after(p,"    memset(lane_flags,0,sizeof(lane_flags));","\n    if(lane_control_enabled())lane_control_reset();")
 p=root/p
 p.write_text(p.read_text()+r'''
@@ -148,13 +148,13 @@ static void lane_control_report(void)
     if(lane_control_reports>=16)return;
     lane_control_reports++;
     unsigned counts[2]={0},tags[2]={0};
-    unsigned groups[3][2][128]={0};
+    unsigned groups[3][2][256]={0};
     for(unsigned i=0;i<lane_region_count;i++){
         LaneRegion *r=&lane_regions[i];
         if(r->kind<1||r->kind>2)continue;
         counts[r->kind-1]++;
         tags[r->kind-1]|=r->tag;
-        groups[lane_frame_relation(r->frame)][r->kind-1][r->tag&127]++;
+        groups[lane_frame_relation(r->frame)][r->kind-1][r->tag&255]++;
     }
     qemu_log_mask(LOG_GUEST_ERROR,
        "egold-lane-control ns=%" PRId64 " event=%u forward=%u forward_classes=%u calls=%u call_classes=%u overflow=%u\n",
@@ -164,8 +164,12 @@ static void lane_control_report(void)
        "egold-lane-control-capacity ns=%" PRId64 " event=%u high_water=%u dropped=%u\n",
        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),lane_control_reports,
        lane_region_high_water,lane_control_overflow);
+    qemu_log_mask(LOG_GUEST_ERROR,
+       "egold-lane-shadow-capacity ns=%" PRId64 " event=%u high_water=%u dropped=%u\n",
+       qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),lane_control_reports,
+       lane_cells_high_water,lane_cells_dropped);
     for(unsigned rel=0;rel<3;rel++)for(unsigned kind=0;kind<2;kind++)
-        for(unsigned tag=0;tag<128;tag++)if(groups[rel][kind][tag])
+        for(unsigned tag=0;tag<256;tag++)if(groups[rel][kind][tag])
             qemu_log_mask(LOG_GUEST_ERROR,
                 "egold-lane-control-detail ns=%" PRId64 " event=%u relation=%u kind=%u classes=%u count=%u\n",
                 qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),lane_control_reports,
