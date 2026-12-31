@@ -30,6 +30,9 @@ typedef struct PMB7850DSP {
     uint16_t xbiu_ctrl,xbiu_low,xbiu_high,xbiu_data;
     uint32_t timer1_phase,timer2_phase,mod_phase,i2s_phase,afe_phase;
     uint16_t mod_position;
+    uint32_t bb_phase;
+    uint8_t bb_window;
+    bool bb_enable,bb_active,mod_tx;
     uint8_t clock_requests;
     bool (*mcu_transfer)(void *,uint32_t,unsigned,uint16_t *);
     void *mcu_opaque;
@@ -52,5 +55,6 @@ void pmb7850_dsp_sem_request(PMB7850DSP *,unsigned,uint16_t);
 void pmb7850_dsp_sem_release(PMB7850DSP *,unsigned,uint16_t);
 uint16_t pmb7850_dsp_sem_status(const PMB7850DSP *,unsigned);
 OakResult pmb7850_dsp_step(PMB7850DSP *);
+void pmb7850_dsp_tpu_event(PMB7850DSP *,unsigned,bool);
 void pmb7850_dsp_advance_modules(PMB7850DSP *,uint64_t);
 #endif
