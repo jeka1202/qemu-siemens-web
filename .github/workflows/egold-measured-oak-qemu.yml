@@ -112,6 +112,7 @@ jobs:
           python3 egold/hardware/apply_cgu_documented_cpuh.py qemu-src
           python3 egold/oakdsp/apply_oak_cgu_sync.py qemu-src
           python3 egold/oakdsp/apply_oak_documented_pll.py qemu-src
+          python3 egold/hardware/apply_tpu_normal_frame.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
@@ -292,8 +293,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU group filter fixture failed" }
           python egold/hardware/test_tpu_group_frame_latch.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU frame-latched group fixture failed" }
+          python egold/hardware/test_tpu_normal_frame.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic normal TPU frame timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Compare live and frame-latched TPU group eligibility
+      - name: Compare documented normal GSM frame clock hypothesis
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -341,10 +344,12 @@ jobs:
             $env:EGOLD_CGU_DOCUMENTED_CPUH='0'
             $env:EGOLD_TPU_GROUP_OBSERVE='1'
             $env:EGOLD_TPU_GROUP_FILTER='1'
+            $env:EGOLD_TPU_GROUP_FRAME_LATCH='0'
+            $env:EGOLD_TPU_FRAME_OBSERVE='1'
             $relevant=$false
-            foreach ($mode in @('st-x16','st-x16-tpu-frame-latch')) {
-            if ($mode -eq 'st-x16-tpu-frame-latch' -and !$relevant) { Write-Output 'Frame latch candidate skipped: no live/latched eligibility difference before error'; continue }
-            $env:EGOLD_TPU_GROUP_FRAME_LATCH=if ($mode -eq 'st-x16-tpu-frame-latch') {'1'} else {'0'}
+            foreach ($mode in @('st-x16','st-x16-tpu-normal-frame')) {
+            if ($mode -eq 'st-x16-tpu-normal-frame' -and !$relevant) { Write-Output 'Normal frame clock skipped: no 10000-tick PLL-connected frame before error'; continue }
+            $env:EGOLD_TPU_NORMAL_FRAME=if ($mode -eq 'st-x16-tpu-normal-frame') {'1'} else {'0'}
             $env:EGOLD_ST_X16_SIGNATURE='1'
             $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
             $env:EGOLD_ST_LW064D_ORDINARY='0'
@@ -367,10 +372,11 @@ jobs:
             Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed) DSPExecutedTotal=$($s.native_dsp_model.latest_snapshot.executed)"
             $groups=$s.native_tpu_group
             Write-Output ("TPU-Groups="+($groups|ConvertTo-Json -Depth 5 -Compress))
+            $frames=$s.native_tpu_frame_clock
+            Write-Output ("TPU-FrameClock="+($frames|ConvertTo-Json -Depth 5 -Compress))
             if ($mode -eq 'st-x16') {
-              $g=$groups.before_first_error_sample_lower_bounds
-              $relevant=$s.known_error_frame_seen -and ($g.live_enabled_latched_disabled -ge 1 -or $g.live_disabled_latched_enabled -ge 1)
-              Write-Output "TPUFrameLatchRelevant=$relevant"
+              $relevant=$s.known_error_frame_seen -and ($frames.before_first_error_sample.pll_connected_10000.frames_lower_bound -ge 1)
+              Write-Output "TPUNormalFrameRelevant=$relevant"
             }
             }
           } finally {
