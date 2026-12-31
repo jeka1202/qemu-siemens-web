@@ -18,7 +18,7 @@ jobs:
           from html.parser import HTMLParser
           from urllib.parse import urljoin,urlsplit,unquote
           from urllib.request import urlopen,Request
-          root='https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/'
+          root='https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/'
           prefix=unquote(urlsplit(root).path)
           class Links(HTMLParser):
               def __init__(self): super().__init__(); self.links=[]
@@ -27,7 +27,7 @@ jobs:
                       href=dict(attrs).get('href')
                       if href:self.links.append(href)
           queue=[root];seen=set()
-          while queue and len(seen)<12:
+          while queue and len(seen)<16:
               url=queue.pop(0)
               if url in seen:continue
               seen.add(url)
@@ -42,7 +42,7 @@ jobs:
                   rel=path[len(prefix):]
                   if not rel:continue
                   if path.endswith('/'):
-                      if rel.count('/')<=2 and target not in seen and target not in queue and not any(x in rel.lower().split('/') for x in ('map','ff')):
+                      if rel.count('/')<=2 and target not in seen and target not in queue and not any(x in rel.lower().split('/') for x in ('map','ff','service docs','flash files')):
                           queue.append(target)
                       print('directory',rel)
                   elif path.lower().endswith(('.exe','.xbz','.xbi','.zip','.rar','.7z')):
