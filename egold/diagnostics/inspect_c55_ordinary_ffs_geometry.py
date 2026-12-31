@@ -22,7 +22,7 @@ FIRST_FIT_SIZE=12
 SIZE=0x800000
 EXPECTED="e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f"
 
-def classify(data):
+def classify(data, *, with_regions=False):
     if len(data)%UNIT or len(data)>16*1024*1024:
         raise ValueError("unsupported image size")
     def block_header(offset):
@@ -58,7 +58,7 @@ def classify(data):
     valid=all(0<=a<b<=len(data) for a,b in regions) and all(a[1]<=b[0] for a,b in zip(regions,regions[1:]))
     if not valid:
         regions=[]
-    return {
+    report = {
         "ordinary_ffs_headers":len(headers),
         "first_fit_candidates":len(candidates),
         "coherent_base_confirmed":known,
@@ -66,6 +66,7 @@ def classify(data):
         "block_geometry_unambiguous":bool(regions) and valid,
         "unconfirmed_header_count":len(headers)-len(regions)
     }
+    return (report,regions) if with_regions else report
 
 def synth():
     d=bytearray(b"\xff")*(UNIT*4)
