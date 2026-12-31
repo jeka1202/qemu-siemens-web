@@ -278,7 +278,7 @@ jobs:
           python egold/hardware/test_tpu_rfram.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic TPU RF RAM fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Scan wider branch ancestry preceding genuine firmware error
+      - name: Separate NOR-derived loop tests from forward conditions
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -348,6 +348,7 @@ jobs:
             Write-Output ("All-ordinary-programs="+($s.native_st_all_programs|ConvertTo-Json -Depth 5 -Compress))
             Write-Output ("RAM-forms="+($s.native_literal_ram_forms.before_first_error_sample|ConvertTo-Json -Depth 5 -Compress))
             Write-Output ("RAM-scan="+($s.native_literal_ram_scan.before_first_error_sample|ConvertTo-Json -Depth 5 -Compress))
+            Write-Output ("NOR-shape="+($s.native_literal_nor_shape.before_first_error_sample|ConvertTo-Json -Depth 5 -Compress))
             if ($mode -eq 'st-x16') {
               $bounds=$s.native_tpu_rf.before_first_error_sample_lower_bounds
               $compare1Relevant=($s.known_error_frame_seen -and $bounds.compare1_fdis_clear_ic65_enabled -ge 1)
