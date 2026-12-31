@@ -372,7 +372,7 @@ assert s.count(a)==1
 s=s.replace(a,a+'\n        if screen_acceptance and os.environ.get("EGOLD_ST_NOR_LIFECYCLE")=="1":env["EGOLD_DISPLAY_NOR_CATEGORIES"]="1"',1)
 a='                snapshots=[];tpu_samples=[];'
 assert s.count(a)==1
-s=s.replace(a,'                lifecycle={};st_ordinary={};st_lock={};st_phases={};pmic_off={};wdog_edges=[];wdog_gpio=[];nor_query={};nor_first={};nor_query_stage={};first_buffer={};after_buffer=[];before_buffer=[];buffer_invariant={};buffer_reads=[];buffer_group4=None;snapshots=[];tpu_samples=[];',1)
+s=s.replace(a,'                lifecycle={};st_ordinary={};st_lock={};st_phases={};pmic_off={};wdog_edges=[];wdog_gpio=[];nor_query={};nor_first={};nor_query_stage={};first_buffer={};after_buffer=[];before_buffer=[];buffer_invariant={};buffer_reads=[];buffer_group4=None;board_events=[];snapshots=[];tpu_samples=[];',1)
 a='                            if line.strip()=="egold-public-literal-ready":literal_ready=True'
 assert s.count(a)==1
 s=s.replace(a,a+'''
@@ -380,6 +380,8 @@ s=s.replace(a,a+'''
                             if st_phase:
                                 key=("idle_read_command","busy_read_command","program_setup","program_confirm")[int(st_phase.group(1))-1]
                                 st_phases[key]=st_phases.get(key,0)+1
+                            bp_evt=re.fullmatch(r"egold-board-(port|keypad) ns=(-?\\d+) category=(\\d+) count=(\\d+)\\s*",line)
+                            if bp_evt:board_events.append((bp_evt.group(1),*map(int,bp_evt.groups()[1:])))
                             bg_evt=re.fullmatch(r"egold-first-buffer-group4 compatible=([01])\\s*",line)
                             if bg_evt:buffer_group4=bg_evt.group(1)=="1"
                             bi_evt=re.fullmatch(r"egold-first-buffer-invariant targets=(\\d+) committed=(\\d+) exact=(\\d+) impossible=(\\d+) bad_and=(\\d+)\\s*",line)
@@ -461,5 +463,20 @@ s=s.replace(a,'        "sample_count":len(rows),',1)
 a='    s=json.dumps(results,indent=2);x.report.write_text(s+"\\n",encoding="utf-8");print(s)'
 assert s.count(a)==1
 s=s.replace(a,a.removesuffix(";print(s)"),1)
+a='                report["native_st_nor_lifecycle"]='
+assert s.count(a)==1
+s=s.replace(a,'''                board_total={};board_before={}
+                for group,ns,cat,count in board_events:
+                    names=("P3_read","P4_read","P6_read","P7_read","P8_read","DP7_read","DP8_read") if group=="port" else ("keypad_input_power_held","keypad_input_released","keypad_output_read","keypad_output_all_low","keypad_output_all_high","keypad_output_mixed")
+                    if cat>=len(names):continue
+                    k=names[cat]
+                    board_total[k]=max(board_total.get(k,0),count)
+                    if first_error is not None and origin is not None and ns<=origin+first_error:
+                        board_before[k]=max(board_before.get(k,0),count)
+                report["native_c55_board_access"]={"enabled":os.environ.get("EGOLD_C55_BOARD_OBSERVE")=="1","observed_counts_lower_bounds":board_total,"before_first_error_sample_lower_bounds":board_before}
+'''+a,1)
+a='        "native_st_nor_lifecycle":report.get("native_st_nor_lifecycle",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_c55_board_access":report.get("native_c55_board_access",{}),',1)
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
