@@ -229,7 +229,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic second literal copy observer failed" }
           python egold/diagnostics/test_public_literal_branch.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic conditional predecessor observer failed" }
-      - name: Classify prior RAM producer of earlier C55 comparison
+      - name: Classify prior RAM producer of earlier C55 comparison (declaration-order retry)
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
