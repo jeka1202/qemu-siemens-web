@@ -352,7 +352,7 @@ jobs:
           $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
           python egold/diagnostics/test_asc0_dsp_activity.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "ASC0 DSP flag fixture failed" }
-      - name: Observe the ASC0 to DSP link on one unchanged C55 FW24 cold boot
+      - name: Observe optional status-write DSP IRQ latency on one unchanged C55 cold boot
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -421,6 +421,7 @@ jobs:
             $env:EGOLD_CAPCOM_STOPPED_DELAY='1'
             $env:EGOLD_CAPCOM_STOPPED_OBSERVE='1'
             $env:EGOLD_ASC0_DSP_ACTIVITY='1'
+            $env:EGOLD_OAK_IRQ_WRITE_DELAY='1'
             $env:EGOLD_LPSA_STORAGE='0'
             $env:EGOLD_SCCU_REFIN_STORAGE='0'
             $mode='st-x16'
@@ -444,6 +445,9 @@ jobs:
             $activity=$s.native_asc0_dsp
             if ($activity.all -notcontains 'link_enabled') { throw 'Missing ASC0 DSP link' }
             Write-Output ("ASC0-DSP="+($activity|ConvertTo-Json -Depth 3 -Compress))
+            $irq=$s.native_oak_irq_write_delay
+            if (!$irq.candidate_enabled -or !$irq.all.samples) { throw "Missing status-write IRQ latency mode marker" }
+            Write-Output ("Oak-IRQ-Write-Delay="+($irq|ConvertTo-Json -Depth 4 -Compress))
             Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed)"
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
