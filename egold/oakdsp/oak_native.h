@@ -64,6 +64,9 @@ typedef struct OakCPU {
     OakIrqLoop irq_loop[4];
     uint16_t irq_sp[4], shadow_st0,shadow_st1,shadow_st2;
     uint8_t irq_depth,shadow_page,shadow_owner;
+    /* Optional AT75C Table 14 timing hypothesis; default off. */
+    bool irq_write_delay_candidate;
+    uint8_t irq_write_delay_mask;
     bool irq_context[4],shadow_valid,delay_return,delay_irq_return,trap_active,delay_trap_return;
     uint64_t cycles;
     OakBus bus;
