@@ -51,6 +51,17 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     def reg(n,v,size=2):
                         if rsp(gs,f"P{n:x}="+v.to_bytes(size,"little").hex())!="OK":raise RuntimeError("register setup")
                     t("writew 0xff0c 0xc480")
+                    # PMB7850 boot ROM overlays segment zero at reset. The
+                    # dummy handler cannot execute until its code view is exposed.
+                    # Relocate the boot ROM to segment one using SYSCON.ROMS1,
+                    # preserving all unrelated control bits in the synthetic machine.
+                    syscon=int(t("readw 0xff24").split()[1],16)
+                    t(f"writew 0xff24 0x{syscon|0x1000:x}")
+                    actual=int(t("readw 0xff24").split()[1],16)
+                    out["synthetic_vector_rom_relocated"]=bool(actual & 0x1000)
+                    vector=[int(t(f"readw 0x{0x10000c0+i*2:x}").split()[1],16) for i in range(4)]
+                    out["dummy_handler_visible_in_code_space"]=vector == [0xf0e6,0x0001,0x002d,0x00fb]
+                    assert out["synthetic_vector_rom_relocated"] and out["dummy_handler_visible_in_code_space"], "Synthetic vector mapping not established"
                     for _ in range(64):t("readw 0x800080")
                     reg(0x19,0xfc00);reg(0x1a,0xfb00);reg(0x12,0x200)
                     reg(0x1b,0xf800);reg(0x1c,0xfd00)
