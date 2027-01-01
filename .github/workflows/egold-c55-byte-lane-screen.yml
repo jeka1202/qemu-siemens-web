@@ -19,7 +19,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: egold-byte-lane-synthetic-win-x64
-          run-id: 53083128170
+          run-id: 53097469269
           github-token: ${{ github.token }}
           path: lane-input
       - uses: actions/download-artifact@v4
@@ -132,6 +132,7 @@ jobs:
             $env:EGOLD_LANE_ALL_CATEGORIES='1'
             $env:EGOLD_LANE_CONSTANT_ORIGINS='1'
             $env:EGOLD_LANE_RAM_WRITERS='1'
+            Remove-Item Env:EGOLD_LANE_ODD_VERIFY -ErrorAction SilentlyContinue
             Remove-Item Env:EGOLD_LANE_FFS_RANGES -ErrorAction SilentlyContinue
             python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" $board $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
             if ($LASTEXITCODE -ne 0) { throw "C55 lane observation failed" }
