@@ -5,7 +5,7 @@ No handset image or copied ROM bytes are emitted. Physical C60 test basis:
 egold-dev f9381964 unit/dsp/memory.c + dsp-hw.c.
 """
 from pathlib import Path
-import argparse,hashlib,json,os,struct,subprocess,tempfile
+import argparse,hashlib,json,os,re,struct,subprocess,tempfile
 from test_itc_physical import QMP,connect_tcp,port,qtest
 
 def check_rom(p,n,digest):
@@ -13,7 +13,7 @@ def check_rom(p,n,digest):
     if len(b)!=n*2 or hashlib.sha256(b).hexdigest()!=digest:raise ValueError("ROM mismatch")
     return struct.unpack("<"+"H"*n,b)
 
-def run(binary,board,prom,drom,pwords,dwords):
+def run(binary,board,prom,drom,pwords,dwords,ack_observe=False):
     ports=set()
     while len(ports)<2:ports.add(port())
     qp,tp=ports
@@ -29,7 +29,12 @@ def run(binary,board,prom,drom,pwords,dwords):
     if sim:cmd+=["-global","pmb7850-sim.egold-no-card=on"]
     result={}
     with tempfile.TemporaryDirectory() as d,(Path(d)/"log").open("w+b") as log:
-        p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log)
+        categories=Path(d)/"categories.log"
+        env=os.environ.copy();env.pop("EGOLD_OAK_ACK_OBSERVE",None)
+        if ack_observe:
+            env["EGOLD_OAK_ACK_OBSERVE"]="1"
+            cmd.extend(["-d","guest_errors","-D",str(categories)])
+        p=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log,env=env)
         try:
             with connect_tcp(qp,p) as qs,connect_tcp(tp,p) as ts:
                 q=QMP(qs);t=qtest(ts)
@@ -109,6 +114,14 @@ def run(binary,board,prom,drom,pwords,dwords):
                 ww(0xf600,0x55aa)
                 result["xbiu_original_read"]=all([dwrite(0xe591,0xf600),dwrite(0xe592,0),dwrite(0xe590,7)]) and dread(0xe593)==0x55aa
                 result["xbiu_original_write"]=dwrite(0xe593,0x1234) and dwrite(0xe590,3) and rw(0xf600)==0x1234
+                # Public physical xbiu.c also exercises final MCU shared RAM word.
+                ww(0xebfe,0x7788)
+                result["xbiu_shared_last_word"]=all([dwrite(0xe591,0xebfe),dwrite(0xe592,0),dwrite(0xe590,7)]) and dread(0xe593)==0x7788
+                ctrl=dread(0xe590)
+                result["xbiu_transfer_request_cleared"]=ctrl is not None and not bool(ctrl&1)
+                if ack_observe:
+                    # Classifier exercise only; no assertion of unknown ACK semantics.
+                    ww(0xf1b2,0x0010);ww(0xf1b2,0x0100);ww(0xf1b2,0);rw(0xf1b2)
                 q.call("quit")
         except Exception as e:result["harness_error"]=type(e).__name__
         finally:
@@ -118,13 +131,21 @@ def run(binary,board,prom,drom,pwords,dwords):
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             if "harness_error" in result:
                 log.seek(0);result["synthetic_host_log_tail"]=log.read()[-2000:].decode(errors="replace")
+        if ack_observe:
+            kinds=set()
+            if categories.exists():
+                for line in categories.read_text(errors="replace").splitlines():
+                    m=re.fullmatch(r"egold-oak-ack ns=(-?\d+) kind=([0-4]) count=(\d+)",line)
+                    if m:kinds.add(int(m[2]))
+            result["ack_register_access_categories"]=kinds==set(range(5))
     print(json.dumps(result,indent=2))
     assert result and all(v is True for v in result.values()),"real DSP ROM QEMU fixture failed"
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     for n in ("qemu","board","program","data"):p.add_argument(n,type=Path)
+    p.add_argument("--ack-observe",action="store_true")
     a=p.parse_args()
     pw=check_rom(a.program,0xf000,"736ece25891fad222448a6f87a92d519e4ee12cb96ec16da35367aaa44247dff")
     dw=check_rom(a.data,0x9000,"f00567f7ce5b1400ea65d83c0fd74fe5562e8528a4a135ec27f34d532db05aa1")
-    run(a.qemu,a.board,a.program,a.data,pw,dw)
+    run(a.qemu,a.board,a.program,a.data,pw,dw,a.ack_observe)
