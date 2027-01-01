@@ -134,6 +134,7 @@ jobs:
           python3 egold/hardware/apply_no_card_sim.py qemu-src
           python3 egold/oakdsp/apply_asc0_dsp_activity.py qemu-src
           python3 egold/oakdsp/apply_oak_single_step.py qemu-src
+          python3 egold/oakdsp/apply_mcu_dsp_ack_observe.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/app" -w /app egold-win-cross bash -c '
@@ -246,7 +247,7 @@ jobs:
           python egold/diagnostics/test_native_oak_bridge.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Legacy and synthetic bridge failed" }
           $env:EGOLD_NO_CARD_SIM='1'
-          python egold/diagnostics/test_measured_oak_qemu.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          python egold/diagnostics/test_measured_oak_qemu.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin --ack-observe
           if ($LASTEXITCODE -ne 0) { throw "Original Mask ROM live QEMU boot failed" }
           python egold/nor/test_j3.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --ordinary-buffer-fixture --busy-array-reject --ordinary-wide --report j3-upper.json
           if ($LASTEXITCODE -ne 0) { throw "Synthetic J3A ordinary wide command fixture failed" }
@@ -356,7 +357,7 @@ jobs:
           $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
           python egold/diagnostics/test_asc0_dsp_activity.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "ASC0 DSP flag fixture failed" }
-      - name: Observe one-instruction DSP scheduling on one unchanged C55 cold boot
+      - name: Observe documented MCU DSP ACK access classes on unchanged C55
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -427,6 +428,7 @@ jobs:
             $env:EGOLD_ASC0_DSP_ACTIVITY='1'
             $env:EGOLD_OAK_IRQ_WRITE_DELAY='1'
             $env:EGOLD_OAK_SINGLE_STEP='1'
+            $env:EGOLD_OAK_ACK_OBSERVE='1'
             $env:EGOLD_LPSA_STORAGE='0'
             $env:EGOLD_SCCU_REFIN_STORAGE='0'
             $mode='st-x16'
@@ -456,6 +458,9 @@ jobs:
             $quantum=$s.native_oak_quantum
             if (!$quantum.candidate_enabled -or !$quantum.all.Count -or @($quantum.all | Where-Object {$_ -ne 1}).Count) { throw "Missing exact single-instruction dispatch marker" }
             Write-Output ("Oak-Quantum="+($quantum|ConvertTo-Json -Depth 4 -Compress))
+            $ack=$s.native_oak_ack
+            if (!$ack.enabled -or !$ack.all.samples) { throw "Missing MCU DSP ACK observation" }
+            Write-Output ("Oak-ACK="+($ack|ConvertTo-Json -Depth 4 -Compress))
             Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed)"
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
