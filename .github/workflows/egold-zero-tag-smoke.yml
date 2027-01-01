@@ -1,0 +1,62 @@
+name: E-Gold zero-tag and regression smoke (existing Windows build)
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-zero-tag-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: egold-byte-lane-synthetic-win-x64
+          run-id: 53066737550
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify prior diagnostics and documented physical keyboard matrix
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip='Siemens-EGold-0.125-measured-oak-win-x64.zip'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
+          Expand-Archive $zip dist
+          $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
+          python egold/diagnostics/test_byte_lane_taint.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Byte lane synthetic fixture failed" }
+          python egold/diagnostics/test_byte_lane_native_writers.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Native lane synthetic fixture failed" }
+          python egold/diagnostics/test_byte_lane_alias_bits.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic alias/bit fixture failed" }
+          python egold/diagnostics/test_byte_lane_control_regions.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Structural frame-relation fixture failed" }
+          python egold/diagnostics/test_byte_lane_cfi_mode.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic CFI read-mode fixture failed" }
+          python egold/diagnostics/test_byte_lane_candidate_forms.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic candidate operand form fixture failed" }
+          python egold/diagnostics/test_byte_lane_candidate_forms.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --untagged
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic zero-tag candidate fixture failed" }
+          python egold/diagnostics/test_byte_lane_candidate_shapes.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic candidate transport fixture failed" }
+          python egold/diagnostics/test_byte_lane_nor_origins.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic ordinary NOR origin fixture failed" }
+          python egold/diagnostics/test_byte_lane_nor_origins.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --runtime-touch
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic ordinary runtime NOR touch fixture failed" }
+          python egold/diagnostics/test_byte_lane_nor_origins.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --ffs-geometry inside
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic inside FFS origin fixture failed" }
+          python egold/diagnostics/test_byte_lane_nor_origins.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --ffs-geometry outside
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic outside FFS origin fixture failed" }
+          python egold/keypad/test_c55_key_matrix.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "C55 physical keyboard matrix fixture failed" }
+          python egold/diagnostics/test_byte_lane_psw.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" --metadata
+          if ($LASTEXITCODE -ne 0) { throw "Full synthetic PSW provenance restoration failed" }
