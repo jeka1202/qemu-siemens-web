@@ -485,7 +485,9 @@ OakResult oak_accept_irq(OakCPU *cpu,unsigned inputs,bool *accepted) {
     for(unsigned n=0;n<3;n++) {
         bool mask=n<2?!!(s.st0&(1u<<(n+2))):!!(s.st2&0x40);
         if(!(inputs&(1u<<n))||!mask)continue;
-        if(s.irq_write_delay_candidate&&(s.irq_write_delay_mask&(1u<<n)))continue;
+        if(s.irq_write_delay_candidate&&(s.irq_write_delay_mask&(1u<<n))){
+            s.irq_write_delay_blocked++;continue;
+        }
         if(s.irq_depth>=4)return OAK_UNSUPPORTED;
         bool context=!!(s.icr&(1u<<(n+1)));
         if(context&&s.shadow_valid)return OAK_UNSUPPORTED;
@@ -775,6 +777,7 @@ OakResult oak_step(OakCPU *cpu) {
        i.words==2&&i.nargs==2&&o[0].kind==OAK_KIND_IMM&&o[1].kind==OAK_KIND_REG){
         if(o[1].reg==OAK_REG_ST0)s.irq_write_delay_mask=7;
         else if(o[1].reg==OAK_REG_ST2)s.irq_write_delay_mask=4;
+        if(s.irq_write_delay_mask)s.irq_write_delay_armed++;
     }
     s.pc=next;s.cycles+=ticks;*cpu=s;return OAK_OK;
 }
