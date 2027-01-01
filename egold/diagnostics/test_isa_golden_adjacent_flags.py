@@ -77,8 +77,8 @@ def load_cases(corpus,golden):
     assert case==len(gold) and len(selected)==28,(case,len(gold),len(selected))
     return h1,selected
 
-def run(binary,board,corpus,golden):
-    h,cases=load_cases(corpus,golden)
+def run_case(binary,board,h,case):
+    cases=[case]
     rep={"corpus_hash":h,"source":"siemens-mobile-hacks/egold-dev physical C60, pinned revision",
          "subset":"28 adjacent ordinary flag setter / ADDC or SUBCB cases; continuous TCG, GPR/PSW/DPP and internal/external windows",
          "selected":len(cases),"executed":0,"failed":0,"by_instruction":{},"examples":[]}
@@ -175,6 +175,28 @@ def run(binary,board,corpus,golden):
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             log.seek(0);rep["log_tail"]=log.read()[-700:].decode(errors="replace")
     return rep
+
+def run(binary,board,corpus,golden):
+    h,cases=load_cases(corpus,golden)
+    report={"corpus_hash":h,"source":"siemens-mobile-hacks/egold-dev physical C60, pinned revision",
+            "subset":"28 adjacent flag-dependency cases; independent emulator process per case",
+            "selected":len(cases),"executed":0,"failed":0,"by_instruction":{},"examples":[]}
+    # A previous one-process harness stopped correctly once but timed out on
+    # continue after its second reinitialization. Isolate every synthetic case.
+    for case in cases:
+        result=run_case(binary,board,h,case)
+        report["executed"]+=result["executed"]
+        report["failed"]+=result["failed"]
+        for name,counts in result["by_instruction"].items():
+            total=report["by_instruction"].setdefault(name,{"passed":0,"failed":0})
+            for k in total:total[k]+=counts[k]
+        report["examples"].extend(result["examples"][:max(0,16-len(report["examples"]))])
+        if result.get("harness_error") or result["executed"]!=1:
+            report["harness_error"]=result.get("harness_error","case did not finish")
+            report["active_case"]=case[0]
+            report["stage"]=result.get("stage")
+            break
+    return report
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
