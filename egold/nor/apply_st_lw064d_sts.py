@@ -119,8 +119,12 @@ static void cfi_flash_realize(DeviceState *dev, Error **errp) {''')
         }
     }''')
     edit(i,'#include "qemu/osdep.h"','#include "qemu/osdep.h"\n#include "qemu/log.h"')
+    edit("hw/ifx/capcom/capcom-kernel.c",
+         '    qdev_init_gpio_in_named(dev, capcom_input_cc6_handler, "CC6", 1);',
+         '    qdev_init_gpio_in_named(dev, capcom_input_cc6_handler, "CC6", 1);\n'
+         '    qdev_init_gpio_in_named(dev, capcom_input_cc6_handler, "CC6B_CANDIDATE_IN", 1);')
     edit("hw/ifx16/soc/chips.c","static const C166ChipDedicatedPin pmb7850_dedicated_pins[] = {",r'''static const C166ChipDedicatedPin pmb7850_dedicated_pins[] = {
     /* Explicit experimental net endpoint only; no implicit board route. */
-    { "CAPCOM1_CC6B_CANDIDATE", "CAPCOM1", "CC6" },''')
+    { "CAPCOM1_CC6B_CANDIDATE", "CAPCOM1", "CC6B_CANDIDATE_IN" },''')
 
 if __name__=="__main__":apply(Path(sys.argv[1]))
