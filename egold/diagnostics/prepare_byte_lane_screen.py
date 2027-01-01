@@ -11,11 +11,13 @@ def once(a,b):
     assert s.count(a)==1,(a,s.count(a))
     s=s.replace(a,b,1)
 once("dsp_public_service=[];capcom_stopped=[]",
-     "dsp_public_service=[];capcom_stopped=[];lane_conditions=[];lane_bit_conditions=[];lane_control=[];lane_detail=[];lane_capacity=[];lane_shadow_capacity=[];lane_candidates=[];lane_candidate_cap=[];lane_shapes=[];lane_origins=[];lane_odd_stores=[]")
+     "dsp_public_service=[];capcom_stopped=[];lane_conditions=[];lane_bit_conditions=[];lane_control=[];lane_detail=[];lane_capacity=[];lane_shadow_capacity=[];lane_candidates=[];lane_candidate_cap=[];lane_shapes=[];lane_origins=[];lane_odd_stores=[];lane_odd_reads=[]")
 a="                            if cps:capcom_stopped.append(tuple(map(int,cps.groups())))"
 once(a,a+r'''
                             lod=re.fullmatch(r"egold-lane-odd-store ns=(-?\d+) kind=([01]) count=(\d+)\s*",line)
                             if lod and len(lane_odd_stores)<64:lane_odd_stores.append(tuple(map(int,lod.groups())))
+                            lrd=re.fullmatch(r"egold-lane-odd-read ns=(-?\d+) kind=([0-3]) count=(\d+)\s*",line)
+                            if lrd and len(lane_odd_reads)<128:lane_odd_reads.append(tuple(map(int,lrd.groups())))
                             lane=re.fullmatch(r"egold-lane-cond ns=(-?\d+) classes=(\d+) count=(\d+)\s*",line)
                             if lane:
                                 row=tuple(map(int,lane.groups()))
@@ -86,6 +88,9 @@ once(a,'''                def lane_sources(mask):
                     return {"samples":len(rows),
                         "external_high_byte_only_lower_bound":max((r[2] for r in rows if r[1]==0),default=0),
                         "internal_or_xbus_aligned_word_lower_bound":max((r[2] for r in rows if r[1]==1),default=0)}
+                def odd_read_summary(rows):
+                    names=("indirect_zero_extend_low","direct_internal_aligned","direct_xbus_high_zero_low","direct_external_high_unknown_code_low")
+                    return {"samples":len(rows),"lower_bounds":{names[k]:max((r[2] for r in rows if r[1]==k),default=0) for k in range(4)}}
                 def detail_summary(rows,events):
                     by={}
                     for _,event,rel,kind,tag,count in rows:
@@ -178,6 +183,8 @@ once(a,'''                def lane_sources(mask):
                     "enabled":os.environ.get("EGOLD_LANE_CONTROL")=="1",
                     "odd_store_footprints_before_error":odd_store_summary(lane_before(lane_odd_stores)),
                     "odd_store_footprints_all":odd_store_summary(lane_odd_stores),
+                    "odd_read_footprints_before_error":odd_read_summary(lane_before(lane_odd_reads)),
+                    "odd_read_footprints_all":odd_read_summary(lane_odd_reads),
                     "literal_read_regions_before_error":lane_control_summary(lane_before(lane_control)),
                     "literal_read_regions_all":lane_control_summary(lane_control),
                     "detail_patterns_before_error":detail_summary(lane_before(lane_detail),lane_before(lane_control)),
