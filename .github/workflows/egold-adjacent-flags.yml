@@ -1,0 +1,64 @@
+name: E-GOLD adjacent CPU flag semantics (public synthetic reference)
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-adjacent-flags.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  corpus:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/egold-dev
+          ref: 9e24b5fd9b46b020178cb5cf05fae346b73cb51d
+          persist-credentials: false
+          sparse-checkout: |
+            unit/isa
+      - name: Generate paired public physical reference
+        run: |
+          mkdir -p fixture
+          perl unit/isa/gen_corpus.pl sequences fixture/sequences-corpus.inc
+          cp unit/isa/golden/sequences.inc fixture/sequences-golden.inc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adjacent-flag-reference
+          path: fixture
+  compare:
+    needs: corpus
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: egold-byte-lane-synthetic-win-x64
+          run-id: 53070188538
+          github-token: ${{ github.token }}
+          path: binary
+      - uses: actions/download-artifact@v4
+        with:
+          name: adjacent-flag-reference
+          path: fixture
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compare contiguous synthetic operations only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $stem='Siemens-EGold-0.125-measured-oak-win-x64'
+          $zip="binary/$stem.zip"
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
+          Expand-Archive $zip binary/extracted
+          $root="binary/extracted/$stem"
+          python egold/diagnostics/test_isa_golden_adjacent_flags.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" fixture/sequences-corpus.inc fixture/sequences-golden.inc --report adjacent-flags.json
+          if ($LASTEXITCODE -ne 0) { throw "Adjacent flag comparison failed" }
