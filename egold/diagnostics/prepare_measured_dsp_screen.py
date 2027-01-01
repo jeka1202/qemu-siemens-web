@@ -1122,16 +1122,28 @@ s=s.replace(a,a+'\n        "native_dsp_public_service":report.get("native_dsp_pu
 # Physically bounded stopped CAPCOM software timer comparison events.
 a="dsp_tx_fields=[];dsp_public_service=[]"
 assert s.count(a)==1
-s=s.replace(a,a+";capcom_stopped=[]",1)
+s=s.replace(a,a+";capcom_stopped=[];asc0_activity={}",1)
 a="                            if psc:dsp_public_service.append(tuple(map(int,psc.groups())))"
 assert s.count(a)==1
 s=s.replace(a,a+r'''
                             cps=re.fullmatch(r"egold-capcom-stopped-compare ns=(-?\d+) category=([0-2]) count=(\d+)\s*",line)
                             if cps:capcom_stopped.append(tuple(map(int,cps.groups())))
+                            if line.startswith("egold-asc0-dsp"):
+                                tx=re.fullmatch(r"egold-asc0-dsp ns=([0-9]{1,19}) kind=([0-7])\s*",line)
+                                if not tx:raise ValueError("Unexpected ASC0 DSP event")
+                                asc0_activity.setdefault(int(tx[2]),int(tx[1]))
 ''',1)
 a='                report["native_literal_ram_scan"]='
 assert s.count(a)==1
-s=s.replace(a,'''                def capcom_stopped_summary(rows):
+s=s.replace(a,'''                asc_names=("link_enabled","tx_seen","latched","pending_and_enabled",
+                           "pending_read","acknowledged","enable_seen","tx_while_reset")
+                asc_cutoff=origin+first_error if first_error is not None and origin is not None else None
+                report["native_asc0_dsp"]={
+                    "before_first_error_sample":None if asc_cutoff is None else [
+                        name for i,name in enumerate(asc_names)
+                        if i in asc0_activity and asc0_activity[i]<=asc_cutoff],
+                    "all":[name for i,name in enumerate(asc_names) if i in asc0_activity]}
+                def capcom_stopped_summary(rows):
                     out={}
                     names=("stopped_timer_writes","otherwise_matching_writes","delayed_matches")
                     for _,cat,n in rows:
@@ -1144,6 +1156,10 @@ s=s.replace(a,'''                def capcom_stopped_summary(rows):
 a='"native_dsp_public_service":report.get("native_dsp_public_service",{}),'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        "native_capcom_stopped":report.get("native_capcom_stopped",{}),',1)
+
+a='"native_capcom_stopped":report.get("native_capcom_stopped",{}),'
+assert s.count(a)==1
+s=s.replace(a,a+'\n        "native_asc0_dsp":report.get("native_asc0_dsp",{}),',1)
 
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")

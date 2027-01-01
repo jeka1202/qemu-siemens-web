@@ -132,6 +132,7 @@ jobs:
           python3 egold/diagnostics/apply_dsp_transaction_fields.py qemu-src
           python3 egold/diagnostics/apply_dsp_resident_service.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
+          python3 egold/oakdsp/apply_asc0_dsp_activity.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/app" -w /app egold-win-cross bash -c '
@@ -344,7 +345,14 @@ jobs:
           python egold/hardware/test_tpu_normal_frame.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
           if ($LASTEXITCODE -ne 0) { throw "Synthetic normal TPU frame timing fixture failed" }
           if ($LASTEXITCODE -ne 0) { throw "Synthetic division class observer failed" }
-      - name: Test physically bounded CAPCOM software timer compare timing in original C55
+      - name: Verify ASC0 transmit activity through the native DSP flags with synthetic traffic
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
+          python egold/diagnostics/test_asc0_dsp_activity.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          if ($LASTEXITCODE -ne 0) { throw "ASC0 DSP flag fixture failed" }
+      - name: Observe the ASC0 to DSP link on one unchanged C55 FW24 cold boot
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -412,6 +420,7 @@ jobs:
             $env:EGOLD_DSP_SERVICE_CLASS='1'
             $env:EGOLD_CAPCOM_STOPPED_DELAY='1'
             $env:EGOLD_CAPCOM_STOPPED_OBSERVE='1'
+            $env:EGOLD_ASC0_DSP_ACTIVITY='1'
             $env:EGOLD_LPSA_STORAGE='0'
             $env:EGOLD_SCCU_REFIN_STORAGE='0'
             $mode='st-x16'
@@ -432,22 +441,10 @@ jobs:
                 !$nor.shutdown_observer_enabled -or $nor.ordinary_candidate_enabled -or $nor.lock_candidate_enabled -or
                 $nor.t192_candidate_enabled -or !$s.signature_trace.windows.Count) { throw 'Incomplete diagnostic setup' }
             Write-Output "NaturalExit=$($s.process_exited) CleanExit=$($s.exit_code -eq 0)"
-            $pll=$s.native_dsp_pll_rates
-            Write-Output ("DSP-PLL="+($pll|ConvertTo-Json -Depth 5 -Compress))
-            Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed) DSPExecutedTotal=$($s.native_dsp_model.latest_snapshot.executed)"
-            $groups=$s.native_tpu_group
-            Write-Output ("TPU-Groups="+($groups|ConvertTo-Json -Depth 5 -Compress))
-            $reply=$s.native_dsp_response_path
-            if (!$reply.enabled) { throw "DSP response observer disabled" }
-            Write-Output ("DSP-Response-Path="+($reply|ConvertTo-Json -Depth 5 -Compress))
-            Write-Output ("DSP-Response-Direct="+($s.native_dsp_response_direct|ConvertTo-Json -Depth 6 -Compress))
-            if (!$s.native_dsp_tx_boundary.enabled) { throw "DSP transaction observer disabled" }
-            Write-Output ("DSP-Tx-Boundary="+($s.native_dsp_tx_boundary|ConvertTo-Json -Depth 6 -Compress))
-            Write-Output ("DSP-Tx-Fields="+($s.native_dsp_tx_fields|ConvertTo-Json -Depth 6 -Compress))
-            if (!$s.native_dsp_public_service.enabled) { throw "Public service classification disabled" }
-            Write-Output ("DSP-Public-Service="+($s.native_dsp_public_service|ConvertTo-Json -Depth 6 -Compress))
-            if (!$s.native_capcom_stopped.candidate_enabled) { throw "CAPCOM timing candidate disabled" }
-            Write-Output ("CAPCOM-Stopped="+($s.native_capcom_stopped|ConvertTo-Json -Depth 6 -Compress))
+            $activity=$s.native_asc0_dsp
+            if ($activity.all -notcontains 'link_enabled') { throw 'Missing ASC0 DSP link' }
+            Write-Output ("ASC0-DSP="+($activity|ConvertTo-Json -Depth 3 -Compress))
+            Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed)"
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
             Remove-Item 'measured-dsp-screen-*.json' -Force -ErrorAction SilentlyContinue
