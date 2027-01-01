@@ -1122,7 +1122,7 @@ s=s.replace(a,a+'\n        "native_dsp_public_service":report.get("native_dsp_pu
 # Physically bounded stopped CAPCOM software timer comparison events.
 a="dsp_tx_fields=[];dsp_public_service=[]"
 assert s.count(a)==1
-s=s.replace(a,a+";capcom_stopped=[];asc0_activity={};oak_irq_delay=[];oak_quantum=[]",1)
+s=s.replace(a,a+";capcom_stopped=[];asc0_activity={};oak_irq_delay=[];oak_quantum=[];oak_ack=[]",1)
 a="                            if psc:dsp_public_service.append(tuple(map(int,psc.groups())))"
 assert s.count(a)==1
 s=s.replace(a,a+r'''
@@ -1132,6 +1132,8 @@ s=s.replace(a,a+r'''
                             if irqdelay:oak_irq_delay.append(tuple(map(int,irqdelay.groups())))
                             oq=re.fullmatch(r"egold-oak-quantum ns=(-?\d+) limit=([1-8])\s*",line)
                             if oq and len(oak_quantum)<64:oak_quantum.append(tuple(map(int,oq.groups())))
+                            oa=re.fullmatch(r"egold-oak-ack ns=(-?\d+) kind=([0-4]) count=(\d+)\s*",line)
+                            if oa and len(oak_ack)<160:oak_ack.append(tuple(map(int,oa.groups())))
                             if line.startswith("egold-asc0-dsp"):
                                 tx=re.fullmatch(r"egold-asc0-dsp ns=([0-9]{1,19}) kind=([0-7])\s*",line)
                                 if not tx:raise ValueError("Unexpected ASC0 DSP event")
@@ -1154,6 +1156,12 @@ s=s.replace(a,'''                asc_names=("link_enabled","tx_seen","latched","
                 report["native_oak_quantum"]={"candidate_enabled":os.environ.get("EGOLD_OAK_SINGLE_STEP")=="1",
                     "before_first_error_sample":[row[1] for row in oak_quantum if asc_cutoff is not None and row[0]<=asc_cutoff],
                     "all":[row[1] for row in oak_quantum]}
+                def oak_ack_summary(rows):
+                    names=("read","request_field_nonzero_write","mcu_ack_field_nonzero_write","dsp_ack_field_nonzero_write","all_three_fields_zero_write")
+                    return {"samples":len(rows),"lower_bounds":{names[k]:max((r[2] for r in rows if r[1]==k),default=0) for k in range(5)}}
+                report["native_oak_ack"]={"enabled":os.environ.get("EGOLD_OAK_ACK_OBSERVE")=="1",
+                    "before_first_error_sample":oak_ack_summary([r for r in oak_ack if asc_cutoff is not None and r[0]<=asc_cutoff]),
+                    "all":oak_ack_summary(oak_ack)}
                 def capcom_stopped_summary(rows):
                     out={}
                     names=("stopped_timer_writes","otherwise_matching_writes","delayed_matches")
@@ -1170,7 +1178,7 @@ s=s.replace(a,a+'\n        "native_capcom_stopped":report.get("native_capcom_sto
 
 a='"native_capcom_stopped":report.get("native_capcom_stopped",{}),'
 assert s.count(a)==1
-s=s.replace(a,a+'\n        "native_asc0_dsp":report.get("native_asc0_dsp",{}),\n        "native_oak_irq_write_delay":report.get("native_oak_irq_write_delay",{}),\n        "native_oak_quantum":report.get("native_oak_quantum",{}),',1)
+s=s.replace(a,a+'\n        "native_asc0_dsp":report.get("native_asc0_dsp",{}),\n        "native_oak_irq_write_delay":report.get("native_oak_irq_write_delay",{}),\n        "native_oak_quantum":report.get("native_oak_quantum",{}),\n        "native_oak_ack":report.get("native_oak_ack",{}),',1)
 
 compile(s,"measured_dsp_screen.py","exec")
 p.with_name("measured_dsp_screen.py").write_text(s,encoding="utf-8")
