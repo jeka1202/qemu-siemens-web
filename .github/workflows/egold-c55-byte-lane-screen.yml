@@ -19,7 +19,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: egold-byte-lane-synthetic-win-x64
-          run-id: 53051129194
+          run-id: 53062046721
           github-token: ${{ github.token }}
           path: lane-input
       - uses: actions/download-artifact@v4
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Observe original C55 with corroborated ordinary FFS geometry
+      - name: Observe original C55 with restored typed PSW provenance
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -128,6 +128,7 @@ jobs:
             $env:EGOLD_LANE_CONTROL='1'
             $env:EGOLD_LANE_RUNTIME_TOUCH='0'
             $env:EGOLD_LANE_PEC_VERIFY='0'
+            $env:EGOLD_SYNTHETIC_PSW_METADATA='0'
             python egold/diagnostics/run_c55_ordinary_ffs_observe.py $img -- python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" $board $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
             if ($LASTEXITCODE -ne 0) { throw "C55 lane observation failed" }
             $s=(Get-Content "measured-dsp-screen-$mode.json" -Raw|ConvertFrom-Json)[0]
