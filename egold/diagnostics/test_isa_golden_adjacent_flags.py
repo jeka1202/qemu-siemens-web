@@ -110,9 +110,10 @@ def run(binary,board,corpus,golden):
                 reg(0x21,0x1680)
                 reg(0x12,0x77);reg(0x13,0x78);reg(0x14,0x78);reg(0x15,3)
                 addresses={};cursor=0x1c0100
-                for inst in sorted({c[2] for c in cases}):
-                    addresses[inst]=cursor
+                for idx,_,inst,_,_ in cases:
+                    addresses[idx]=cursor
                     for i,word in enumerate(inst):t(f"writew 0x{cursor+2*i:x} 0x{word:x}")
+                    t(f"writew 0x{cursor+2*len(inst):x} 0xff0d") # synthetic self-loop; host timeout bounds a missed breakpoint
                     cursor+=2*len(inst)+4
                 assert cursor<0x1d0000
                 reg(0x19,0xfc00);reg(0x1a,0xfb00)
@@ -121,26 +122,30 @@ def run(binary,board,corpus,golden):
                 def bit_read():
                     return list(struct.unpack("<16H",bytes.fromhex(t("read 0xfd00 0x20").split()[1][2:])))
                 for idx,name,inst,inputs,expected in cases:
+                    rep["active_case"]=idx
+                    rep["stage"]="setup"
                     for i in range(4):reg(0x12+i,inputs[20+i])
                     t("write 0xfd00 0x20 0x"+struct.pack("<16H",*inputs[28:44]).hex())
                     t("write 0xfc00 0x20 0x"+struct.pack("<16H",*inputs[:16]).hex())
                     t("write 0x1dfff0 0x20 0x"+struct.pack("<16H",*inputs[60:76]).hex())
-                    code=addresses[inst]
+                    code=addresses[idx]
                     reg(0x11,inputs[16]);reg(0x10,code,4)
+                    before,pc=snapshot()
+                    assert before==inputs[:16]+[inputs[16]&0x1f]+inputs[20:24] and pc==code,"Synthetic initialization mismatch"
                     if rep["executed"]==0:
-                        before,pc=snapshot()
-                        assert before==inputs[:17]+inputs[20:24] and pc==code,("initialization mismatch",before,inputs[:17]+inputs[20:24],pc)
                         assert ext_read()==inputs[60:76],"External memory fixture mismatch"
                         assert bit_read()==inputs[28:44],"Internal memory fixture mismatch"
                     goal=code+2*len(inst)
                     # A synthetic endpoint breakpoint allows both instructions to
                     # execute together, not as separate single-step translations.
+                    rep["stage"]="breakpoint"
                     assert rsp(gs,f"Z0,{goal:x},2")=="OK","Cannot set endpoint breakpoint"
-                    try:
-                        stop=rsp(gs,"c")
-                        assert stop.startswith(("T","S")),("Unexpected GDB stop",stop[:16])
-                    finally:
-                        assert rsp(gs,f"z0,{goal:x},2")=="OK","Cannot remove endpoint breakpoint"
+                    rep["stage"]="continuous execution"
+                    stop=rsp(gs,"c")
+                    assert stop.startswith(("T","S")),("Unexpected GDB stop",stop[:16])
+                    rep["stage"]="remove breakpoint"
+                    assert rsp(gs,f"z0,{goal:x},2")=="OK","Cannot remove endpoint breakpoint"
+                    rep["stage"]="comparison"
                     got,pc=snapshot()
                     ext_actual=ext_read();bit_actual=bit_read()
                     expected_gpr=expected[:16]+[expected[16]&0x1f]+expected[20:24]
@@ -157,6 +162,7 @@ def run(binary,board,corpus,golden):
                               "memory_diffs":[[i,e,v] for i,(e,v) in enumerate(zip(expected[60:76],ext_actual)) if e!=v],
                               "bit_diffs":[[i,e,v] for i,(e,v) in enumerate(zip(expected[28:44],bit_actual)) if e!=v],
                               "pc":pc,"expected_pc":goal,"stop":stop[:16]})
+                rep.pop("active_case",None);rep.pop("stage",None)
                 try:q.call("quit")
                 except (ConnectionResetError,EOFError):
                     rep["cleanup_exit"]=p.wait(timeout=5)
