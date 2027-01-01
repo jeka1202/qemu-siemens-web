@@ -19,7 +19,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: egold-byte-lane-synthetic-win-x64
-          run-id: 53066737550
+          run-id: 53070188538
           github-token: ${{ github.token }}
           path: lane-input
       - uses: actions/download-artifact@v4
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Observe original C55 including zero-tag structural categories
+      - name: Observe original C55 translated constant ancestry categories
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -130,12 +130,14 @@ jobs:
             $env:EGOLD_LANE_PEC_VERIFY='0'
             $env:EGOLD_SYNTHETIC_PSW_METADATA='0'
             $env:EGOLD_LANE_ALL_CATEGORIES='1'
-            python egold/diagnostics/run_c55_ordinary_ffs_observe.py $img -- python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" $board $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
+            $env:EGOLD_LANE_CONSTANT_ORIGINS='1'
+            Remove-Item Env:EGOLD_LANE_FFS_RANGES -ErrorAction SilentlyContinue
+            python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" $board $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report "measured-dsp-screen-$mode.json"
             if ($LASTEXITCODE -ne 0) { throw "C55 lane observation failed" }
             $s=(Get-Content "measured-dsp-screen-$mode.json" -Raw|ConvertFrom-Json)[0]
             if (!$s.unchanged_image -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Original changed" }
             if ($s.observation_host_error) { throw "Host error" }
-            if ($s.native_flash_profile -ne 'st-m58lw064d-candidate' -or !$s.native_byte_lane.enabled -or !$s.native_lane_control.enabled -or !$s.native_lane_control.ordinary_ffs_geometry_enabled) { throw "Wrong configuration" }
+            if ($s.native_flash_profile -ne 'st-m58lw064d-candidate' -or !$s.native_byte_lane.enabled -or !$s.native_lane_control.enabled -or !$s.native_lane_control.constant_origins_enabled -or $s.native_lane_control.ordinary_ffs_geometry_enabled) { throw "Wrong configuration" }
             Write-Output "KnownWrongSoftware=$($s.known_error_frame_seen) AcceptedBytes=$($s.native_display_accepted_bytes)"
             Write-Output "NaturalExit=$($s.process_exited) CleanExit=$($s.exit_code -eq 0)"
             Write-Output ("Lane-Control="+($s.native_lane_control|ConvertTo-Json -Depth 6 -Compress))
