@@ -148,7 +148,7 @@ jobs:
           python3 egold/diagnostics/apply_byte_lane_odd_store.py qemu-src
           python3 egold/diagnostics/apply_byte_lane_odd_read.py qemu-src
           python3 egold/diagnostics/apply_c55_cc6_observation.py qemu-src
-          # The experimental route is receive-only; no CAPCOM output drives STS.
+          # The experimental route is receive-only; initialize STS in CFI realize.
           python3 egold/nor/apply_st_lw064d_sts.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
