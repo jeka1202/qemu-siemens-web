@@ -68,48 +68,56 @@ static void itc_acknowledge(C166IrqController *controller, const C166IrqRequest 
 def fixture(binary,board):
     import os,subprocess,tempfile,re
     from test_itc_physical import QMP,connect_tcp,port,qtest
-    ports=set()
-    while len(ports)<2: ports.add(port())
-    qp,tp=ports
-    env=os.environ.copy()
-    env["EGOLD_C55_CC6_OBSERVE"]="1"
-    with tempfile.TemporaryDirectory() as d:
-        logpath=Path(d)/"log"
-        cmd=[str(binary.resolve()),"-M","generic-board,board="+str(board.resolve()),"-accel","qtest",
-             "-display","none","-monitor","none","-serial","none","-nic","none",
-             "-d","guest_errors","-D",str(logpath),"-qtest-log","NUL",
-             "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
-             "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off"]
-        with (Path(d)/"stderr").open("w+b") as err:
-            proc=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=err,stderr=err,env=env)
-            try:
-                with connect_tcp(qp,proc) as qs,connect_tcp(tp,proc) as ts:
-                    q=QMP(qs);t=qtest(ts)
-                    def read(a):return int(t(f"readw {a:#x}").split()[1],16)
-                    def write(a,v):t(f"writew {a:#x} {v:#x}")
-                    write(0xff54,0);write(0xff54,0x100);write(0xff54,0x500)
-                    assert read(0xff54)&0x700==0x500
-                    write(0xfe8c,0x1234);assert read(0xfe8c)==0x1234
-                    write(0xff84,0);write(0xff84,0x40);assert read(0xff84)&0x40
-                    # Other module's CC6-equivalent must not be counted.
-                    write(0xff24,0x100);assert read(0xff24)&0x700==0x100
-                    write(0xfe6c,0x5678);assert read(0xfe6c)==0x5678
-                    q.call("quit")
-                proc.wait(5)
-            finally:
-                if proc.poll() is None:
-                    proc.terminate()
-                    try:proc.wait(3)
-                    except subprocess.TimeoutExpired:proc.kill();proc.wait()
-        counts={}
-        for line in logpath.read_text(encoding="utf-8",errors="replace").splitlines():
-            m=re.fullmatch(r"egold-cc6-observe ns=-?\d+ category=(\d+) count=(\d+)",line)
-            if m:
-                cat,count=map(int,m.groups());counts[cat]=max(counts.get(cat,0),count)
-        # Some startup accesses are possible, but all expected positive classes
-        # must be distinguishable; second module should not add the first count.
-        assert all(counts.get(k,0)>=1 for k in (0,1,3,4,5,6,8,9,10))
-        assert counts.get(0)==1 and counts.get(3)==1 and counts.get(5)==1
+    def observe(other_module):
+        ports=set()
+        while len(ports)<2: ports.add(port())
+        qp,tp=ports
+        env=os.environ.copy()
+        env["EGOLD_C55_CC6_OBSERVE"]="1"
+        with tempfile.TemporaryDirectory() as d:
+            logpath=Path(d)/"log"
+            cmd=[str(binary.resolve()),"-M","generic-board,board="+str(board.resolve()),"-accel","qtest",
+                 "-display","none","-monitor","none","-serial","none","-nic","none",
+                 "-d","guest_errors","-D",str(logpath),"-qtest-log","NUL",
+                 "-qmp",f"tcp:127.0.0.1:{qp},server=on,wait=off",
+                 "-qtest",f"tcp:127.0.0.1:{tp},server=on,wait=off"]
+            with (Path(d)/"stderr").open("w+b") as err:
+                proc=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=err,stderr=err,env=env)
+                try:
+                    with connect_tcp(qp,proc) as qs,connect_tcp(tp,proc) as ts:
+                        q=QMP(qs);t=qtest(ts)
+                        def read(a):return int(t(f"readw {a:#x}").split()[1],16)
+                        def write(a,v):t(f"writew {a:#x} {v:#x}")
+                        write(0xff54,0);write(0xff54,0x100);write(0xff54,0x500)
+                        assert read(0xff54)&0x700==0x500
+                        write(0xfe8c,0x1234);assert read(0xfe8c)==0x1234
+                        write(0xff84,0);write(0xff84,0x40);assert read(0xff84)&0x40
+                        if other_module:
+                            # Repeat enough to cross a power-of-two marker even
+                            # when the primary access includes internal RMW.
+                            for _ in range(16):
+                                write(0xff24,0x100);assert read(0xff24)&0x700==0x100
+                                write(0xfe6c,0x5678);assert read(0xfe6c)==0x5678
+                        q.call("quit")
+                    proc.wait(5)
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:proc.wait(3)
+                        except subprocess.TimeoutExpired:proc.kill();proc.wait()
+            counts={}
+            for line in logpath.read_text(encoding="utf-8",errors="replace").splitlines():
+                m=re.fullmatch(r"egold-cc6-observe ns=-?\d+ category=(\d+) count=(\d+)",line)
+                if m:
+                    cat,count=map(int,m.groups());counts[cat]=max(counts.get(cat,0),count)
+        return counts
+    primary=observe(False)
+    mixed=observe(True)
+    # These are synthetic QTest-generated categories, not handset data.
+    print("Synthetic CC6 primary categories:",primary)
+    print("Synthetic CC6 mixed categories:",mixed)
+    assert all(primary.get(k,0)>=1 for k in (0,1,3,4,5,6,8,9,10))
+    assert mixed==primary,"Other CAPCOM module changed CAPCOM1/IC22 category counts"
     print("Synthetic CC6/IC22 category observer checks passed")
 
 if __name__=="__main__":
