@@ -11,9 +11,11 @@ def once(a,b):
     assert s.count(a)==1,(a,s.count(a))
     s=s.replace(a,b,1)
 once("dsp_public_service=[];capcom_stopped=[]",
-     "dsp_public_service=[];capcom_stopped=[];lane_conditions=[];lane_bit_conditions=[];lane_control=[];lane_detail=[];lane_capacity=[];lane_shadow_capacity=[];lane_candidates=[];lane_candidate_cap=[];lane_shapes=[];lane_origins=[]")
+     "dsp_public_service=[];capcom_stopped=[];lane_conditions=[];lane_bit_conditions=[];lane_control=[];lane_detail=[];lane_capacity=[];lane_shadow_capacity=[];lane_candidates=[];lane_candidate_cap=[];lane_shapes=[];lane_origins=[];lane_odd_stores=[]")
 a="                            if cps:capcom_stopped.append(tuple(map(int,cps.groups())))"
 once(a,a+r'''
+                            lod=re.fullmatch(r"egold-lane-odd-store ns=(-?\d+) kind=([01]) count=(\d+)\s*",line)
+                            if lod and len(lane_odd_stores)<64:lane_odd_stores.append(tuple(map(int,lod.groups())))
                             lane=re.fullmatch(r"egold-lane-cond ns=(-?\d+) classes=(\d+) count=(\d+)\s*",line)
                             if lane:
                                 row=tuple(map(int,lane.groups()))
@@ -80,6 +82,10 @@ once(a,'''                def lane_sources(mask):
                 lane_cutoff=origin+first_error if origin is not None and first_error is not None else None
                 def lane_before(rows):
                     return [row for row in rows if lane_cutoff is not None and row[0]<=lane_cutoff]
+                def odd_store_summary(rows):
+                    return {"samples":len(rows),
+                        "external_high_byte_only_lower_bound":max((r[2] for r in rows if r[1]==0),default=0),
+                        "internal_or_xbus_aligned_word_lower_bound":max((r[2] for r in rows if r[1]==1),default=0)}
                 def detail_summary(rows,events):
                     by={}
                     for _,event,rel,kind,tag,count in rows:
@@ -170,6 +176,8 @@ once(a,'''                def lane_sources(mask):
                     "bit_condition_classes_all":lane_phase(lane_bit_conditions)}
                 report["native_lane_control"]={
                     "enabled":os.environ.get("EGOLD_LANE_CONTROL")=="1",
+                    "odd_store_footprints_before_error":odd_store_summary(lane_before(lane_odd_stores)),
+                    "odd_store_footprints_all":odd_store_summary(lane_odd_stores),
                     "literal_read_regions_before_error":lane_control_summary(lane_before(lane_control)),
                     "literal_read_regions_all":lane_control_summary(lane_control),
                     "detail_patterns_before_error":detail_summary(lane_before(lane_detail),lane_before(lane_control)),
