@@ -8,7 +8,7 @@ from win_smoke import QMP,connect_tcp,port
 from test_j3 import qtest
 from c60_identity_boot import rsp
 
-def run(binary,board):
+def run(binary,board,writer_origins=False):
     out={}
     with tempfile.TemporaryDirectory() as tmp:
         root=pathlib.Path(tmp)
@@ -36,6 +36,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         qp,tp,gp=ps
         logpath=root/"private-categories.log"
         env=os.environ.copy();env["EGOLD_PEC_BUS_OBSERVE"]="1";env["EGOLD_BYTE_TAINT"]="1";env["EGOLD_LANE_PEC_VERIFY"]="1"
+        if writer_origins:
+            env["EGOLD_LANE_RAM_WRITERS"]="1";env["EGOLD_LANE_CONSTANT_ORIGINS"]="1"
+            env["EGOLD_LANE_RUNTIME_TOUCH"]="0";env.pop("EGOLD_LANE_FFS_RANGES",None)
         cmd=[str(binary.resolve()),"-M","generic-board,board="+str(cfg)+",fullflash=nor-disk",
              "-blockdev","driver=raw,node-name=nor-disk,read-only=on,file.driver=file,file.filename="+str(flash),
              "-display","none","-monitor","none","-serial","none","-S",
@@ -96,6 +99,13 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
             m=re.fullmatch(r"egold-lane-pec-check width=(\d+) source=(\d+) target=(\d+) same=(\d+)",line)
             if m:labels.append(tuple(map(int,m.groups())))
         out["native_pec_preserves_both_byte_labels"]=labels==[(2,65,65,1)]
+        if writer_origins:
+            writes=[]
+            for line in logpath.read_text(errors="replace").splitlines():
+                m=re.fullmatch(r"egold-synthetic-pec-writer source=(\d+) target=(\d+)",line)
+                if m:writes.append(tuple(map(int,m.groups())))
+            out["CPU_store_and_PEC_ancestry_distinguished"]=writes==[(1,3)]
+            print("Synthetic CPU/PEC ancestry:",writes)
         print("Synthetic native PEC label copy:",labels)
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
     print(json.dumps(out,indent=2))
@@ -103,4 +113,5 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path)
-    a=p.parse_args();run(a.qemu,a.board)
+    p.add_argument("--writer-origins",action="store_true")
+    a=p.parse_args();run(a.qemu,a.board,a.writer_origins)
