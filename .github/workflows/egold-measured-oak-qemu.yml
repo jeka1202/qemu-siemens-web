@@ -133,6 +133,7 @@ jobs:
           python3 egold/diagnostics/apply_dsp_resident_service.py qemu-src
           python3 egold/hardware/apply_no_card_sim.py qemu-src
           python3 egold/oakdsp/apply_asc0_dsp_activity.py qemu-src
+          python3 egold/oakdsp/apply_oak_single_step.py qemu-src
       - name: Cross-compile C166 QEMU for Windows x64
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/app" -w /app egold-win-cross bash -c '
@@ -259,6 +260,9 @@ jobs:
           $ErrorActionPreference='Stop'
           $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
           python egold/diagnostics/test_oak_paced.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          if ($LASTEXITCODE -ne 0) { throw "Existing paced DSP test failed" }
+          python egold/diagnostics/test_oak_paced.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin --single-step
+          if ($LASTEXITCODE -ne 0) { throw "Single-instruction paced DSP test failed" }
           if ($LASTEXITCODE -ne 0) { throw "Paced original ROM timing fixture failed" }
           python egold/diagnostics/test_oak_cgu_edge.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "CGU source clock edge timing fixture failed" }
@@ -352,7 +356,7 @@ jobs:
           $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
           python egold/diagnostics/test_asc0_dsp_activity.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
           if ($LASTEXITCODE -ne 0) { throw "ASC0 DSP flag fixture failed" }
-      - name: Observe optional status-write DSP IRQ latency on one unchanged C55 cold boot
+      - name: Observe one-instruction DSP scheduling on one unchanged C55 cold boot
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -422,6 +426,7 @@ jobs:
             $env:EGOLD_CAPCOM_STOPPED_OBSERVE='1'
             $env:EGOLD_ASC0_DSP_ACTIVITY='1'
             $env:EGOLD_OAK_IRQ_WRITE_DELAY='1'
+            $env:EGOLD_OAK_SINGLE_STEP='1'
             $env:EGOLD_LPSA_STORAGE='0'
             $env:EGOLD_SCCU_REFIN_STORAGE='0'
             $mode='st-x16'
@@ -448,6 +453,9 @@ jobs:
             $irq=$s.native_oak_irq_write_delay
             if (!$irq.candidate_enabled -or !$irq.all.samples) { throw "Missing status-write IRQ latency mode marker" }
             Write-Output ("Oak-IRQ-Write-Delay="+($irq|ConvertTo-Json -Depth 4 -Compress))
+            $quantum=$s.native_oak_quantum
+            if (!$quantum.candidate_enabled -or !$quantum.all.Count -or @($quantum.all | Where-Object {$_ -ne 1}).Count) { throw "Missing exact single-instruction dispatch marker" }
+            Write-Output ("Oak-Quantum="+($quantum|ConvertTo-Json -Depth 4 -Compress))
             Write-Output "DSPHalted=$($s.native_dsp_model.halted) DSPExecutedBeforeError=$($s.native_dsp_model.last_before_error_sample.executed)"
           } finally {
             Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
