@@ -173,8 +173,44 @@ static void measured_division_and_maximum(void) {
     assert(oak_step(&cpu)==OAK_OK&&cpu.acc[0]==1&&(cpu.st0&0x400));
     assert(cpu.reg[OAK_REG_R0]==0x1fff&&cpu.reg[OAK_REG_MIXP]==0x2000);
 }
+static uint16_t immediate_status_move(unsigned reg,uint16_t value) {
+    OakInstruction ins;
+    for(unsigned w=0;w<65536;w++){
+        if(oak_decode(0,(uint16_t)w,true,value,&ins)==OAK_OK&&
+           ins.op==OAK_MOV&&ins.form==OAK_MOV&&ins.words==2&&ins.nargs==2&&
+           ins.args[0].kind==OAK_KIND_IMM&&(uint16_t)ins.args[0].value==value&&
+           ins.args[1].kind==OAK_KIND_REG&&ins.args[1].reg==reg)return (uint16_t)w;
+    }
+    assert(!"Missing documented masked status write");
+    return 0;
+}
+static void immediate_status_irq_delay(void) {
+    Fixture f;OakCPU cpu;bool accepted;
+    uint16_t p[]={immediate_status_move(OAK_REG_ST0,6),6,0};
+    /* Default behavior: no new extra inhibition. */
+    init(&cpu,&f,p,3);cpu.reg[OAK_REG_SP]=0x100;
+    assert(oak_step(&cpu)==OAK_OK&&cpu.pc==2&&(cpu.st0&6)==6);
+    assert(oak_accept_irq(&cpu,1,&accepted)==OAK_OK&&accepted&&cpu.pc==6);
+    /* Candidate: a pending request remains visible but waits one cycle. */
+    init(&cpu,&f,p,3);cpu.reg[OAK_REG_SP]=0x100;cpu.irq_write_delay_candidate=true;
+    assert(oak_step(&cpu)==OAK_OK&&cpu.irq_write_delay_mask==7);
+    assert(oak_accept_irq(&cpu,1,&accepted)==OAK_OK&&!accepted&&cpu.pc==2&&(cpu.st2&0x4000));
+    assert(oak_step(&cpu)==OAK_OK&&cpu.pc==3&&!cpu.irq_write_delay_mask);
+    assert(oak_accept_irq(&cpu,1,&accepted)==OAK_OK&&accepted&&cpu.pc==6&&f.stack[15]==3);
+    /* ST2 inhibits only INT2. INT0 is not delayed by that write. */
+    p[0]=immediate_status_move(OAK_REG_ST2,0x40);p[1]=0x40;
+    init(&cpu,&f,p,3);cpu.reg[OAK_REG_SP]=0x100;cpu.st0=6;cpu.irq_write_delay_candidate=true;
+    assert(oak_step(&cpu)==OAK_OK&&cpu.irq_write_delay_mask==4);
+    assert(oak_accept_irq(&cpu,4,&accepted)==OAK_OK&&!accepted&&cpu.pc==2&&(cpu.st2&0x2000));
+    assert(oak_step(&cpu)==OAK_OK&&cpu.pc==3);
+    assert(oak_accept_irq(&cpu,4,&accepted)==OAK_OK&&accepted&&cpu.pc==22&&f.stack[15]==3);
+    init(&cpu,&f,p,3);cpu.reg[OAK_REG_SP]=0x100;cpu.st0=6;cpu.irq_write_delay_candidate=true;
+    assert(oak_step(&cpu)==OAK_OK&&cpu.irq_write_delay_mask==4);
+    assert(oak_accept_irq(&cpu,5,&accepted)==OAK_OK&&accepted&&cpu.pc==6&&!cpu.irq_write_delay_mask);
+    puts("Optional long-immediate ST0/ST2 IRQ delay: default, pending bits, one cycle, line selection passed");
+}
 int main(void) {
-    decode_test();roundtrip();control();alu();additional_isa();irq_context();delayed_return();measured_return_and_pop();measured_division_and_maximum();
+    decode_test();roundtrip();control();alu();additional_isa();irq_context();delayed_return();measured_return_and_pop();measured_division_and_maximum();immediate_status_irq_delay();
     puts("Native Oak: 65536 first-word classification, shared RAM execution, stack/control, arithmetic and fault atomicity passed");
     return 0;
 }
