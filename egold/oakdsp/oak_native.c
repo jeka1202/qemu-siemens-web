@@ -485,6 +485,7 @@ OakResult oak_accept_irq(OakCPU *cpu,unsigned inputs,bool *accepted) {
     for(unsigned n=0;n<3;n++) {
         bool mask=n<2?!!(s.st0&(1u<<(n+2))):!!(s.st2&0x40);
         if(!(inputs&(1u<<n))||!mask)continue;
+        if(s.irq_write_delay_candidate&&(s.irq_write_delay_mask&(1u<<n)))continue;
         if(s.irq_depth>=4)return OAK_UNSUPPORTED;
         bool context=!!(s.icr&(1u<<(n+1)));
         if(context&&s.shadow_valid)return OAK_UNSUPPORTED;
@@ -492,6 +493,7 @@ OakResult oak_accept_irq(OakCPU *cpu,unsigned inputs,bool *accepted) {
         if(context){r=context_switch(&s,false,s.irq_depth+1);if(r!=OAK_OK)return r;}
         s.irq_sp[s.irq_depth]=s.reg[OAK_REG_SP];s.irq_context[s.irq_depth]=context;
         suspend_irq_loop(&s,s.irq_depth);s.irq_depth++;s.st0&=~IE;s.pc=vector[n];s.cycles++;
+        s.irq_write_delay_mask=0;
         *cpu=s;*accepted=true;return OAK_OK;
     }
     *cpu=s;return OAK_OK;
@@ -762,6 +764,17 @@ OakResult oak_step(OakCPU *cpu) {
             if(--b->remaining){next=b->first;s.lc_latch=(uint16_t)(b->remaining-1);}
             else {s.block_depth--;s.lc_latch=0;}
         }
+    }
+    /* AT75C OakDSPCore subsystem manual (1368C, p.167, Table 14):
+     * long-immediate MOV ST0 defers INT0/1/2 for one subsequent cycle;
+     * long-immediate MOV ST2 defers INT2 for one cycle. PMB7850 timing
+     * equivalence is unmeasured: opt-in candidate, not a default change.
+     * Restrict this first experiment to these two documented encodings. */
+    s.irq_write_delay_mask=0;
+    if(s.irq_write_delay_candidate&&i.op==OAK_MOV&&i.form==OAK_MOV&&
+       i.words==2&&i.nargs==2&&o[0].kind==OAK_KIND_IMM&&o[1].kind==OAK_KIND_REG){
+        if(o[1].reg==OAK_REG_ST0)s.irq_write_delay_mask=7;
+        else if(o[1].reg==OAK_REG_ST2)s.irq_write_delay_mask=4;
     }
     s.pc=next;s.cycles+=ticks;*cpu=s;return OAK_OK;
 }
