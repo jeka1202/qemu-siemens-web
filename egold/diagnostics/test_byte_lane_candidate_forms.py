@@ -8,7 +8,7 @@ from win_smoke import QMP,connect_tcp,port
 from test_j3 import qtest
 from c60_identity_boot import rsp
 
-def run(binary,board):
+def run(binary,board,untagged=False):
     out={}
     with tempfile.TemporaryDirectory() as tmp:
         root=pathlib.Path(tmp)
@@ -36,6 +36,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         env=os.environ.copy()
         env["EGOLD_BYTE_TAINT"]="1"
         env["EGOLD_LANE_CONTROL"]="1"
+        env["EGOLD_LANE_ALL_CATEGORIES"]="1" if untagged else "0"
         env["EGOLD_LITERAL_TRACE"]="1";env["EGOLD_LITERAL_CONTEXT"]="1";env["EGOLD_LITERAL_OFFSET"]=str(0x100)
         cmd=[str(binary.resolve()),"-M","generic-board,board="+str(cfg)+",fullflash=nor-disk",
              "-blockdev","driver=raw,node-name=nor-disk,read-only=on,file.driver=file,file.filename="+str(flash),
@@ -57,8 +58,11 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     reg(0x1b,0xf800);reg(0x1c,0xfd00)
                     # Same actual source gates a forward interval and a conditional call.
                     # Marker is then read outside both active regions.
+                    if untagged:
+                        # Known immediate sources for both R2/R4 byte aliases.
+                        t("writew 0xf2fc 0xf2e6");t("writew 0xf2fe 0x0202")
                     for addr,word in [
-                        (0xf300,0xf4f3),(0xf302,0x0080), # MOVB from NOR
+                        (0xf300,0xf4e6 if untagged else 0xf4f3),(0xf302,0x0202 if untagged else 0x0080),
                         (0xf304,0xf447),(0xf306,0x0000), # CMPB, not equal
                         (0xf308,0x022d),                 # JMPR Z, skip CALLA
                         (0xf30a,0x30ca),(0xf30c,0xf340), # CALLA NZ
@@ -67,7 +71,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                         (0xf344,0x00cb)]:
                         t(f"writew 0x{addr:x} 0x{word:x}")
                     ends=[0xf304,0xf308,0xf30a,0xf340,0xf344,0xf30e,0xf312]
-                    reg(0x10,0xf300,4)
+                    if untagged:ends.insert(0,0xf300)
+                    reg(0x10,0xf2fc if untagged else 0xf300,4)
                     def snap():
                         raw=bytes.fromhex(rsp(gs,"g"))
                         return struct.unpack("<I",raw[32:36])[0],struct.unpack("<16H",raw[:32])
@@ -75,7 +80,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     for _ in ends:
                         rsp(gs,"s");reports.append(snap())
                     out["actual_region_and_conditional_call_executed"]=all(a[0]==b for a,b in zip(reports,ends))
-                    out["both_marker_reads_match"]=reports[4][1][4]==int.from_bytes(marker[:2],"little") and reports[6][1][4]==int.from_bytes(marker[:2],"little")
+                    skip=int(untagged)
+                    out["both_marker_reads_match"]=reports[4+skip][1][4]==int.from_bytes(marker[:2],"little") and reports[6+skip][1][4]==int.from_bytes(marker[:2],"little")
                     q.call("quit")
             finally:
                 if proc.poll() is None:
@@ -95,11 +101,12 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
             if m:candidates.append(tuple(map(int,m.groups()[1:])))
             m=re.fullmatch(r"egold-lane-candidate-capacity ns=(-?\d+) event=(\d+) emitted=(\d+) capped=(\d+)",line)
             if m:candidate_capacity.append(tuple(map(int,m.groups()[1:])))
-        out["gated_marker_inherits_source_and_later_marker_does_not"]=events==[(1,1,65,1,65,0),(2,0,0,0,0,0)]
-        out["control_call_scope_not_conflated_with_ancestor_interval"]=detail==[(1,0,1,65,1),(1,1,0,65,1)]
+        tag=0 if untagged else 65
+        out["gated_marker_inherits_source_and_later_marker_does_not"]=events==[(1,1,tag,1,tag,0),(2,0,0,0,0,0)]
+        out["control_call_scope_not_conflated_with_ancestor_interval"]=detail==[(1,0,1,tag,1),(1,1,0,tag,1)]
         out["control_capacity_no_loss"]=capacity==[(1,2,0),(2,2,0)]
         print("Synthetic control region categories:",events)
-        out["candidate_forms_and_operands_match_real_compare"]=sorted(candidates)==[(1,0,1,65,2,2,65,0),(1,1,0,65,2,2,65,0)]
+        out["candidate_forms_and_operands_match_real_compare"]=sorted(candidates)==[(1,0,1,tag,2,2,tag,0),(1,1,0,tag,2,2,tag,0)]
         out["candidate_output_not_capped"]=candidate_capacity==[(1,2,0),(2,0,0)]
         print("Synthetic control scope detail:",detail,capacity)
         print("Synthetic candidate forms:",candidates,candidate_capacity)
@@ -110,4 +117,5 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path)
-    a=p.parse_args();run(a.qemu,a.board)
+    p.add_argument("--untagged",action="store_true")
+    a=p.parse_args();run(a.qemu,a.board,a.untagged)
