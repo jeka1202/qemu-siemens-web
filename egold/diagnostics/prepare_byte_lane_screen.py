@@ -150,6 +150,8 @@ once(a,'''                def lane_sources(mask):
                     labels=("fixed_public_literal","same_4KiB_page","same_64KiB_segment","other_ordinary_array","unclassified_NOR","RAM_transit","ALU_transit",
                         "ordinary_ffs_geometry" if os.environ.get("EGOLD_LANE_FFS_RANGES") else
                         "translated_constant" if os.environ.get("EGOLD_LANE_CONSTANT_ORIGINS")=="1" else "runtime_array_touch")
+                    if os.environ.get("EGOLD_LANE_RAM_WRITERS")=="1" and os.environ.get("EGOLD_LANE_CONSTANT_ORIGINS")=="1" and os.environ.get("EGOLD_LANE_RUNTIME_TOUCH")!="1" and not os.environ.get("EGOLD_LANE_FFS_RANGES"):
+                        labels=("tracked_CPU_RAM_store","tracked_PEC_RAM_store","DSP_marked_source","reserved_writer_bit3","reserved_writer_bit4")+labels[5:]
                     def kinds(mask):
                         return [label for i,label in enumerate(labels) if mask&(1<<i)]
                     return [{"samples":n,"gates":[{"shadow_rank_capped16":rank,
@@ -184,6 +186,7 @@ once(a,'''                def lane_sources(mask):
                     "runtime_touch_enabled":os.environ.get("EGOLD_LANE_RUNTIME_TOUCH")=="1",
                     "ordinary_ffs_geometry_enabled":bool(os.environ.get("EGOLD_LANE_FFS_RANGES")),
                     "constant_origins_enabled":os.environ.get("EGOLD_LANE_CONSTANT_ORIGINS")=="1" and os.environ.get("EGOLD_LANE_RUNTIME_TOUCH")!="1" and not os.environ.get("EGOLD_LANE_FFS_RANGES"),
+                    "ram_writer_origins_enabled":os.environ.get("EGOLD_LANE_RAM_WRITERS")=="1" and os.environ.get("EGOLD_LANE_CONSTANT_ORIGINS")=="1" and os.environ.get("EGOLD_LANE_RUNTIME_TOUCH")!="1" and not os.environ.get("EGOLD_LANE_FFS_RANGES"),
                     "candidate_origin_patterns_before_error":origin_summary(lane_before(lane_origins),lane_before(lane_candidate_cap))}
 '''+a)
 a='"native_capcom_stopped":report.get("native_capcom_stopped",{}),'
