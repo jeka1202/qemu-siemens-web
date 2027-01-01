@@ -65,14 +65,15 @@ void cfi_flash_sts_configure(CFIFlashState *flash, uint8_t mode) {
     else cfi_flash_sts_drive(flash,false);
 }
 static void cfi_flash_realize(DeviceState *dev, Error **errp) {''')
-    edit(f,"    flash->chip = chip;","""    flash->chip = chip;
+    edit(f,"    flash->chip = chip;\n    if (flash->hex_pri && !cfi_flash_replace_pri(flash))","""    flash->chip = chip;
     if (flash->st_sts_enabled) {
         if (flash->vid != 0x0020 || flash->pid[0] != 0x0017) {
             error_setg(errp,"st-sts is only supported for the M58LW064D candidate");
             return;
         }
         flash->st_sts_pulse = timer_new_ns(QEMU_CLOCK_VIRTUAL,cfi_flash_sts_pulse_end,flash);
-    }""")
+    }
+    if (flash->hex_pri && !cfi_flash_replace_pri(flash))""")
     edit(f,"    flash->cmdset->reset(flash, is_power_loss);","    flash->cmdset->reset(flash, is_power_loss);\n    cfi_flash_sts_configure(flash,0);")
     edit(f,'    DEFINE_PROP_BOOL("dyb-protected", CFIFlashState, dyb_protected, false),',
         '    DEFINE_PROP_BOOL("dyb-protected", CFIFlashState, dyb_protected, false),\n    DEFINE_PROP_BOOL("st-sts", CFIFlashState, st_sts_enabled, false),')
