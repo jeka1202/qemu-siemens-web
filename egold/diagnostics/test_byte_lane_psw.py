@@ -8,7 +8,7 @@ from win_smoke import QMP,connect_tcp,port
 from test_j3 import qtest
 from c60_identity_boot import rsp
 
-def run(binary,board):
+def run(binary,board,metadata=False):
     out={}
     with tempfile.TemporaryDirectory() as tmp:
         root=pathlib.Path(tmp)
@@ -36,6 +36,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         logpath=root/"private-categories.log"
         env=os.environ.copy()
         env["EGOLD_BYTE_TAINT"]="1"
+        if metadata:
+            env["EGOLD_SYNTHETIC_PSW_METADATA"]="1"
+            env["EGOLD_LITERAL_OFFSET"]="256"
         cmd=[str(binary.resolve()),"-M","generic-board,board="+str(cfg)+",fullflash=nor-disk",
              "-blockdev","driver=raw,node-name=nor-disk,read-only=on,file.driver=file,file.filename="+str(flash),
              "-display","none","-monitor","none","-serial","none","-S",
@@ -94,11 +97,20 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     try:proc.wait(3)
                     except subprocess.TimeoutExpired:proc.kill();proc.wait()
         import re
-        events=[]
+        events=[];meta={}
         for line in logpath.read_text(errors="replace").splitlines():
             m=re.fullmatch(r"egold-lane-cond ns=(-?\d+) classes=(\d+) count=(\d+)",line)
             if m:events.append((int(m[2]),int(m[3])))
+            m=re.fullmatch(r"egold-synthetic-psw-meta (save|before-restore|restored) z_classes=(\d+) form=(\d+) left=(\d+) right=(\d+) left_kind=(\d+) right_kind=(\d+) origin=(\d+) left_origin=(\d+) right_origin=(\d+)",line)
+            if m:meta.setdefault(m[1],[]).append(tuple(map(int,m.groups()[1:])))
         out["saved_psw_restores_original_label"]=events==[(0,1),(65,1)]
+        if metadata:
+            saved=meta.get("save",[]);during=meta.get("before-restore",[]);restored=meta.get("restored",[])
+            out["metadata_events_complete"]=len(saved)==len(during)==len(restored)==1
+            out["comparison_metadata_saved"]=bool(saved and saved[0][:6]==(65,2,65,0,2,1) and saved[0][6]&2 and saved[0][7]&2 and saved[0][8]==0)
+            out["handler_changes_metadata"]=bool(saved and during and saved[0]!=during[0])
+            out["restored_complete_provenance"]=bool(saved and restored and saved[0]==restored[0])
+            print("Synthetic PSW metadata categories:",meta)
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
         print("Synthetic trap flag categories:",events)
     print(json.dumps(out,indent=2))
@@ -107,4 +119,5 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path)
-    a=p.parse_args();run(a.qemu,a.board)
+    p.add_argument("--metadata",action="store_true")
+    a=p.parse_args();run(a.qemu,a.board,a.metadata)
