@@ -8,7 +8,8 @@ from win_smoke import QMP,connect_tcp,port
 from test_j3 import qtest
 from c60_identity_boot import rsp
 
-def run(binary,board,untagged=False):
+def run(binary,board,untagged=False,constant_origins=False):
+    if constant_origins and not untagged:raise ValueError('constant origin needs zero-tag fixture')
     out={}
     with tempfile.TemporaryDirectory() as tmp:
         root=pathlib.Path(tmp)
@@ -37,6 +38,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         env["EGOLD_BYTE_TAINT"]="1"
         env["EGOLD_LANE_CONTROL"]="1"
         env["EGOLD_LANE_ALL_CATEGORIES"]="1" if untagged else "0"
+        env["EGOLD_LANE_CONSTANT_ORIGINS"]="1" if constant_origins else "0"
+        env["EGOLD_LANE_RUNTIME_TOUCH"]="0"
+        env.pop("EGOLD_LANE_FFS_RANGES",None)
         env["EGOLD_LITERAL_TRACE"]="1";env["EGOLD_LITERAL_CONTEXT"]="1";env["EGOLD_LITERAL_OFFSET"]=str(0x100)
         cmd=[str(binary.resolve()),"-M","generic-board,board="+str(cfg)+",fullflash=nor-disk",
              "-blockdev","driver=raw,node-name=nor-disk,read-only=on,file.driver=file,file.filename="+str(flash),
@@ -89,7 +93,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                     try:proc.wait(3)
                     except subprocess.TimeoutExpired:proc.kill();proc.wait()
         import re
-        events=[];detail=[];capacity=[];candidates=[];candidate_capacity=[]
+        events=[];detail=[];capacity=[];candidates=[];candidate_capacity=[];origins=[]
         for line in logpath.read_text(errors="replace").splitlines():
             m=re.fullmatch(r"egold-lane-control ns=(-?\d+) event=(\d+) forward=(\d+) forward_classes=(\d+) calls=(\d+) call_classes=(\d+) overflow=(\d+)",line)
             if m:events.append(tuple(map(int,m.groups()[1:])))
@@ -101,6 +105,8 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
             if m:candidates.append(tuple(map(int,m.groups()[1:])))
             m=re.fullmatch(r"egold-lane-candidate-capacity ns=(-?\d+) event=(\d+) emitted=(\d+) capped=(\d+)",line)
             if m:candidate_capacity.append(tuple(map(int,m.groups()[1:])))
+            m=re.fullmatch(r"egold-lane-candidate-origin ns=(-?\d+) event=(\d+) rank=(\d+) kind=(\d+) classes=(\d+) left_origin=(\d+) right_origin=(\d+)",line)
+            if m:origins.append(tuple(map(int,m.groups()[1:])))
         tag=0 if untagged else 65
         out["gated_marker_inherits_source_and_later_marker_does_not"]=events==[(1,1,tag,1,tag,0),(2,0,0,0,0,0)]
         out["control_call_scope_not_conflated_with_ancestor_interval"]=detail==[(1,0,1,tag,1),(1,1,0,tag,1)]
@@ -108,6 +114,9 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         print("Synthetic control region categories:",events)
         out["candidate_forms_and_operands_match_real_compare"]=sorted(candidates)==[(1,0,1,tag,2,2,tag,0),(1,1,0,tag,2,2,tag,0)]
         out["candidate_output_not_capped"]=candidate_capacity==[(1,2,0),(2,0,0)]
+        if constant_origins:
+            out["constant_through_gpr_and_immediate_rhs"]=sorted(origins)==[(1,0,1,0,128,128),(1,1,0,0,128,128)]
+            print("Synthetic constant origin categories:",origins)
         print("Synthetic control scope detail:",detail,capacity)
         print("Synthetic candidate forms:",candidates,candidate_capacity)
         out["backing_unchanged"]=hashlib.sha256(flash.read_bytes()).digest()==hashlib.sha256(image).digest()
@@ -118,4 +127,5 @@ if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("qemu",type=pathlib.Path);p.add_argument("board",type=pathlib.Path)
     p.add_argument("--untagged",action="store_true")
-    a=p.parse_args();run(a.qemu,a.board,a.untagged)
+    p.add_argument("--constant-origins",action="store_true")
+    a=p.parse_args();run(a.qemu,a.board,a.untagged,a.constant_origins)
