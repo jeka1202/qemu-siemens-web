@@ -2,7 +2,7 @@ name: E-GOLD adjacent CPU flag semantics (public synthetic reference)
 on:
   push:
     branches: [egold-experimental]
-    paths: ['.github/workflows/egold-adjacent-flags.yml']
+    paths: ['.github/workflows/egold-adjacent-flags.yml', 'egold/diagnostics/test_isa_golden_adjacent_flags.py']
   workflow_dispatch:
 permissions:
   contents: read
