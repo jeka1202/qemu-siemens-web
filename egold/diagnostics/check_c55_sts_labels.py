@@ -39,7 +39,8 @@ def main():
         pdf=root/"schema.pdf";pdf.write_bytes(run([seven,"x","-so",str(arc),names[0]]).stdout)
         for page in (5,6):
             run(["pdftoppm","-f",str(page),"-l",str(page),"-singlefile","-r","650","-gray","-png",str(pdf),str(root/"sheet")])
-            base=Image.open(root/"sheet.png").rotate(270,expand=True).convert("L")
+            base=Image.open(root/"sheet.png").convert("L")
+            if page==5:base=base.rotate(270,expand=True)
             w,h=base.size
             for name,box in (("left",(0.05,0.05,0.56,0.95)),("right",(0.44,0.05,0.95,0.95))):
                 x0,y0,x1,y1=tuple(round(v*(w if i%2==0 else h)) for i,v in enumerate(box))
