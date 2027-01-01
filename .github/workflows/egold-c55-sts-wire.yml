@@ -1,0 +1,20 @@
+name: C55 STS wire geometry
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-sts-wire.yml']
+permissions:
+  contents: read
+jobs:
+  geometry:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install standard document tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils python3-pil p7zip-full
+      - name: Public schematic horizontal wire coverage only
+        run: /usr/bin/python3 egold/diagnostics/check_c55_sts_wire_geometry.py
