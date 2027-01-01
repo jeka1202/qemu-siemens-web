@@ -63,7 +63,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
                         t("writew 0xf2fc 0xf2e6");t("writew 0xf2fe 0x0202")
                     for addr,word in [
                         (0xf300,0xf4e6 if untagged else 0xf4f3),(0xf302,0x0202 if untagged else 0x0080),
-                        (0xf304,0xf447),(0xf306,0x0000), # CMPB, not equal
+                        (0xf304,0xf446 if untagged else 0xf447),(0xf306,0x0000), # CMP(word)/CMPB; not equal
                         (0xf308,0x022d),                 # JMPR Z, skip CALLA
                         (0xf30a,0x30ca),(0xf30c,0xf340), # CALLA NZ
                         (0xf30e,0xf4f2),(0xf310,0x0100), # outside marker read
