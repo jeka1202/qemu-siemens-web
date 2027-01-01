@@ -133,6 +133,9 @@ void pmb7850_oak_reset(Pmb7850OakBridge *s)
     if(s->real) {
         if(s->timer)timer_del(s->timer);
         pmb7850_dsp_reset(s->real);
+        s->real->cpu.irq_write_delay_candidate=g_strcmp0(g_getenv("EGOLD_OAK_IRQ_WRITE_DELAY"),"1")==0;
+        if(s->real->cpu.irq_write_delay_candidate)
+            qemu_log_mask(LOG_GUEST_ERROR,"egold-oak-irq-write-delay ns=%" PRId64 " armed=0 blocked=0\n",qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
         s->control=0;s->clock_req=0;s->failed=false;s->startup_reported=false;s->running=false;
         s->last_module_ns=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);s->module_remainder=0;
         s->run_calls=0;s->last_state=0;
@@ -236,6 +239,9 @@ static void report_snapshot(Pmb7850OakBridge *s,bool force)
             " ns=%" PRId64 " enabled_groups=%u\n",
             names[state],calls,d->instructions,d->pram_instructions,d->program_writes,
             d->shared_writes,d->host_pulses,d->irq_entries,qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),pending_groups(d));
+        if(d->cpu.irq_write_delay_candidate)
+            qemu_log_mask(LOG_GUEST_ERROR,"egold-oak-irq-write-delay ns=%" PRId64 " armed=%" PRIu64 " blocked=%" PRIu64 "\n",
+                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),d->cpu.irq_write_delay_armed,d->cpu.irq_write_delay_blocked);
     }
     s->last_state=state;
 }
