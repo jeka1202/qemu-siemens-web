@@ -1,0 +1,36 @@
+name: E-Gold synthetic TRAP vector mapping and flag provenance
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-synthetic-trap-vector.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  trap:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: egold-byte-lane-synthetic-win-x64
+          run-id: 53054947295
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify independently generated trap handler in code address space
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip='Siemens-EGold-0.125-measured-oak-win-x64.zip'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
+          Expand-Archive $zip dist
+          $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
+          python egold/diagnostics/test_byte_lane_psw.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic TRAP fixture failed" }
