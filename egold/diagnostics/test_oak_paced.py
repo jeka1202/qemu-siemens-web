@@ -5,11 +5,11 @@ Physical wait semantics: egold-dev unit/dsp/dsp-hw.c.
 No original handset image or invented command completion.
 """
 from pathlib import Path
-import argparse,json,os,subprocess,tempfile
+import argparse,json,os,re,subprocess,tempfile
 from test_itc_physical import QMP,connect_tcp,port,qtest
 from test_measured_oak_qemu import check_rom
 
-def run(binary,board,prom,drom,pwords,dwords):
+def run(binary,board,prom,drom,pwords,dwords,single_step=False):
     ports=set()
     while len(ports)<2:ports.add(port())
     qp,tp=ports
@@ -24,7 +24,11 @@ def run(binary,board,prom,drom,pwords,dwords):
          "-global","pmb7850-mailbox.egold-oak-data="+str(drom.resolve())]
     out={}
     with tempfile.TemporaryDirectory() as d,(Path(d)/"log").open("w+b") as log:
-        proc=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log)
+        categories=Path(d)/"categories.log"
+        env=os.environ.copy();env.pop("EGOLD_OAK_SINGLE_STEP",None)
+        if single_step:env["EGOLD_OAK_SINGLE_STEP"]="1"
+        cmd.extend(["-d","guest_errors","-D",str(categories)])
+        proc=subprocess.Popen(cmd,cwd=binary.resolve().parent,stdout=log,stderr=log,env=env)
         try:
             with connect_tcp(qp,proc) as qs,connect_tcp(tp,proc) as ts:
                 q=QMP(qs);t=qtest(ts)
@@ -62,13 +66,20 @@ def run(binary,board,prom,drom,pwords,dwords):
                 except subprocess.TimeoutExpired:proc.kill();proc.wait()
             if "harness_error" in out:
                 log.seek(0);out["synthetic_host_log_tail"]=log.read()[-2000:].decode(errors="replace")
+        marks=[]
+        if categories.exists():
+            for line in categories.read_text(errors="replace").splitlines():
+                m=re.fullmatch(r"egold-oak-quantum ns=(-?\d+) limit=(\d+)",line)
+                if m:marks.append(int(m[2]))
+        out["actual_pacing_quantum_selected"]=(bool(marks) and all(x==1 for x in marks)) if single_step else not marks
     print(json.dumps(out,indent=2))
     assert out and all(v is True for v in out.values()),"Paced native DSP timing fixture failed"
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     for n in ("qemu","board","program","data"):p.add_argument(n,type=Path)
+    p.add_argument("--single-step",action="store_true")
     a=p.parse_args()
     pw=check_rom(a.program,0xf000,"736ece25891fad222448a6f87a92d519e4ee12cb96ec16da35367aaa44247dff")
     dw=check_rom(a.data,0x9000,"f00567f7ce5b1400ea65d83c0fd74fe5562e8528a4a135ec27f34d532db05aa1")
-    run(a.qemu,a.board,a.program,a.data,pw,dw)
+    run(a.qemu,a.board,a.program,a.data,pw,dw,a.single_step)
