@@ -2,7 +2,7 @@ name: E-Gold exact CMP equality observer
 on:
   push:
     branches: [egold-experimental]
-    paths: ['.github/workflows/egold-c55-cmp-equality-build.yml']
+    paths: ['.github/workflows/egold-c55-cmp-equality-build.yml', 'egold/diagnostics/apply_c55_cmp_equality.py', 'egold/diagnostics/compare_c55_cmp_equality.py']
   workflow_dispatch:
 permissions:
   contents: read
