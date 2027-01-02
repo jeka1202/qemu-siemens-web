@@ -1,0 +1,199 @@
+name: C55 ordinary NOR source sets A B C
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-nor-source-sets.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  screen:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: egold-c55-nor-source-sets-win-x64
+          run-id: 53290170621
+          github-token: ${{ github.token }}
+          path: lane-input
+      - uses: actions/download-artifact@v4
+        with:
+          name: Siemens-EGold-0.125-measured-oak-win-x64
+          run-id: 53027973076
+          github-token: ${{ github.token }}
+          path: baseline-input
+      - uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/egold-dev
+          ref: f9381964e53715fa596cb05ae04a21f261b9f3a0
+          path: upstream-dsp
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            rom/dsp/1203-program-rom.bin
+            rom/dsp/1203-data-rom.bin
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compare observed ordinary NOR source sets without exporting guest data
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $stem='Siemens-EGold-0.125-measured-oak-win-x64'
+          foreach ($folder in @('lane-input','baseline-input')) {
+            $zip="$folder/$stem.zip"
+            if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
+            Expand-Archive $zip "$folder/extracted"
+          }
+          $root="lane-input/extracted/$stem"
+          $board="baseline-input/extracted/$stem/pcf8812-p76-synthetic.toml"
+          $img='c55-test.bin'
+          $expected='e4d2ce52008ba703ad9c03163f0806e3f3d72d5fd44f4ad08abd51884750948f'
+          $private=Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $private | Out-Null
+          try {
+            $env:EGOLD_CMP_EQUALITY_KEY=(python -c "import secrets; print(secrets.token_hex(32))").Trim()
+            if ($env:EGOLD_CMP_EQUALITY_KEY.Length -ne 64) { throw 'Private comparison key initialization failed' }
+            curl.exe -fLsS --retry 2 --max-time 90 -o $img 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Reference mismatch" }
+            $env:EGOLD_REAL_DSP_PROGRAM=(Resolve-Path upstream-dsp/rom/dsp/1203-program-rom.bin).Path
+            $env:EGOLD_REAL_DSP_DATA=(Resolve-Path upstream-dsp/rom/dsp/1203-data-rom.bin).Path
+            python egold/diagnostics/prepare_c55_combined_profile.py
+            if ($LASTEXITCODE -ne 0) { throw "Screen observer preparation failed" }
+            $env:EGOLD_CGU_PLL52='0'
+            $env:EGOLD_NO_CARD_SIM='0'
+            $env:EGOLD_LITERAL_TRACE='1'
+            $env:EGOLD_LITERAL_CONTEXT='1'
+            $env:EGOLD_LITERAL_POINTER='0'
+            $env:EGOLD_LITERAL_DESTINATION='0'
+            $env:EGOLD_LITERAL_BRANCH='0'
+            $env:EGOLD_IDCHIP_PATH='0'
+            $env:EGOLD_PEC_BUS_OBSERVE='0'
+            $env:EGOLD_DIVISION_OBSERVE='0'
+            $env:EGOLD_C55_SCU_IDENT_OBSERVE='0'
+            $env:EGOLD_OAK_PACED='1'
+            $env:EGOLD_EBU_CS2_READ_OBSERVE='0'
+            $env:EGOLD_EBU_CS2_READ_CYCLES='0'
+            $env:EGOLD_ST_NOR_LIFECYCLE='1'
+            $env:EGOLD_ST_SHUTDOWN_OBSERVE='1'
+            $env:EGOLD_NOR_SIGNATURE_TRACE='1'
+            $env:EGOLD_ST_LW064D_T192='0'
+            $env:EGOLD_C55_BOARD_OBSERVE='1'
+            $env:EGOLD_C55_CC6_OBSERVE='1'
+            $env:EGOLD_C55_RX_IDLE_PEER='0'
+            $env:EGOLD_TPU_RF_OBSERVE='0'
+            $env:EGOLD_ST_ALL_PROGRAM_VERIFY='0'
+            $env:EGOLD_TPU_RFRAM='0'
+            $env:EGOLD_TPU_TGERB_NO_RESET='1'
+            $env:EGOLD_TPU_CODE11_GP2='0'
+            $env:EGOLD_TPU_COMPARE1_FDIS='0'
+            $env:EGOLD_C166_FETCH_RAM_OBSERVE='0'
+            $env:EGOLD_C166_FETCH_RAM_CYCLES='0'
+            $env:EGOLD_DSP_PLL_OBSERVE='1'
+            $env:EGOLD_DSP_PLL_DOCUMENTED='1'
+            $env:EGOLD_CGU_CPUH_OBSERVE='0'
+            $env:EGOLD_CGU_DOCUMENTED_CPUH='0'
+            $env:EGOLD_TPU_GROUP_OBSERVE='1'
+            $env:EGOLD_TPU_GROUP_FILTER='1'
+            $env:EGOLD_TPU_GROUP_FRAME_LATCH='0'
+            $env:EGOLD_TPU_FRAME_OBSERVE='0'
+            $env:EGOLD_TPU_NORMAL_FRAME='0'
+            $env:EGOLD_CGURST_OBSERVE='0'
+            $env:EGOLD_CGURST_RTC_RESET='0'
+            $env:EGOLD_TPU_CONTROL_GAP='0'
+            $env:EGOLD_DSP_ANALOG_OBSERVE='0'
+            $env:EGOLD_AFC_OBSERVE='0'
+            $env:EGOLD_AFC_LATCH='0'
+            $env:EGOLD_LPSA_SCCU_OBSERVE='0'
+            $env:EGOLD_LPSA_AFC_ENABLE_OBSERVE='0'
+            $env:EGOLD_LITERAL_INVOCATION_DIFF='0'
+            $env:EGOLD_DSP_STARTUP_PATH='1'
+            $env:EGOLD_GEA_CRC_OBSERVE='0'
+            $env:EGOLD_DSP_RESPONSE_PATH='1'
+            $env:EGOLD_NATIVE_SHARED_RAM='1'
+            $env:EGOLD_DSP_TX_BOUNDARY='0'
+            $env:EGOLD_DSP_SERVICE_CLASS='0'
+            $env:EGOLD_CAPCOM_STOPPED_DELAY='1'
+            $env:EGOLD_CAPCOM_STOPPED_OBSERVE='0'
+            $env:EGOLD_LPSA_STORAGE='0'
+            $env:EGOLD_SCCU_REFIN_STORAGE='0'
+            $mode='st-x16'
+            $env:EGOLD_ST_X16_SIGNATURE='1'
+            $env:EGOLD_C55_ST_LW064D=if ($mode -eq 'intel') {'0'} else {'1'}
+            $env:EGOLD_ST_LW064D_ORDINARY='0'
+            $env:EGOLD_ST_LW064D_LOCK='0'
+            $env:EGOLD_BYTE_TAINT='1'
+            $env:EGOLD_LANE_CONTROL='1'
+            $env:EGOLD_LANE_RUNTIME_TOUCH='0'
+            $env:EGOLD_LANE_PEC_VERIFY='0'
+            $env:EGOLD_SYNTHETIC_PSW_METADATA='0'
+            $env:EGOLD_LANE_ALL_CATEGORIES='1'
+            $env:EGOLD_LANE_EXACT_ORIGINS='1'
+            $env:EGOLD_LANE_CONSTANT_ORIGINS='0'
+            $env:EGOLD_LANE_RAM_WRITERS='0'
+            Remove-Item Env:EGOLD_LANE_ODD_VERIFY -ErrorAction SilentlyContinue
+            Remove-Item Env:EGOLD_LANE_ODD_READ_VERIFY -ErrorAction SilentlyContinue
+            Remove-Item Env:EGOLD_LANE_FFS_RANGES -ErrorAction SilentlyContinue
+            foreach ($candidate in @('A','B','C')) {
+              $env:EGOLD_CMP_EQUALITY_FILE=Join-Path $private "$candidate.private"
+              $combined=$candidate -ne 'A'
+              $enabled=if ($combined) {'1'} else {'0'}
+              $env:EGOLD_C55_STS_CC6_CANDIDATE=if ($candidate -eq 'C') {'1'} else {'0'}
+              # A is the most recent verified baseline, not the old frozen 0.125:
+              # measured DSP core/module clocks, CGU divider, DSP clock gate,
+              # group filtering, shared RAM, ST x16 signature are already on.
+              $env:EGOLD_DSP_PLL_MODULE_OBSERVE='1'
+              $env:EGOLD_DSP_PLL_MEASURED_MODULES='1'
+              $env:EGOLD_CGU_MODULE_CLK_OBSERVE='1'
+              $env:EGOLD_CGU_MEASURED_MODULE_CLK='1'
+              $env:EGOLD_DSP_CLOCK_GATE_OBSERVE='1'
+              $env:EGOLD_DSP_MEASURED_CLOCK_GATE='1'
+              $env:EGOLD_DSP_ACS_DISABLE_OBSERVE='1'
+              $env:EGOLD_DSP_MEASURED_ACS_DISABLE=$enabled
+              $env:EGOLD_DSP_XBIU_IRAM_OBSERVE='1'
+              $env:EGOLD_DSP_MEASURED_XBIU_IRAM=$enabled
+              # Previously verified measured MCU bus/IRAM timing and RF RAM.
+              $env:EGOLD_EBU_CS2_READ_OBSERVE='1'
+              $env:EGOLD_EBU_CS2_READ_CYCLES=$enabled
+              $env:EGOLD_C166_FETCH_RAM_OBSERVE='1'
+              $env:EGOLD_C166_FETCH_RAM_CYCLES=$enabled
+              $env:EGOLD_TPU_RF_OBSERVE='1'
+              $env:EGOLD_TPU_RFRAM=$enabled
+              # ST documented ordinary command semantics and typical buffer timing.
+              # Unknown factory fields, unverified lock and PLL/TPU guesses stay off.
+              $env:EGOLD_ST_LW064D_ORDINARY=$enabled
+              $env:EGOLD_ST_LW064D_T192=$enabled
+              $result="measured-dsp-screen-${mode}-${candidate}.json"
+              python egold/diagnostics/measured_dsp_screen.py "$root/qemu/qemu-system-c166.exe" $board $img --model "C55 FW24 original DSP ROM 1203 hypothesis" --chip intel-j3 --psram-mib 0.5 --c55-sram-cs2 --c55-pcl-gate --no-io-trace --native-i2c --native-flash --poll-status-live --vcpu-timers --live-frame-summary --virtual-key-hold --ssc-half-duplex-tx --inspect-frame --screen-acceptance --tcg-cache-mib 32 --host-timeout 120 --report $result
+              if ($LASTEXITCODE -ne 0) { throw "C55 combined profile observation failed" }
+              $s=(Get-Content $result -Raw|ConvertFrom-Json)[0]
+              if (!$s.unchanged_image -or (Get-FileHash $img -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Original changed" }
+              if ($s.observation_host_error) { throw "Host error" }
+              if ($s.native_flash_profile -ne 'st-m58lw064d-candidate' -or !$s.native_byte_lane.enabled -or !$s.native_lane_control.enabled -or $s.native_lane_control.constant_origins_enabled -or $s.native_lane_control.ram_writer_origins_enabled -or $s.native_lane_control.ordinary_ffs_geometry_enabled) { throw "Wrong configuration" }
+              $sts=$candidate -eq 'C'
+              if ($s.native_sts_cc6_candidate -ne $sts -or $s.native_sts_signal.candidate_enabled -ne $sts) { throw "Wrong STS selection" }
+              $rates=$s.native_cgu_measured_module_clock
+              $dsp=$s.native_dsp_measured_module_rate
+              $gate=$s.native_dsp_clock_gate
+              $acs=$s.native_dsp_acs_disable
+              $xbiu=$s.native_dsp_xbiu_iram
+              if (!$rates.enabled -or !$dsp.enabled -or !$gate.enabled) { throw "Verified clocks/gate must stay active" }
+              if ($acs.enabled -ne $combined -or $xbiu.enabled -ne $combined) { throw "Wrong combined profile selection" }
+              if ($candidate -eq 'A' -and (!$s.known_error_frame_seen -or $s.native_sts_signal.asserted_edges_all -ne 0)) { throw "Control did not reproduce prior screen" }
+              Write-Output "Trial=$candidate KnownWrongSoftware=$($s.known_error_frame_seen) AcceptedBytes=$($s.native_display_accepted_bytes) NaturalExit=$($s.process_exited) CleanExit=$($s.exit_code -eq 0)"
+            }
+            python egold/diagnostics/compare_c55_nor_source_sets.py compare (Join-Path $private 'A.private') (Join-Path $private 'B.private') (Join-Path $private 'C.private')
+            if ($LASTEXITCODE -ne 0) { throw "CMP equality comparison failed" }
+          } finally {
+            Remove-Item Env:EGOLD_CMP_EQUALITY_KEY,Env:EGOLD_CMP_EQUALITY_FILE -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $private -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $img -Force -ErrorAction SilentlyContinue
+            Remove-Item 'measured-dsp-screen-*.json' -Force -ErrorAction SilentlyContinue
+          }
