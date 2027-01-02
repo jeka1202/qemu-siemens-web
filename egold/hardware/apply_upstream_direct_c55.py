@@ -71,6 +71,14 @@ a="    return lcd->selected ? lcd_transfer_word(lcd, data) : 0;"
 edit("hw/lcd/lcd.c",a,r'''    if (SSI_IS_FRAMED_WORD(data) && object_dynamic_cast(OBJECT(lcd), "pcf8812"))
         return 0; /* no 12-bit pixel mode on this monochrome panel */
 '''+a)
+# Read-only virtual clock marker for deterministic power hold; raw HMP
+# register text remains inside the runner, never published.
+cpu="target/c166/cpu.c"
+edit(cpu,'#include "qemu/qemu-print.h"','#include "qemu/qemu-print.h"\n#include "qemu/timer.h"')
+a='static void c166_cpu_dump_state(CPUState *cs, FILE *f, int _flags) {\n    CPUC166State *env = cpu_env(cs);'
+edit(cpu,a,a+r'''
+    qemu_fprintf(f,"EGOLD_UPSTREAM_CLOCK ns=%" PRId64 "\n",qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+''')
 # Reuse ST device metadata and its narrow opt-in x16 signature decode.
 for name in ("apply_st_lw064d.py","apply_st_x16_signature.py"):
     runpy.run_path(str(egold/"nor"/name))["apply"](root)
