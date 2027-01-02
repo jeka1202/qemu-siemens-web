@@ -1,0 +1,64 @@
+name: E-Gold C55 measured upstream SSC and DSP
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-upstream-measured-ssc-c55.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-windows:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: windows-2025
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/qemu-pmb887x
+          ref: 45ac82102bd9c4dc640217cb5d4db1263f5c8b3d
+          path: qemu-upstream
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            git bison flex
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-python
+            mingw-w64-clang-x86_64-meson
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-pkgconf
+            mingw-w64-clang-x86_64-glib2
+            mingw-w64-clang-x86_64-pixman
+            mingw-w64-clang-x86_64-libpng
+            mingw-w64-clang-x86_64-gettext-runtime
+            mingw-w64-clang-x86_64-zstd
+      - name: Stage board-specific adapter on isolated upstream checkout
+        shell: msys2 {0}
+        run: |
+          set -e
+          mkdir -p cross
+          curl -fLsS --retry 3 --max-time 60 -o cross/siemens-c60.toml https://raw.githubusercontent.com/siemens-mobile-hacks/hwdb/e96de89700ad2948d209004f4d841c7f92637e00/board/siemens-c60.toml
+          python3 egold/hardware/apply_upstream_measured_ssc_c55.py qemu-upstream cross/siemens-c60.toml
+      - name: Compile new measured upstream SSC, CGU and native DSP on Windows
+        shell: msys2 {0}
+        run: |
+          set -e
+          cd qemu-upstream
+          mkdir -p build-win
+          cd build-win
+          ../configure --cc=clang --cxx=clang++ --target-list=c166-softmmu --disable-user --disable-werror --disable-docs --disable-install-blobs --disable-tests --without-default-features -Dbuildtype=release --disable-qom-cast-debug --enable-trace-backends=log --enable-hmp --enable-pixman --enable-png --enable-tcg
+          ninja -j4 qemu-system-c166.exe
+      - name: Probe original C55 LCD privately on same runner
+        shell: msys2 {0}
+        run: |
+          set -e
+          trap 'rm -f cross/c55-test.bin' EXIT
+          curl -fLsS --retry 2 --max-time 90 -o cross/c55-test.bin 'https://firmware.center/firmware/Siemens/C55%20%28Tuna%29/Flash%20Files/v.24/ff/C55lg1Sw24_80-80_FF.bin'
+          python3 egold/diagnostics/probe_upstream_direct_c55.py qemu-upstream/build-win/qemu-system-c166.exe cross/c55-upstream-direct-candidate.toml cross/c55-test.bin
+      # No binaries with embedded ROM, handset images, raw logs or frames uploaded.
