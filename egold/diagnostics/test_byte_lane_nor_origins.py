@@ -135,7 +135,7 @@ pins = { CE = "CS_FLASH_1", OE = "RD", WE = "WR", "A[0..21]" = "A[1..22]", "DQ[0
         print("Synthetic control scope detail:",detail,capacity)
         out["candidate_shape_real_gpr_and_immediate"]=sorted(shapes)==[(1,0,1,65,2,2,2,1,0,0),(1,1,0,65,2,2,2,1,0,1)]
         print("Synthetic candidate forms:",candidates,candidate_capacity)
-        origin=98|(128 if runtime_touch or ffs_geometry=='inside' else 0)
+        origin=0 if env.get('EGOLD_LANE_EXACT_ORIGINS')=='1' else 98|(128 if runtime_touch or ffs_geometry=='inside' else 0)
         out["ordinary_origin_survives_ram_and_alu"]=sorted(origins)==[(1,0,1,65,origin,0),(1,1,0,65,origin,0)]
         print("Synthetic candidate shapes:",shapes)
         print("Synthetic ordinary NOR origins:",origins)
