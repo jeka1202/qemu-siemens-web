@@ -1,0 +1,21 @@
+name: C55 public memory layout metadata
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-c55-public-layout.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  metadata:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install archive metadata reader
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq innoextract
+      - name: Check public package layout names, never execute installer
+        run: python3 egold/diagnostics/inspect_vklay_public_layout.py
