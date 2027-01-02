@@ -58,8 +58,9 @@ edit(cgu,a,a+r'''
     /* Preserve prior C55 serial board model timing, independent of upstream
      * peripheral clock changes. SSC divider 2/3 remains provisional. */
     uint32_t select=(p->mod_clk & CGU_MOD_CLK_SSC)>>CGU_MOD_CLK_SSC_SHIFT;
-    static const unsigned ssc_div[4]={2,1,4,8};
-    clock_update(p->ssc,CLOCK_PERIOD_FROM_HZ(p->xtal)*ssc_div[select]);''')
+    static const unsigned ssc_div[4]={2,1,2,8};
+    /* Same multiplier=2 and field2 divisor=2 as the prior actual C55 trial. */
+    clock_update(p->ssc,CLOCK_PERIOD_FROM_HZ(p->xtal)*ssc_div[select]/2);''')
 a='    p->gpt = qdev_init_clock_out(dev, "FGPT");'
 edit(cgu,a,a+'\n    p->ssc = qdev_init_clock_out(dev, "FSSC");')
 a="uint32_t ssi_transfer(SSIBus *bus, uint32_t val);"
