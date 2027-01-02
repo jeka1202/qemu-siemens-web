@@ -46,7 +46,7 @@ jobs:
                   rel=member.removeprefix(stem+'/')
                   if member.endswith('/') or not rel.startswith(('qemu/','lib/')):continue
                   data=z.read(member);manifest[rel]=hashlib.sha256(data).hexdigest()
-                  if rel=='qemu/qemu-system-c166.exe':out.writestr(rel,data)
+                  if rel in ('qemu/qemu-system-c166.exe','qemu/libdvdread-8.dll'):out.writestr(rel,data)
               assert 'qemu/qemu-system-c166.exe' in manifest
               out.writestr('pcf8812-p76-synthetic.toml',old.read(stem+'/pcf8812-p76-synthetic.toml'))
               for p in pathlib.Path('egold').rglob('*.py'):
