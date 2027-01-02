@@ -2,7 +2,7 @@ name: E-Gold measured disabled DSP ACS
 on:
   push:
     branches: [egold-experimental]
-    paths: ['.github/workflows/egold-dsp-acs-disable.yml']
+    paths: ['.github/workflows/egold-dsp-acs-disable.yml', 'egold/oakdsp/test_measured_acs_disable.c']
   workflow_dispatch:
 permissions:
   contents: read
