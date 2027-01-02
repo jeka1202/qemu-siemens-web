@@ -3,7 +3,7 @@
  * values from the documented egold-dev 1fbfd7e6 disabled-unit test. */
 #include <assert.h>
 #include <stdio.h>
-#include "pmb7850_dsp.c"
+#include <pmb7850_dsp.c> /* explicitly use the patched QEMU source include path */
 
 static unsigned observations[3];
 static void observe(void *opaque,unsigned event){
