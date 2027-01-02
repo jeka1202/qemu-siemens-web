@@ -1,0 +1,220 @@
+name: E-Gold measured peripheral module clock divider
+on:
+  push:
+    branches: [egold-experimental]
+    paths: ['.github/workflows/egold-cgu-measured-module-clock.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: egold-byte-lane-taint-win-x64
+  cancel-in-progress: true
+jobs:
+  build-win-x64:
+    if: github.ref == 'refs/heads/egold-experimental'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test differential trace parser (synthetic)
+        run: python3 egold/diagnostics/test_mmio_diff.py
+      - name: Checkout upstream QEMU
+        uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/qemu-pmb887x
+          ref: 09e814446e3298949f6344800fcb4058496d7aed
+          path: qemu-src
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Obtain measured upstream CAPCOM source
+        uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/qemu-pmb887x
+          ref: 3772a1321a1bb34a29f39d3caee3bcb453e29f49
+          path: upstream-capcom
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            hw/ifx/capcom
+            hw/ifx16/cgu
+            hw/ifx16/soc/chips.c
+            include/hw/ifx/mod16-regs.h
+          sparse-checkout-cone-mode: false
+      - name: Obtain pinned C60 board and toolchain recipe
+        run: |
+          mkdir -p cross
+          curl -fLsS --retry 4 --retry-delay 2 --max-time 60 -o cross/Dockerfile.windows https://raw.githubusercontent.com/siemens-mobile-hacks/pmb887x-emu/6b43d09f926e7fb326a8f86ef4656cc33c4aaa2c/docker/Dockerfile.windows
+          curl -fLsS --retry 4 --retry-delay 2 --max-time 60 -o cross/siemens-c60.toml https://raw.githubusercontent.com/siemens-mobile-hacks/hwdb/651454f62bbdd1352bfdd5c52156302594616808/board/siemens-c60.toml
+          docker build --build-arg MSYS2_REPO=clang64 --build-arg MSYS2_PACKAGE_PREFIX=mingw-w64-clang-x86_64 -t egold-win-cross -f cross/Dockerfile.windows cross
+      - name: Apply W30 CFI/PRI chip definitions
+        run: |
+          python3 egold/nor/apply_w30.py
+          python3 egold/nor/apply_w30.py --qemu qemu-src
+          python3 egold/nor/apply_j3.py qemu-src
+          python3 egold/nor/apply_st_lw064d.py qemu-src
+          python3 egold/nor/apply_j3_read_command.py qemu-src
+          python3 egold/nor/apply_j3_ordinary_upper.py qemu-src
+          python3 egold/nor/apply_j3_busy_array.py qemu-src
+          python3 egold/nor/apply_j3_buffer_bounds.py qemu-src
+          python3 egold/nor/apply_st_lw064d_ordinary.py qemu-src
+          python3 egold/nor/apply_j3_legacy_lock.py qemu-src
+          python3 egold/nor/apply_st_lw064d_lock.py qemu-src
+          python3 egold/diagnostics/apply_st_shutdown_observation.py qemu-src
+          python3 egold/nor/apply_st_lw064d_timing.py qemu-src
+          python3 egold/nor/apply_first_buffer_verify.py qemu-src
+          python3 egold/nor/apply_st_x16_signature.py qemu-src
+          # Native EBU A22/A23 are now present in the pinned source.
+          python3 egold/capcom/apply_upstream_capcom.py qemu-src upstream-capcom
+          python3 egold/hardware/apply_capcom_stopped_compare_delay.py qemu-src
+          # Native CPU now handles measured SCXT SP after push.
+          # Native SCU external interrupt routing is already implemented upstream.
+          # Native AMD PRI 1.3 LV128ML supersedes the local chip and read-alias hypotheses.
+          python3 egold/tpu/apply_tpu.py qemu-src
+          python3 egold/boardid/apply_c60_boardid.py qemu-src cross/siemens-c60.toml
+          python3 egold/xbusid/apply_startup_ids.py qemu-src
+          python3 egold/rtc/apply_rtc.py qemu-src
+          python3 egold/mailbox/apply_mailbox.py qemu-src
+          # Native PMB7850 I2C and D0950 replace the experimental TWI shadow.
+          python3 egold/keypad/apply_keypad.py qemu-src
+          python3 egold/diagnostics/apply_c55_board_observe.py qemu-src
+          python3 egold/keypad/apply_c55_key_matrix.py qemu-src
+          python3 egold/lcd/apply_lcd.py qemu-src cross/siemens-c60.toml
+          python3 egold/lcd/apply_pcf8812.py qemu-src cross/siemens-c60.toml
+          python3 egold/hardware/apply_upstream_asc_gate.py qemu-src
+          python3 egold/diagnostics/apply_cpu_status.py qemu-src
+          python3 egold/diagnostics/apply_c55_observation.py qemu-src
+          python3 egold/diagnostics/apply_mmio_provenance.py qemu-src
+          python3 egold/diagnostics/apply_public_literal_read.py qemu-src
+          python3 egold/diagnostics/apply_public_literal_context.py qemu-src
+          python3 egold/diagnostics/apply_public_literal_pointer.py qemu-src
+          python3 egold/diagnostics/apply_public_literal_destination.py qemu-src
+          python3 egold/diagnostics/apply_public_literal_branch.py qemu-src
+          python3 egold/diagnostics/apply_c166_division_observation.py qemu-src
+          python3 egold/diagnostics/apply_scu_ident_observation.py qemu-src
+          python3 egold/diagnostics/apply_idchip_path.py qemu-src
+          python3 egold/diagnostics/apply_idchip_branch_shape.py qemu-src
+          python3 egold/diagnostics/apply_idchip_near_ram.py qemu-src
+          python3 egold/diagnostics/apply_literal_ram_forms.py qemu-src
+          python3 egold/diagnostics/apply_nor_signature_trace.py qemu-src
+          python3 egold/diagnostics/apply_pec_bus_observation.py qemu-src
+          python3 egold/hardware/apply_ebu_cs2_read_timing.py qemu-src
+          python3 egold/hardware/apply_c166_fetch_ram_cycles.py qemu-src
+          python3 egold/hardware/apply_pcl.py qemu-src
+          python3 egold/diagnostics/apply_display_control_category.py qemu-src
+          python3 egold/diagnostics/apply_display_nor_category.py qemu-src
+          python3 egold/scu/apply_syscon3_candidate.py qemu-src
+          python3 egold/hardware/apply_ebu_extension_candidate.py qemu-src
+          python3 egold/oakdsp/apply_native_oak.py qemu-src
+          python3 egold/oakdsp/apply_measured_oak.py qemu-src
+          python3 egold/oakdsp/apply_oak_paced.py qemu-src
+          python3 egold/hardware/apply_measured_tpu.py qemu-src
+          python3 egold/hardware/apply_tpu_group_filter.py qemu-src
+          python3 egold/hardware/apply_tpu_group_frame_latch.py qemu-src
+          python3 egold/hardware/apply_cgu_pll_candidate.py qemu-src
+          python3 egold/hardware/apply_cgu_documented_cpuh.py qemu-src
+          python3 egold/oakdsp/apply_oak_cgu_sync.py qemu-src
+          python3 egold/oakdsp/apply_oak_documented_pll.py qemu-src
+          python3 egold/oakdsp/apply_dsp_analog_consumption.py qemu-src
+          python3 egold/hardware/apply_tpu_normal_frame.py qemu-src
+          python3 egold/hardware/apply_cgu_measured_module_clock.py qemu-src
+          python3 egold/hardware/apply_cgurstat_reset.py qemu-src
+          python3 egold/diagnostics/apply_tpu_control_gap.py qemu-src
+          python3 egold/hardware/apply_afc_latch.py qemu-src
+          python3 egold/hardware/apply_lpsa_sccu_storage.py qemu-src
+          python3 egold/diagnostics/apply_lpsa_afc_enable_observation.py qemu-src
+          python3 egold/diagnostics/apply_literal_invocation_diff.py qemu-src
+          # Startup origin declaration anchored after all existing diagnostic includes.
+          python3 egold/diagnostics/apply_dsp_startup_path.py qemu-src
+          python3 egold/diagnostics/apply_gea_crc_observation.py qemu-src
+          # Include the native mailbox alias to shared word 3 in the provenance observer.
+          python3 egold/diagnostics/apply_dsp_response_path.py qemu-src
+          python3 egold/diagnostics/apply_dsp_response_class.py qemu-src
+          python3 egold/hardware/apply_native_shared_ram.py qemu-src
+          python3 egold/diagnostics/apply_dsp_transaction_boundary.py qemu-src
+          python3 egold/diagnostics/apply_dsp_transaction_fields.py qemu-src
+          python3 egold/diagnostics/apply_dsp_resident_service.py qemu-src
+          python3 egold/hardware/apply_no_card_sim.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_taint.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_native_writers.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_control_regions.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_candidate_forms.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_candidate_shapes.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_nor_origins.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_nor_runtime_touch.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_ordinary_ffs.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_psw_metadata.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_all_categories.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_constant_origins.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_ram_writers.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_odd_store.py qemu-src
+          python3 egold/diagnostics/apply_byte_lane_odd_read.py qemu-src
+          python3 egold/diagnostics/apply_c55_cc6_observation.py qemu-src
+          # The experimental route is receive-only; initialize STS in CFI realize.
+          python3 egold/nor/apply_st_lw064d_sts.py qemu-src
+      - name: Cross-compile C166 QEMU for Windows x64
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/app" -w /app egold-win-cross bash -c '
+            set -eux
+            mkdir -p qemu-src/build-win dist/Siemens-EGold-0.125-measured-oak-win-x64/qemu dist/Siemens-EGold-0.125-measured-oak-win-x64/lib/gstreamer-1.0
+            cd qemu-src/build-win
+            ../configure --cross-prefix=x86_64-w64-mingw32- --disable-user --target-list=c166-softmmu --disable-werror --disable-docs --disable-install-blobs --disable-tests --without-default-features -Dbuildtype=release --disable-qom-cast-debug --enable-trace-backends=log --enable-hmp --enable-gtk --enable-pixman --enable-png --enable-gstreamer --enable-iconv --enable-opengl --enable-dsound --enable-sdl --enable-tcg --enable-slirp --enable-vvfat --enable-qcow1
+            ninja -j"$(nproc)" qemu-system-c166.exe
+            cd /app
+            cp qemu-src/build-win/qemu-system-c166.exe dist/Siemens-EGold-0.125-measured-oak-win-x64/qemu/
+            cp /opt/msys2/clang64/bin/*.dll dist/Siemens-EGold-0.125-measured-oak-win-x64/qemu/
+            cp /opt/msys2/clang64/lib/gstreamer-1.0/*.dll dist/Siemens-EGold-0.125-measured-oak-win-x64/lib/gstreamer-1.0/
+            find /opt/llvm-mingw/x86_64-w64-mingw32/bin -maxdepth 1 -name "*.dll" -exec cp -n {} dist/Siemens-EGold-0.125-measured-oak-win-x64/qemu/ \; || true
+          '
+      - name: Package synthetic-only emulator
+        run: |
+          d=dist/Siemens-EGold-0.125-measured-oak-win-x64
+          cp cross/siemens-c60.toml "$d/"
+          cp qemu-src/COPYING "$d/QEMU-COPYING"
+          cd dist
+          zip -q -r Siemens-EGold-0.125-measured-oak-win-x64.zip Siemens-EGold-0.125-measured-oak-win-x64
+          sha256sum Siemens-EGold-0.125-measured-oak-win-x64.zip > Siemens-EGold-0.125-measured-oak-win-x64.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: egold-cgu-module-clock-win-x64
+          path: |
+            dist/Siemens-EGold-0.125-measured-oak-win-x64.zip
+            dist/Siemens-EGold-0.125-measured-oak-win-x64.zip.sha256
+          retention-days: 7
+  smoke-windows:
+    needs: build-win-x64
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: egold-cgu-module-clock-win-x64
+      - uses: actions/checkout@v4
+        with:
+          repository: siemens-mobile-hacks/egold-dev
+          ref: f9381964e53715fa596cb05ae04a21f261b9f3a0
+          path: upstream-dsp
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            rom/dsp/1203-program-rom.bin
+            rom/dsp/1203-data-rom.bin
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify measured clock modes through paced original DSP ROM
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip='Siemens-EGold-0.125-measured-oak-win-x64.zip'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw "Archive mismatch" }
+          Expand-Archive $zip dist
+          $root='dist/Siemens-EGold-0.125-measured-oak-win-x64'
+          python egold/diagnostics/test_oak_measured_modules.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml" upstream-dsp/rom/dsp/1203-program-rom.bin upstream-dsp/rom/dsp/1203-data-rom.bin
+          if ($LASTEXITCODE -ne 0) { throw "Measured DSP module clocks fixture failed" }
+
+          python egold/hardware/test_cgu_measured_module_clock.py "$root/qemu/qemu-system-c166.exe" "$root/siemens-c60.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Measured CGU module divider fixture failed" }
