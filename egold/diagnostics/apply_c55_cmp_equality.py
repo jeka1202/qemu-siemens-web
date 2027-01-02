@@ -18,11 +18,13 @@ def after(path,a,b):edit(path,a,a+b)
 h=root/"target/c166/helper.h"
 h.write_text(h.read_text()+"\nDEF_HELPER_4(egold_lane_cmp_identity, void, i32, i32, i32, i32)\n")
 p="target/c166/op_helper.c"
-edit(p,"static unsigned lane_forms[5]={64,64,64,64,64};",r'''
+after(p,'#include "qemu/osdep.h"',r'''
 typedef struct {
     uint32_t pc, a, b;
     uint8_t byte, z, valid;
 } LaneCmpIdentity;
+''')
+edit(p,"static unsigned lane_forms[5]={64,64,64,64,64};",r'''
 static LaneCmpIdentity lane_cmp_z;
 static bool lane_cmp_identity_enabled(void)
 {
