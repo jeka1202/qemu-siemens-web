@@ -161,7 +161,7 @@ jobs:
           native_root="$RUNNER_TEMP/egold-acs-native"
           m="$native_root/hw/ifx16/mailbox"
           mkdir -p "$m"
-          cp egold/oakdsp/{oak_native.h,oak_native.c,oak_native_decode.c,pmb7850_dsp.h,pmb7850_dsp.c,pmb7850_oak_bridge.c} "$m/"
+          cp egold/oakdsp/{oak_native.h,oak_native.c,oak_native_decode.c,pmb7850_dsp.h,pmb7850_dsp.c,pmb7850_oak_bridge.c,pmb7850_oak_bridge.h} "$m/"
           python3 egold/oakdsp/gen_native_decode.py "$m"
           python3 egold/oakdsp/apply_oak_acs_disable.py "$native_root"
           gcc -std=c11 -O2 -I "$m" egold/oakdsp/test_measured_acs_disable.c "$m/oak_native.c" "$m/oak_native_decode.c" -o /tmp/egold-acs-disable-test
